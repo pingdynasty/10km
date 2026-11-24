@@ -213,8 +213,29 @@ a client just runs it: `<root>/central/loop/bin/10km mcp` locally, `docker exec 
 <name> /home/monkey/loop/central/loop/bin/10km mcp` for a container. Logs go to
 stderr; it exits when stdin closes. The caller is whoever started it: the operator,
 or the session in `LOOP_SESSION`. `--read-only` leaves out the tools that change the
-loop. So far it serves `loop.changes(since?)`, which returns `{token, changed}`:
-pass the token back as `since` to learn whether to re-read. The requirements are in
+loop. It serves `loop.changes(since?)`, which returns `{token, changed}`: pass the
+token back as `since` to learn whether to re-read.
+
+The write tools run the same commands an operator would, from the server's own
+`bin/`, with the server's environment, one at a time:
+
+| Tool | Runs |
+|---|---|
+| `issues.answer(id, resolution, operator?)` | `msm issue update <id> {"status":"answered","resolution":…}` |
+| `issues.resolve(id, resolution, operator?)` | `msm issue update <id> {"status":"resolved","resolution":…}` |
+| `issues.create_backlog(title, description?, severity=low)` | `msm issue create` for a Planner backlog item |
+| `loop.stop(reason?)`, `loop.kill(reason?)` | `10km pause [reason]`, `10km pause --now [reason]` |
+| `loop.resume()`, `loop.dispatch()` | `10km resume`, `10km dispatch` |
+| `loop.start()` | `10km start`, detached, so run-loop outlives the server |
+| `sessions.done(name)` | `10km session done <name>` |
+
+With `LOOP_SESSION` set they act as that session, under msm's rules (an agent can't
+answer the operator's escalations). `operator` adds ` (by <operator> via <client>)`
+to the resolution, the client being the caller's `clientInfo` name. An empty
+`resolution` or `title` runs nothing. Each returns `{code, stdout, stderr, secs}`;
+a non-zero code is an error result. A command still running after 120 s is killed.
+In 10km's container (`TENKM_CONTAINER=1`), run-loop is the main process, so
+`loop.start` refuses. The requirements are in
 [requirements-mcp.md](requirements-mcp.md).
 
 ## Metrics and logs
