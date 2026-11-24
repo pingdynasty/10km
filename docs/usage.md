@@ -228,14 +228,54 @@ run never counts as a session's gate.
 
 ### Over MCP
 
-`10km mcp [--read-only]` serves the loop's state as an MCP server (revision
-2026-07-28 only) on stdin and stdout, for mtv or any MCP-capable agent. It finds
-its loop from where it is installed and reads host.env and config.env itself, so
-a client just runs it: `<root>/central/loop/bin/10km mcp` locally, `docker exec -i
-<name> /home/monkey/loop/central/loop/bin/10km mcp` for a container. Logs go to
-stderr; it exits when stdin closes. The caller is whoever started it: the operator,
-or the session in `LOOP_SESSION`. `--read-only` leaves out the tools that change the
-loop. The requirements are in [requirements-mcp.md](requirements-mcp.md).
+`10km mcp [--read-only]` serves the loop's state as an MCP server on stdin and
+stdout, for mtv's console or any MCP-capable agent. The requirements are in
+[requirements-mcp.md](requirements-mcp.md).
+
+**Running it.** It finds its loop from where it is installed and reads host.env and
+config.env itself, so a client sets no `PATH` or `LOOP_ROOT` and sources nothing; it
+just runs the command, with stdio as the only transport:
+
+| Loop | Command |
+|---|---|
+| local | `<root>/central/loop/bin/10km mcp` |
+| container | `docker exec -i <name> /home/monkey/loop/central/loop/bin/10km mcp` |
+| remote | `ssh <host> docker exec -i <name> /home/monkey/loop/central/loop/bin/10km mcp` |
+
+`-i` keeps stdin open; without it the server sees stdin closed and exits at once. Its
+stdout carries MCP messages only; logs go to stderr. It exits when stdin closes, once
+it has answered the requests it had read. Add `--read-only` to serve the read tools
+only.
+
+**Protocol.** MCP revision 2026-07-28 and no other: newline-delimited JSON-RPC 2.0,
+stateless (no `initialize` or `ping`), with the methods `server/discover`,
+`tools/list` and `tools/call`. Every request carries
+`io.modelcontextprotocol/protocolVersion` and
+`io.modelcontextprotocol/clientCapabilities` in its `_meta` (without them: -32602);
+`io.modelcontextprotocol/clientInfo` is optional, and its name is the `<client>` in
+resolutions (below). A request for another revision gets -32022
+(`UnsupportedProtocolVersionError`) with `data: {supported: ["2026-07-28"],
+requested}`. Requests may be pipelined: each tool call runs on its own, so a slow
+`repos.status` doesn't hold up `loop.changes`, and write tools run one at a time in
+the order they arrive. State between calls is in arguments: the `loop.changes` token
+and terminal offsets.
+
+**An older 10km.** A 10km from before `mcp` exits non-zero with its usage on stderr,
+writing nothing to stdout. A client should treat exactly that, an exit before any
+output, as "this loop's 10km needs updating" (merge 10km's `main` into the loop's
+branch in an operator session, as in [Create](#create)), not look for a message: this
+10km prints `unknown command <name>` for a command it doesn't know, older ones don't.
+
+**Who the caller is.** Whoever started the server, with its environment; the server
+has no authentication of its own, so whoever can run it, or `docker exec` into the
+container, has its tools. With `LOOP_SESSION` unset the caller is the operator; with
+it set, the server acts as that session: the same read tools, and write tools that
+run msm as that session under msm's own rules (an expired session can change
+nothing, and an agent can't change a stopped loop, so it can't resume it). An MCP
+client acting for the operator should start the server with `LOOP_SESSION` unset.
+With `--read-only`, the write tools are not listed and calling one is an unknown
+tool (-32602), so nothing can change the loop; `sessions.terminal_read` and the other
+reads still work.
 
 Its read tools, in the order `tools/list` gives them (each result is JSON in
 `structuredContent`, with a one-line text summary; defaults suit an agent's
@@ -244,7 +284,7 @@ context, and clients may pass larger limits):
 | Tool | Parameters | Returns |
 |---|---|---|
 | `loop.live` | | the live summary: state, current cycle and tasks, sessions, open escalations and backlog, latest audits, counts and cost, repos |
-| `loop.changes` | `since?` | `{token, changed}`: pass the token back as `since` to learn whether to re-read (it changes with loop.db, usage.jsonl and dispatch.json, and every 15 s) |
+| `loop.changes` | `since?` | `{token, changed}`: pass the token back as `since` to learn whether to re-read (it changes with loop.db, its WAL, usage.jsonl and dispatch.json, and at least every 15 s; agent.log and terminal.log are not covered) |
 | `loop.schema` | | `{user_version, supported, missing}` |
 | `cycles.list` | `q?, offset=0, limit=20` | a page of cycles, newest first |
 | `cycles.get` | `id` | one cycle, its report, tasks and usage |
@@ -264,9 +304,11 @@ context, and clients may pass larger limits):
 | `status.report` | | `10km status`'s `{code, stdout, stderr, secs}` |
 | `metrics.report` | `cycle?` | `10km metrics [--cycle <cycle>]`'s `{code, stdout, stderr, secs}` |
 
-`q` is a case-insensitive substring match. An unknown id, or bad arguments, give a
-result with `isError: true` and the reason. On a loop that has never run, the
-reads that need loop.db say it has no database yet.
+`q` is a case-insensitive substring match. An unknown id, or bad arguments (an
+argument a tool doesn't take included), give a result with `isError: true` and the
+reason. A limit above its cap (500 rows a page, 3000 spans, 2 MB of agent.log, 1 MB
+of terminal) is reduced to the cap. On a loop that has never run, the reads that
+need loop.db say it has no database yet.
 
 The write tools run the same commands an operator would, from the server's own
 `bin/`, with the server's environment, one at a time:
@@ -287,13 +329,47 @@ The write tools run the same commands an operator would, from the server's own
 | `sessions.stop_agent(name)`, `sessions.cancel(name)` | `10km session stop <name>`, `10km session cancel <name>` |
 | `sessions.done(name)` | `10km session done <name>` |
 
-With `LOOP_SESSION` set they act as that session, under msm's rules (an agent can't
-answer the operator's escalations). `operator` adds `(by <operator> via <client>)`
-to the resolution, after a blank line, the client being the caller's `clientInfo` name. An empty
-`resolution` or `title` runs nothing. Each returns `{code, stdout, stderr, secs}`;
-a non-zero code is an error result. A command still running after 120 s is killed.
-In 10km's container (`TENKM_CONTAINER=1`), run-loop is the main process, so
+With `LOOP_SESSION` set they act as that session, under msm's rules (see *Who the
+caller is*). `operator` adds `(by <operator> via <client>)` to the resolution, after
+a blank line, the client being the caller's `clientInfo` name (`unknown` without
+one). An empty `resolution` or `title` runs nothing. Each returns `{code, stdout,
+stderr, secs}`; a non-zero code is an error result with the same fields. A command
+still running after 120 s is killed, with the processes it started, and `code` is
+null. In 10km's container (`TENKM_CONTAINER=1`), run-loop is the main process, so
 `loop.start` refuses.
+
+#### Operator sessions from an MCP client
+
+mtv's console drives [operator sessions](#2-in-an-operator-session-files-and-repos)
+with these tools; any client can do the same. Every session they start has an agent
+running through `LAUNCHER`, detached from the server, so it keeps running when the
+client or the server exits.
+
+- **One-shot**: `sessions.start_one_shot(user, message)`; the result's `stdout` is
+  the session name. Follow the agent with `sessions.log(name)` (its agent.log) and
+  `sessions.get(name)` (`alive`, `exit_code`).
+- **Interactive**: `sessions.start_interactive(user, cols, rows)`, then a loop of
+  `sessions.terminal_read(name, offset)`, passing back the `offset` it returns,
+  which gives the terminal's raw bytes (base64) and `alive`/`code`. Type with
+  `sessions.terminal_write(name, data)` (base64 bytes: `\r` for Enter, `\x03` for
+  Ctrl-C, escape sequences for arrows), and resize with
+  `sessions.terminal_resize(name, cols, rows)`. Reading from offset 0 replays the
+  terminal from the start, so a client can reattach at any time. Once the agent has
+  exited (`alive` false, `code` its exit code), `sessions.restart_interactive(name)`
+  starts a new one, after a separator line.
+- **Both**: `sessions.worktrees(name)` shows each repo's branch, commits ahead and
+  behind main, uncommitted files and diffstat. `sessions.stop_agent(name)` stops the
+  agent within `KILL_GRACE` and leaves the session active; `sessions.done(name)`
+  hands its commits to the Curator (uncommitted files are lost);
+  `sessions.cancel(name)` ends it unmerged, keeping its branches. Afterwards
+  `sessions.get(name)` still answers: `cancelled: true` with `cancelled_at` and the
+  kept `branches`, or, once a Curator has merged and removed it, the `commits` on
+  each main branch whose `Loop-Session:` trailer names it.
+
+`kind` on `sessions.get` says which it is (`one_shot`, `interactive`, or null for a
+session started in a terminal or with `--no-agent`). Under `--read-only` only the
+reads are there: `sessions.get`, `sessions.worktrees`, `sessions.log` and
+`sessions.terminal_read`.
 
 ## Metrics and logs
 

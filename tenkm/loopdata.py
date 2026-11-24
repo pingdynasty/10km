@@ -28,6 +28,7 @@ ISSUE_SHORT = ('id, type, title, assigner_session, assigner_role, assignee_role,
 TASK_SHORT = 'id, seq, cycle, shortname, branch, session, status, created_at, started_at, done_at, curated_at'
 CYCLE_SHORT = 'id, status, planner_session, planned_at, headline, curator_session, curated_at'
 LIST_CAP = 20                 # loop.live's backlog and audits lists, as mtv 0.1
+# M112: the caps below reduce larger values; they don't refuse them.
 MAX_PAGE = 500                # largest page of cycles.list and issues.list, as mtv 0.1
 MAX_SPANS = 3000              # largest sessions.timeline limit (mtv 0.1's fixed cap)
 MAX_TAIL = 2_000_000          # largest sessions.log tail_bytes (mtv 0.1's fixed tail)

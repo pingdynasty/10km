@@ -63,6 +63,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 ## Read Tools
 **M41** Each read tool returns the same data, in the same shape, as mtv 0.1 does for the same loop, except where stated below. mtv's golden files of 0.1's output are the reference. Where 0.1's value is not an object (MCP's `structuredContent` must be one), it is wrapped: `loop.schema` as `{user_version, supported, missing}`, `audits.list` as `{rows}`, `docs.get` as `{name, text}` and `repos.status` as `{repos}`. One field is added to 0.1's shapes: `imported` (boolean, always present) on every `cycles.list` row and on `cycles.get` (M73).
 **M42** Paging and size parameters have defaults that suit agents; clients may pass explicit limits.
+**M112** A paging or size parameter above its cap is reduced to the cap, not refused: `limit` 500 for `cycles.list` and `issues.list` and 3000 for `sessions.timeline`, `tail_bytes` 2,000,000 for `sessions.log`, `max_commits` 1000 and `max_files` 5000 for `sessions.worktrees`, and `max_bytes` 1 MB for `sessions.terminal_read` (M97).
 **M43** `loop.live()`: the live summary of the loop, as mtv 0.1's live view.
 **M44** `loop.schema()`: the database schema, as mtv 0.1 reports it.
 **M45** `cycles.list(q?, offset=0, limit=20)`: one page of cycles, newest first, as mtv 0.1's cycles page.

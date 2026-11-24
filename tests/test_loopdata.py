@@ -357,6 +357,32 @@ class TestToolDefinitions(Base):
         self.assertEqual([c.kwargs['tail'] for c in al.call_args_list], [65536, 10])
         self.assertEqual(self.call(data, 'audits.list'), {'rows': []})
 
+    def test_caps(self):
+        """M112: a size above its cap is reduced to the cap, not refused."""
+        root, data = self.loop('mixed')
+        big = 10 ** 9
+        self.assertEqual(loopdata.LoopData._page({'limit': big}), (0, loopdata.MAX_PAGE))
+        self.assertEqual((loopdata.MAX_PAGE, loopdata.MAX_SPANS, loopdata.MAX_TAIL, loopdata.MAX_COMMITS,
+                          loopdata.MAX_FILES, loopdata.MAX_TERMINAL), (500, 3000, 2_000_000, 1000, 5000, 1 << 20))
+        _, basic = self.loop('basic')   # 'mixed' has no issues
+        calls = ((data, 'cycles.list', {}), (basic, 'issues.list', {'type': 'all', 'status': 'all'}),
+                 (data, 'sessions.timeline', {}))
+        for d, tool, args in calls:
+            with self.subTest(tool=tool):
+                self.assertGreater(len(self.call(d, tool, limit=big, **args)['rows']), 2)
+        # With the caps lowered, the same calls get as many rows as the cap.
+        with mock.patch.object(loopdata, 'MAX_PAGE', 2), mock.patch.object(loopdata, 'MAX_SPANS', 2):
+            for d, tool, args in calls:
+                with self.subTest(tool=tool, capped=True):
+                    self.assertEqual(len(self.call(d, tool, limit=big, **args)['rows']), 2)
+        with mock.patch.object(data, 'agent_log', wraps=data.agent_log) as al:
+            self.call(data, 'sessions.log', name='x', tail_bytes=big)
+        self.assertEqual(al.call_args.kwargs['tail'], loopdata.MAX_TAIL)
+        with mock.patch.object(data, 'terminal_read', return_value={}) as tr:
+            self.call(data, 'sessions.terminal_read', name='x', max_bytes=big)
+        self.assertEqual(tr.call_args.args[2], loopdata.MAX_TERMINAL)
+        # sessions.worktrees' caps: TestSessionWorktrees.test_limits (M84).
+
     def test_bad_arguments_are_tool_errors(self):
         """M19: arguments failing the inputSchema give a ToolError naming the argument."""
         _, data = self.loop('basic')
