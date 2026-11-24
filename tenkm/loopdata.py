@@ -34,6 +34,9 @@ REPO_CACHE_SECS = 30
 # loop.db PRAGMA user_version values understood (mtv 0.1's SCHEMA_VERSIONS).
 SCHEMA_VERSIONS = (1, 2)
 DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
+# M73: mtv 0.1's page rule (static/index.html), /^Imported from project history/i; JS's
+# non-unicode /i never matches non-ASCII to ASCII, hence re.A.
+IMPORTED_HEADLINE = re.compile(r'Imported from project history', re.I | re.A)
 BUCKETS = ('cycle', 'hour', 'day', 'month')
 TENKM = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bin', '10km')
 
@@ -58,6 +61,12 @@ def readf(p, default=''):
             return f.read()
     except OSError:
         return default
+
+
+def imported(cycle):
+    """M73: a cycle imported from project history: its headline starts 'Imported from project
+    history' (any case) and it has no Planner session. 10km's addition to 0.1's shapes (M41)."""
+    return bool(IMPORTED_HEADLINE.match(cycle.get('headline') or '')) and not cycle.get('planner_session')
 
 
 def alive(handle, wd=None):
@@ -353,6 +362,7 @@ class LoopData:
         for r in rows:
             r['cost'] = round(cost.get(r['id'], 0), 2)
             r['credits'] = round(cred.get(r['id'], 0), 2)
+            r['imported'] = imported(r)
         return {'total': total, 'offset': off, 'rows': rows}
 
     def issues_page(self, a):
@@ -384,6 +394,7 @@ class LoopData:
         c['tasks'] = self.q(f'select {TASK_SHORT} from tasks where cycle = ? order by seq', (id_,))
         self.usage.refresh()
         c['usage'] = [r for r in self.usage.rows if r['cycle'] == c['id']]
+        c['imported'] = imported(c)
         return c
 
     def task(self, id_):
@@ -652,10 +663,11 @@ OUT = {
     'loop.schema': _obj({'user_version': I, 'supported': B, 'missing': _t('object')},
                         ('user_version', 'supported', 'missing')),
     'cycles.list': _obj({'total': I, 'offset': I, 'rows': _arr(_obj(
-        {**CYCLE_SHORT_P, 'ntasks': I, 'cost': N, 'credits': N}, ('id', 'status', 'ntasks', 'cost', 'credits')))},
+        {**CYCLE_SHORT_P, 'ntasks': I, 'cost': N, 'credits': N, 'imported': B},
+        ('id', 'status', 'ntasks', 'cost', 'credits', 'imported')))},
         ('total', 'offset', 'rows')),
-    'cycles.get': _obj({**CYCLE_SHORT_P, 'report': S0, 'tasks': _arr(TASK_SHORT_O), 'usage': _arr(USAGE_ROW)},
-                       ('id', 'status', 'tasks', 'usage')),
+    'cycles.get': _obj({**CYCLE_SHORT_P, 'report': S0, 'tasks': _arr(TASK_SHORT_O), 'usage': _arr(USAGE_ROW),
+                        'imported': B}, ('id', 'status', 'tasks', 'usage', 'imported')),
     'tasks.get': _obj({**TASK_SHORT_P, 'instructions': S, 'report': S0}, ('id', 'cycle', 'status')),
     'issues.list': _obj({'total': I, 'offset': I, 'rows': _arr(ISSUE_SHORT_O)}, ('total', 'offset', 'rows')),
     'issues.get': _obj({**ISSUE_SHORT_P, 'description': S0, 'urgent_if': S0, 'branch': S0, 'resolution': S0},

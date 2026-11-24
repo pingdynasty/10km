@@ -9,6 +9,7 @@ Run: python3 -m unittest tests.test_loopdata
 """
 import json
 import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -29,7 +30,7 @@ from tenkm.loopdata import LoopData, LoopUnavailable, Usage, read_tools  # noqa:
 from tenkm.mcptools import ToolError  # noqa: E402
 
 GOLDEN = os.path.join(TESTS, 'golden_mtv')
-FIXTURES = ('fresh', 'basic', 'mixed')
+FIXTURES = ('fresh', 'basic', 'mixed', 'full')
 # As mtv's tests/golden/generate.py: FROZEN_NOW, FROZEN_TZ and normalise().
 FROZEN_NOW = 1795392000.0                 # 2026-11-23T00:00:00Z
 FROZEN_TZ = 'EST5EDT,M3.2.0,M11.1.0'
@@ -94,8 +95,37 @@ def validate(value, schema, path='$'):
     return errs
 
 
-def unwrap(tool, out):
-    """structuredContent back to mtv 0.1's value, for tools whose 0.1 value isn't an object."""
+def mtv01_imported(cycle):
+    """M73's rule as mtv 0.1's page has it (mtv/static/index.html, cycle view):
+    /^Imported from project history/i.test(headline || '') && !planner_session."""
+    return (re.match(r'(?ia)Imported from project history', cycle.get('headline') or '') is not None
+            and not cycle.get('planner_session'))
+
+
+def _drop_imported(tool, cycle):
+    """Check M73's `imported` on one cycle against 0.1's page rule, then remove it."""
+    cycle = dict(cycle)
+    if 'imported' not in cycle:
+        raise AssertionError(f'{tool}: cycle {cycle.get("id")} has no imported field (M73)')
+    flag = cycle.pop('imported')
+    if flag is not mtv01_imported(cycle):
+        raise AssertionError(f'{tool}: cycle {cycle.get("id")} imported={flag!r}, 0.1 page says '
+                             f'{mtv01_imported(cycle)!r} (M73)')
+    return cycle
+
+
+def to_mtv01(tool, out):
+    """A read tool's structuredContent back to mtv 0.1's value: the one place that undoes
+    10km's stated differences from 0.1 (M41), for the golden comparison and PH4's parity test.
+
+    - M41's wrappers, for tools whose 0.1 value isn't an object;
+    - M73's `imported` on cycles.list rows and cycles.get, checked against 0.1's page rule
+      (AssertionError if wrong or missing) and removed.
+    """
+    if tool == 'cycles.list':
+        return {**out, 'rows': [_drop_imported(tool, r) for r in out['rows']]}
+    if tool == 'cycles.get':
+        return _drop_imported(tool, out)
     if tool == 'loop.schema':
         return [out['user_version'], out['supported'], out['missing']]
     if tool == 'audits.list':
@@ -161,42 +191,6 @@ def git(cwd, *a):
                    env=dict(os.environ, **testenv.GIT_ID, **testenv.HOST_GIT_OFF))
 
 
-def make_repos_loop(root):
-    """The 'basic' loop plus central/ repos and plan docs (repos.status, docs.get: M54, M55).
-
-    central/loop has GOALS.md and PLAN.md (no LEARNINGS.md), one uncommitted file,
-    and is one commit ahead of and one behind its upstream; central/proj is clean.
-    """
-    make_loop(root, 'basic')
-    c = os.path.join(root, 'central')
-    up = os.path.join(root, 'upstream.git')
-    os.makedirs(c)
-    git(root, 'init', '-q', '--bare', '-b', 'main', up)
-    lp = os.path.join(c, 'loop')
-    git(c, 'clone', '-q', up, lp)
-    git(lp, 'checkout', '-q', '-b', 'main')
-    for n, text in (('GOALS', '# Goals\n\n- **G1** ship it\n'), ('PLAN', '# Plan\n\nPH1: build.\n')):
-        with open(os.path.join(lp, n + '.md'), 'w') as f:
-            f.write(text)
-    git(lp, 'add', '.')
-    git(lp, 'commit', '-q', '-m', 'Plan files')
-    git(lp, 'push', '-q', '-u', 'origin', 'main')
-    other = os.path.join(root, 'other')
-    git(root, 'clone', '-q', up, other)
-    git(other, 'commit', '-q', '--allow-empty', '-m', 'Upstream change')
-    git(other, 'push', '-q', 'origin', 'main')
-    git(lp, 'fetch', '-q')
-    git(lp, 'commit', '-q', '--allow-empty', '-m', 'Local change')
-    with open(os.path.join(lp, 'scratch.txt'), 'w') as f:
-        f.write('x\n')
-    pp = os.path.join(c, 'proj')
-    os.makedirs(pp)
-    git(pp, 'init', '-q', '-b', 'feature/x')
-    git(pp, 'commit', '-q', '--allow-empty', '-m', 'Start')
-    os.makedirs(os.path.join(c, 'not-a-repo'))
-    return root
-
-
 def setUpModule():
     global _OLD_TZ
     _OLD_TZ = os.environ.get('TZ')
@@ -222,10 +216,7 @@ class Base(unittest.TestCase):
 
     def loop(self, kind):
         root = os.path.join(self.tmp, kind)
-        if kind == 'repos':
-            make_repos_loop(root)
-        else:
-            make_loop(root, kind)
+        make_loop(root, kind)
         return root, LoopData(root)
 
     @staticmethod
@@ -255,13 +246,34 @@ class TestGolden(Base):
                         with self.assertRaises(ToolError):
                             tools[tool]['handler'](args)
                         continue
-                    got = unwrap(tool, tools[tool]['handler'](args))
+                    got = to_mtv01(tool, tools[tool]['handler'](args))
                     self.assertEqual(dumps(normalise(tool, got, root)), want)
 
     def test_golden_tools_cover_spec_reads(self):
-        stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, 'basic'))}
-        # status.report has no mtv 0.1 source; tested below.
-        self.assertEqual(stems | {'status.report'}, set(loopdata.ORDER))
+        for kind in ('basic', 'full'):
+            stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, kind))}
+            # status.report has no mtv 0.1 source; tested below.
+            self.assertEqual(stems | {'status.report'}, set(loopdata.ORDER), kind)
+
+    def test_full_fixture_has_repos_and_docs(self):
+        """M54, M55: the 'full' goldens hold real repos.status and docs.get content, so the
+        byte comparison above proves them (the other fixtures have no central/)."""
+        d = os.path.join(GOLDEN, 'full')
+        with open(os.path.join(d, 'repos.status.json'), encoding='utf-8') as f:
+            repos = json.load(f)
+        self.assertEqual([(r['name'], r['branch'], r['ahead'], r['behind'], r['dirty']) for r in repos],
+                         [('loop', 'main', 0, 0, 0), ('proj', 'feature/parser', 2, 1, 2)])
+        for n in loopdata.DOCS:
+            with open(os.path.join(d, f'docs.get-{n}.json'), encoding='utf-8') as f:
+                self.assertTrue(json.load(f).startswith('# '), n)
+
+    def test_to_mtv01_checks_imported(self):
+        """M73: the golden transform fails when `imported` is missing or disagrees with 0.1's rule."""
+        row = {'id': 1, 'headline': 'Imported from project history: x', 'planner_session': None}
+        self.assertEqual(to_mtv01('cycles.get', {**row, 'imported': True}), row)
+        for bad in (dict(row), {**row, 'imported': False}, {**row, 'planner_session': 'p', 'imported': True}):
+            with self.subTest(cycle=bad), self.assertRaises(AssertionError):
+                to_mtv01('cycles.list', {'total': 1, 'offset': 0, 'rows': [bad]})
 
 
 class TestToolDefinitions(Base):
@@ -346,7 +358,7 @@ class TestOutputSchemas(Base):
     """M16: every read tool's result conforms to its outputSchema, on every fixture."""
 
     def test_results_conform(self):
-        for kind in FIXTURES + ('repos',):
+        for kind in FIXTURES:
             _, data = self.loop(kind)
             tools = self.tools(data)
             for tool, args in sample_calls(data):
@@ -359,7 +371,7 @@ class TestOutputSchemas(Base):
 class TestPayloadBudget(Base):
     def test_defaults_under_16k(self):
         """M57: each read tool at default parameters returns under 16 KB of JSON on every fixture."""
-        for kind in FIXTURES + ('repos',):
+        for kind in FIXTURES:
             _, data = self.loop(kind)
             tools = self.tools(data)
             data.usage.refresh()
@@ -380,21 +392,23 @@ class TestPayloadBudget(Base):
 
 class TestReposAndDocs(Base):
     def test_repos_status(self):
-        """M55: each central repo's branch, last commit, dirty files, ahead and behind."""
-        root, data = self.loop('repos')
+        """M55: each central repo's branch, last commit, dirty files, ahead and behind; a folder
+        that isn't a repo is skipped. The 'full' fixture; its golden file has the exact values."""
+        root, data = self.loop('full')
         repos = self.call(data, 'repos.status')['repos']
+        self.assertTrue(os.path.isdir(os.path.join(root, 'central', 'notes')))
         self.assertEqual([r['name'] for r in repos], ['loop', 'proj'])
         lp, pp = repos
         self.assertEqual((lp['branch'], lp['message'], lp['dirty'], lp['ahead'], lp['behind']),
-                         ('main', 'Local change', 1, 1, 1))
+                         ('main', 'Plan and learnings', 0, 0, 0))
         self.assertIsInstance(lp['when'], int)
-        self.assertTrue(lp['commit'])
+        self.assertEqual(len(lp['commit']), 7)
         self.assertEqual((pp['branch'], pp['message'], pp['dirty'], pp['ahead'], pp['behind']),
-                         ('feature/x', 'Start', 0, 0, 0))
+                         ('feature/parser', 'Parser: split on spaces', 2, 2, 1))
         self.assertEqual(self.call(data, 'loop.live')['repos'], repos)
 
     def test_repos_cached(self):
-        root, data = self.loop('repos')
+        root, data = self.loop('full')
         first = data.repos()
         git(os.path.join(root, 'central', 'proj'), 'commit', '-q', '--allow-empty', '-m', 'Later')
         self.assertEqual(data.repos(), first)
@@ -402,11 +416,12 @@ class TestReposAndDocs(Base):
 
     def test_docs_get(self):
         """M54: the document from central/loop; '' when it is missing."""
-        root, data = self.loop('repos')
-        self.assertEqual(self.call(data, 'docs.get', name='GOALS'),
-                         {'name': 'GOALS', 'text': '# Goals\n\n- **G1** ship it\n'})
-        self.assertEqual(self.call(data, 'docs.get', name='PLAN')['text'], '# Plan\n\nPH1: build.\n')
-        self.assertEqual(self.call(data, 'docs.get', name='LEARNINGS')['text'], '')
+        root, data = self.loop('full')
+        self.assertEqual(self.call(data, 'docs.get', name='LEARNINGS'),
+                         {'name': 'LEARNINGS', 'text': '# Learnings\n\n1. Run the gate before reporting.\n'})
+        self.assertIn('—', self.call(data, 'docs.get', name='GOALS')['text'])     # UTF-8 read as such
+        os.remove(os.path.join(root, 'central', 'loop', 'PLAN.md'))
+        self.assertEqual(self.call(data, 'docs.get', name='PLAN')['text'], '')
 
 
 class TestStatusReport(Base):
@@ -593,17 +608,27 @@ class TestDataRules(Base):
         self.assertIsNone(loopdata.alive('container:abc', root))
 
     def test_imported_cycles(self):
-        """M73: imported cycles (no planner session) are told apart: no planner, no usage, no timings.
-
-        mtv 0.1 derives the flag in the page; its golden output has no `imported` field,
-        so the tools don't add one yet (see the task report).
-        """
+        """M73: `imported` on every cycles.list row and cycles.get: true exactly when the headline
+        starts 'Imported from project history' (any case) and there is no Planner session."""
         _, data = self.loop('mixed')
         c = self.call(data, 'cycles.get', id=3)
-        self.assertIsNone(c['planner_session'])
-        self.assertTrue(c['headline'].startswith('Imported from project history'))
-        self.assertEqual(c['usage'], [])
-        self.assertEqual(self.call(data, 'cycles.get', id=11)['planner_session'], 'cycle11-planner-k')
+        self.assertIs(c['imported'], True)
+        self.assertEqual((c['planner_session'], c['usage']), (None, []))
+        self.assertIs(self.call(data, 'cycles.get', id=11)['imported'], False)
+        rows = self.call(data, 'cycles.list')['rows']
+        self.assertEqual({r['id'] for r in rows if r['imported']}, set(range(1, 11)))
+        self.assertEqual({r['id'] for r in rows if not r['imported']}, {11, 12})
+        _, data = self.loop('basic')                       # never imported: all have a planner
+        self.assertEqual([r['imported'] for r in self.call(data, 'cycles.list')['rows']], [False] * 3)
+        self.assertIs(self.call(data, 'cycles.get', id=1)['imported'], False)
+        for headline, planner, want in (('imported FROM project HISTORY: x', None, True),
+                                        ('Imported from project history', '', True),
+                                        ('Imported from project history: x', 'cycle1-planner-p', False),
+                                        (' Imported from project history', None, False),
+                                        ('Cycle: Imported from project history', None, False),
+                                        (None, None, False), ('İmported from project history', None, False)):
+            with self.subTest(headline=headline, planner=planner):
+                self.assertIs(loopdata.imported({'headline': headline, 'planner_session': planner}), want)
 
     def test_local_days_utc_hours(self):
         """M74: days and months are local calendar dates (DST included); hours are UTC-aligned."""
