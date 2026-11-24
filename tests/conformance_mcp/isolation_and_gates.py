@@ -16,15 +16,19 @@ MAP = {
     "M105": [NA + "TestTestConfig.test_every_agent_command_is_the_failing_one",
              NA + "TestNoHarness.test_dispatcher_launches_the_failing_command",
              NA + "TestNoHarness.test_kickoff_runs_the_failing_operator_command"],
+    "M106": ["tests/test_mcp_read.py:TestReadTools.test_every_read_tool_conforms_on_every_fixture",
+             "tests/test_mcp_write.py:TestArgv.test_each_tool_runs_its_command",
+             "tests/test_mcp_write.py:TestIdentity.test_loop_session_passed_through",
+             "tests/test_mcp_write.py:TestResults.test_exit_codes",
+             "tests/test_mcp_write.py:TestResults.test_time_out_kills_the_command_and_what_it_started",
+             "tests/test_mcp_write.py:TestIdentity.test_read_only_command",
+             "tests/test_loopdata.py:TestDataRules.test_usage_incremental",
+             "tests/test_loopdata.py:TestReadOnly.test_never_opens_writable",
+             "tests/test_mcp_read.py:TestPayloadBudget.test_defaults_under_16k_on_every_fixture",
+             I + "test_loop_variables_unset_others_pass_through"],
     "M107": "tests/test_mcp_read.py:TestSdkConformance.test_sdk_client_on_every_fixture",
+    "M108": "tests/test_mcp.py:TestCommand.test_runtime_imports_only_the_standard_library",
 }
 # M104: the gates are the loop's config.env (WORKER_GATES, VALIDATION_GATES), outside
 #   this repo; nothing here can test them.
-# M106: all but the write-tool part is built: protocol test
-#   (test_mcp_read.py:TestReadTools.test_every_read_tool_conforms_on_every_fixture),
-#   data rules (test_loopdata.py:TestDataRules), never writable
-#   (test_loopdata.py:TestReadOnly.test_never_opens_writable), payload budget
-#   (test_mcp_read.py:TestPayloadBudget), isolation (test_isolated.py). Map it when the
-#   write tools' stub-msm tests land.
-# M108: test_mcp.py:TestCommand.test_runtime_imports_only_the_standard_library.
-PENDING = {"M104", "M106", "M108"}
+PENDING = {"M104"}
