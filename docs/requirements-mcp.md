@@ -61,20 +61,20 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M40** agent.log and terminal.log are not in the token; clients read them with their own tools.
 
 ## Read Tools
-**M41** Each read tool returns the same data, in the same shape, as mtv 0.1 does for the same loop, except where stated below. mtv's golden files of 0.1's output are the reference.
+**M41** Each read tool returns the same data, in the same shape, as mtv 0.1 does for the same loop, except where stated below. mtv's golden files of 0.1's output are the reference. Where 0.1's value is not an object (MCP's `structuredContent` must be one), it is wrapped: `loop.schema` as `{user_version, supported, missing}`, `audits.list` as `{rows}`, `docs.get` as `{name, text}` and `repos.status` as `{repos}`.
 **M42** Paging and size parameters have defaults that suit agents; clients may pass explicit limits.
 **M43** `loop.live()`: the live summary of the loop, as mtv 0.1's live view.
 **M44** `loop.schema()`: the database schema, as mtv 0.1 reports it.
 **M45** `cycles.list(q?, offset=0, limit=20)`: one page of cycles, newest first, as mtv 0.1's cycles page.
-**M46** `cycles.get(id)`, `tasks.get(id)`, `issues.get(id)`, `audits.get(id)`: one record, as mtv 0.1. An unknown id is `isError: true`.
-**M47** `issues.list(type?, status?, assignee_role?, assigner_role?, q?, offset=0, limit=20)`: one page of issues, filtered, as mtv 0.1's issues page.
+**M46** `cycles.get(id)`, `tasks.get(id)`, `issues.get(id)`, `audits.get(id)`: one record, as mtv 0.1. An unknown id (or, for `sessions.get`, an unknown name) is `isError: true`.
+**M47** `issues.list(type?, status?, severity?, assignee_role?, assigner_role?, q?, offset=0, limit=20)`: one page of issues, filtered, as mtv 0.1's issues page.
 **M48** `q` is a case-insensitive substring match on the fields mtv 0.1 matches.
 **M49** `audits.list(limit=20)`: the latest audits, as mtv 0.1.
 **M50** `sessions.get(name)`: one session, as mtv 0.1, including sessions known only from usage.jsonl. For operator sessions it adds `kind` and `commits` (see Operator Sessions).
 **M51** `sessions.log(name, tail_bytes=65536)`: the end of the session's agent.log, parsed as mtv 0.1 does, with at most `tail_bytes` read.
 **M52** `sessions.timeline(from?, to?, limit=500)`: session spans overlapping `from`…`to` (epoch seconds; defaults: everything up to now), from loop.db and usage.jsonl, at most `limit`.
-**M53** `metrics.buckets(by=cycle|hour|day|month, from?, to?)`: usage and cost buckets, as mtv 0.1. Without `from`/`to`: everything for `cycle`, `day` and `month`, the last 7 days for `hour`.
-**M54** `docs.get(name=GOALS|PLAN|LEARNINGS)`: that document from the central loop worktree.
+**M53** `metrics.buckets(by=cycle|hour|day|month, from?, to?)`: usage and cost buckets, as mtv 0.1. `from`/`to` (epoch seconds) select the tasks and usage records whose time is in range, for the buckets and the totals; records without a time are kept. Without `from`/`to`: everything for `cycle`, `day` and `month`, the last 7 days for `hour`.
+**M54** `docs.get(name=GOALS|PLAN|LEARNINGS)`: that document from the central loop worktree, empty when it doesn't exist.
 **M55** `repos.status()`: each repo's state, as mtv 0.1.
 **M56** `status.report()`: the output of `10km status`, as `{code, stdout, stderr, secs}`, with the 120-second time-out of writes.
 
