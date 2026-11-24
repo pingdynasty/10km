@@ -23,6 +23,7 @@
   10km launch-test [role] [--timeout SECONDS]
                                   launch a trivial agent outside the loop state
   10km gate worker|validation     run a tier's gates in the central worktrees
+  10km mcp [--read-only]          serve the loop over MCP on stdin and stdout
   10km msm ...                    the state machine
 """
 import json
@@ -212,7 +213,10 @@ def main(argv=None):
         return doctor.main(cfg, args)
     if command == "launch-test":
         return launchtest.main(cfg, args)
-    print(__doc__, file=sys.stderr)
+    if command == "mcp":
+        from . import mcp
+        return mcp.main(cfg, args)
+    print(f"unknown command {command}\n{__doc__}", file=sys.stderr)  # M6
     return 1
 
 

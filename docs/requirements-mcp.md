@@ -13,7 +13,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 ## Command
 **M1** `10km mcp [--read-only]` serves the loop it belongs to as an MCP server over stdin and stdout.
 **M2** It writes nothing to stdout that is not an MCP message. Its logs go to stderr.
-**M3** It exits when stdin closes.
+**M3** It exits when stdin closes, once it has replied to the requests it had already read.
 **M4** It finds its loop root from where its own `10km` is installed, and reads that loop's `host.env` and `config.env` itself, as other 10km commands do. A caller needs no `PATH`, `LOOP_ROOT` or sourced `host.env`.
 **M5** It runs the same way locally (`<root>/central/loop/bin/10km mcp`), in a container (`docker exec -i <name> …/bin/10km mcp`) and through `ssh`: stdio is its only transport.
 **M6** An unknown `10km` command exits non-zero with `unknown command` and the command's name on stderr, and writes nothing to stdout. (10km releases before `mcp` exit non-zero with their usage on stderr and nothing on stdout, without those words; clients recognise an older loop by the exit before any output.)
@@ -26,12 +26,12 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M11** A request for any other protocol version is rejected with -32022 (`UnsupportedProtocolVersionError`), whose `data` lists the `supported` versions (`["2026-07-28"]`) and the `requested` one.
 **M12** Every result has `resultType: "complete"`, and `io.modelcontextprotocol/serverInfo` in its `_meta`: `{"name": "10km", "version": <the 10km version>}`.
 **M13** It serves the methods `server/discover`, `tools/list` and `tools/call`. Any other method gets -32601 (method not found).
-**M14** `server/discover` returns the supported versions (`2026-07-28` only), the capabilities (tools only), and `instructions`: one line naming the loop and its root.
+**M14** `server/discover` returns the supported versions (`2026-07-28` only), the capabilities (tools only), and `instructions`: one line naming the loop and its root. Like `tools/list`, it carries `ttlMs` and `cacheScope: "private"`, which MCP requires of a discover result.
 **M15** `tools/list` returns every available tool, always in the same order, with `ttlMs` and `cacheScope: "private"`. The list depends only on how the server was started (`--read-only`), never on earlier requests.
 **M16** Each tool declares an `inputSchema` and an `outputSchema`. Its result carries the data in `structuredContent`, conforming to the `outputSchema`, and one short human-readable text item summarising it, not a second copy of the data.
 **M17** Schemas use only `type`, `properties`, `required`, `items`, `enum` and nullable types.
-**M18** An unknown tool, or a `tools/call` whose `name` or `arguments` is missing or of the wrong type, gets -32602.
-**M19** Arguments that fail the tool's `inputSchema` or its own checks (for example an empty `resolution`) give a tool result with `isError: true` and a message naming the argument.
+**M18** An unknown tool, or a `tools/call` whose `name` is missing or of the wrong type, or whose `arguments` are of the wrong type, gets -32602. `arguments` may be left out, as MCP allows: that is a call with no arguments.
+**M19** Arguments that fail the tool's `inputSchema` or its own checks (for example an empty `resolution`), and arguments the tool doesn't take, give a tool result with `isError: true` and a message naming the argument.
 **M20** A tool that fails while running (for example "Can't read loop.db: …") gives a result with `isError: true` and the message.
 **M21** Notifications get no reply. On `notifications/cancelled` for a running request, the server sends nothing more for that request; other notifications are ignored.
 **M22** It sends no requests, no `notifications/message` and no list-changed notifications, and does not implement `subscriptions/listen`, Logging, Roots or Sampling.
