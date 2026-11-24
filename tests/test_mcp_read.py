@@ -17,10 +17,10 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 import mcpcalls  # noqa: E402
 import schemacheck  # noqa: E402
 from test_mcp import Client, META, VERSION  # noqa: E402
-import testenv  # noqa: E402
 
 BUDGET = 16 * 1024  # M57, bytes of the serialised tools/call result
 
