@@ -69,6 +69,10 @@ the Dispatcher or the Curator flow.
 - Requirement IDs map to tests or prompt phrases in `tests/conformance/`, one file
   per section of the requirements; `python3 tests/conformance.py` lists what is
   unmapped.
+- The `Mn` IDs of `docs/requirements-mcp.md` map the same way in
+  `tests/conformance_mcp/`, one file per `##` section (`###` subsections belong to
+  theirs); `python3 tests/conformance.py` reports them too. Only M1-M108 may be
+  pending: map a new `Mn` when you add it.
 - `loopstate.schema.json` is generated from the State block of the requirements:
   after changing that block run `python3 -m tenkm.schema` (a test checks it).
 - A loop's gates are plain commands, e.g.

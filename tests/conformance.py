@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Conformance: every requirement ID in docs/requirements.md maps to evidence.
+"""Conformance: every requirement ID maps to evidence.
 
-The map is split into one file per docs/requirements.md section, in tests/conformance/
-(plain Python, loaded by path). Each file sets:
+Two requirement files are checked the same way, each with its own map directory
+(plain Python, loaded by path), one map file per `#`/`##` section of the file:
+
+- docs/requirements.md, IDs `Rn`, map in tests/conformance/;
+- docs/requirements-mcp.md, IDs `Mn`, map in tests/conformance_mcp/.
+
+Each map file sets:
 
     SECTION = "State Machine"          # the `#`/`##` heading, exactly
     MAP = {
@@ -17,11 +22,12 @@ Evidence is checked to exist: a test by parsing its module for the class and
 method; a prompt by reading it and, if given, finding the phrase (whitespace is
 normalised, so phrases may span line breaks).
 
-It fails if an ID in docs/requirements.md is neither mapped nor pending, if evidence is
-missing, if a file names an ID that isn't in docs/requirements.md or isn't in its
-section, or if an ID appears twice (in one file's MAP and PENDING, or in two
-files). PENDING must only shrink: it may hold only IDs up to LAST_PENDABLE, so a
-requirement added later must be mapped when it is added.
+It fails if an ID in the requirements file is neither mapped nor pending, if
+evidence is missing, if a file names an ID that isn't in the requirements file or
+isn't in its section, or if an ID appears twice (in one file's MAP and PENDING, or
+in two files). PENDING must only shrink: it may hold only IDs up to the file's
+last pendable ID (R311, M108), so a requirement added later must be mapped when
+it is added.
 
 Run alone to print what is unmapped or pending: python3 tests/conformance.py
 """
@@ -40,17 +46,38 @@ MAP_DIR = os.path.join(TESTS, "conformance")
 LAST_PENDABLE = 311
 
 HEADING = re.compile(r"^(#{1,2}) (.+?)\s*$")
-BOLD_ID = re.compile(r"\*\*(R\d+)\*\*")
-CODE_ID = re.compile(r"#\s*(R\d+)\b")
 TEST_REF = re.compile(r"^(tests/[\w./-]+\.py):(\w+)\.(\w+)$")
+
+
+class Requirements:
+    """One requirements file, its ID prefix, its map directory and its last
+    pendable ID number."""
+
+    def __init__(self, path, prefix, map_dir, last_pendable):
+        self.path, self.prefix = path, prefix
+        self.map_dir, self.last_pendable = map_dir, last_pendable
+        self.bold_id = re.compile(r"\*\*(%s\d+)\*\*" % prefix)
+        self.code_id = re.compile(r"#\s*(%s\d+)\b" % prefix)
+
+    @property
+    def name(self):
+        return os.path.relpath(self.path, CODE)
+
+
+RN = Requirements(REQUIREMENTS, "R", MAP_DIR, LAST_PENDABLE)
+# M1-M108 are the first version of docs/requirements-mcp.md (M101-M103 cited by
+# tests/test_isolated.py).
+MN = Requirements(os.path.join(CODE, "docs", "requirements-mcp.md"), "M",
+                  os.path.join(TESTS, "conformance_mcp"), 108)
+ALL = (RN, MN)
 
 
 def id_number(rid):
     return int(rid[1:])
 
 
-def parse_requirements(text):
-    """Return ({id: section}, [duplicate ids]) from docs/requirements.md text."""
+def parse_requirements(text, reqs=RN):
+    """Return ({id: section}, [duplicate ids]) from a requirements file's text."""
     ids, dups = {}, []
     section, in_block = None, False
     for line in text.splitlines():
@@ -61,7 +88,7 @@ def parse_requirements(text):
         if m and not in_block:
             section = m.group(2)
             continue
-        found = CODE_ID.findall(line) if in_block else BOLD_ID.findall(line)
+        found = (reqs.code_id if in_block else reqs.bold_id).findall(line)
         for rid in found:
             if rid in ids:
                 dups.append(rid)
@@ -72,11 +99,12 @@ def parse_requirements(text):
 def load_maps(directory=MAP_DIR):
     """Load every map file: [(path, SECTION, MAP, PENDING)], sorted by path."""
     maps = []
+    tag = os.path.basename(directory)
     for name in sorted(os.listdir(directory)):
         if not name.endswith(".py") or name.startswith("_"):
             continue
         path = os.path.join(directory, name)
-        spec = importlib.util.spec_from_file_location(f"conformance_map_{name[:-3]}", path)
+        spec = importlib.util.spec_from_file_location(f"{tag}_map_{name[:-3]}", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         maps.append((path, getattr(module, "SECTION", None), dict(getattr(module, "MAP", {})),
@@ -141,15 +169,16 @@ def check_evidence(evidence):
     return [f"bad evidence {evidence!r}: use tests/<file>.py:Class.method or prompts/<file>.md"]
 
 
-def check(requirements_text=None, maps=None):
-    """Check the map against docs/requirements.md. Returns a dict with lists:
-    errors, unmapped (neither mapped nor pending), pending, mapped."""
+def check(requirements_text=None, maps=None, reqs=RN):
+    """Check a map against its requirements file (docs/requirements.md unless
+    `reqs` says otherwise). Returns a dict with lists: errors, unmapped (neither
+    mapped nor pending), pending, mapped; and the total number of IDs."""
     if requirements_text is None:
-        with open(REQUIREMENTS) as f:
+        with open(reqs.path) as f:
             requirements_text = f.read()
-    ids, dups = parse_requirements(requirements_text)
-    maps = load_maps() if maps is None else maps
-    errors = [f"docs/requirements.md: {rid} appears more than once" for rid in dups]
+    ids, dups = parse_requirements(requirements_text, reqs)
+    maps = load_maps(reqs.map_dir) if maps is None else maps
+    errors = [f"{reqs.name}: {rid} appears more than once" for rid in dups]
     sections = {s for s in ids.values()}
     seen, mapped, pending = {}, set(), set()
     files_by_section = {}
@@ -167,36 +196,40 @@ def check(requirements_text=None, maps=None):
                 continue
             seen[rid] = name
             if rid not in ids:
-                errors.append(f"{name}: {rid} is not in docs/requirements.md")
+                errors.append(f"{name}: {rid} is not in {reqs.name}")
             elif ids[rid] != section:
                 errors.append(f"{name}: {rid} belongs to section {ids[rid]!r}")
         for rid, evidence in mapping.items():
             errors += [f"{name}: {rid}: {p}" for p in check_evidence(evidence)]
             mapped.add(rid)
         for rid in pend:
-            if rid in ids and id_number(rid) > LAST_PENDABLE:
-                errors.append(f"{name}: {rid} is newer than R{LAST_PENDABLE} and can't be "
-                              "pending: map it")
+            if rid in ids and id_number(rid) > reqs.last_pendable:
+                errors.append(f"{name}: {rid} is newer than {reqs.prefix}{reqs.last_pendable} "
+                              "and can't be pending: map it")
             pending.add(rid)
     order = sorted(ids, key=id_number)
     unmapped = [rid for rid in order if rid not in mapped and rid not in pending]
+    map_dir = os.path.relpath(reqs.map_dir, CODE)
     for rid in unmapped:
         errors.append(f"{rid} ({ids[rid]}) is not mapped: add it to the map file for its "
-                      "section in tests/conformance/")
+                      f"section in {map_dir}/")
     return {"errors": errors, "unmapped": unmapped,
             "pending": [rid for rid in order if rid in pending],
             "mapped": [rid for rid in order if rid in mapped], "total": len(ids)}
 
 
 def main():
-    result = check()
-    print(f"{len(result['mapped'])} of {result['total']} requirement IDs mapped, "
-          f"{len(result['pending'])} pending, {len(result['unmapped'])} unmapped")
-    if result["pending"]:
-        print("Pending: " + " ".join(result["pending"]))
-    for error in result["errors"]:
-        print("ERROR: " + error)
-    return 1 if result["errors"] else 0
+    failed = False
+    for reqs in ALL:
+        result = check(reqs=reqs)
+        print(f"{reqs.name}: {len(result['mapped'])} of {result['total']} requirement IDs "
+              f"mapped, {len(result['pending'])} pending, {len(result['unmapped'])} unmapped")
+        if result["pending"]:
+            print("Pending: " + " ".join(result["pending"]))
+        for error in result["errors"]:
+            print("ERROR: " + error)
+        failed = failed or bool(result["errors"])
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
