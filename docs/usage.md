@@ -243,6 +243,27 @@ context, and clients may pass larger limits):
 result with `isError: true` and the reason. On a loop that has never run, the
 reads that need loop.db say it has no database yet.
 
+The write tools run the same commands an operator would, from the server's own
+`bin/`, with the server's environment, one at a time:
+
+| Tool | Runs |
+|---|---|
+| `issues.answer(id, resolution, operator?)` | `msm issue update <id> {"status":"answered","resolution":…}` |
+| `issues.resolve(id, resolution, operator?)` | `msm issue update <id> {"status":"resolved","resolution":…}` |
+| `issues.create_backlog(title, description?, severity=low)` | `msm issue create` for a Planner backlog item |
+| `loop.stop(reason?)`, `loop.kill(reason?)` | `10km pause [reason]`, `10km pause --now [reason]` |
+| `loop.resume()`, `loop.dispatch()` | `10km resume`, `10km dispatch` |
+| `loop.start()` | `10km start`, detached, so run-loop outlives the server |
+| `sessions.done(name)` | `10km session done <name>` |
+
+With `LOOP_SESSION` set they act as that session, under msm's rules (an agent can't
+answer the operator's escalations). `operator` adds ` (by <operator> via <client>)`
+to the resolution, the client being the caller's `clientInfo` name. An empty
+`resolution` or `title` runs nothing. Each returns `{code, stdout, stderr, secs}`;
+a non-zero code is an error result. A command still running after 120 s is killed.
+In 10km's container (`TENKM_CONTAINER=1`), run-loop is the main process, so
+`loop.start` refuses.
+
 ## Metrics and logs
 
 `10km metrics [--cycle N] [--json]` lists every session the loop still knows of, by cycle and role: its task and outcome, start and duration, commits on main (by `Loop-Session:` trailer) and harness usage (agent time, turns, tokens, cost or credits); then totals per cycle and role. Sessions are removed once curated, so times come from what survives: the session row, the Worker's task, the session's lines in the action log, and usage records. `--json` gives the same data for agents.

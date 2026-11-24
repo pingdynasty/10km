@@ -33,7 +33,10 @@ RUN userdel --remove node \
 COPY --chown=monkey:monkey . /opt/10km
 
 USER monkey
+# TENKM_CONTAINER: run-loop is this container's main process, so `10km mcp`'s
+# loop.start refuses to start another (docs/requirements-mcp.md M65).
 ENV LOOP_ROOT=/home/monkey/loop \
+    TENKM_CONTAINER=1 \
     PATH=/home/monkey/loop/central/loop/bin:/opt/10km/bin:/home/monkey/.local/bin:$PATH
 VOLUME ["/home/monkey"]
 ENTRYPOINT ["/usr/bin/tini", "--"]

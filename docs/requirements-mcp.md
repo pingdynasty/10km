@@ -49,8 +49,8 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M30** With `LOOP_SESSION` set, the caller is that agent session: it gets the same read tools as the operator, and write tools act as that session, under msm's own rules. The server adds no rules of its own.
 **M31** With `--read-only`, write tools are not listed, and calling one is rejected as an unknown tool.
 **M32** Write tools change the loop only by running msm or a 10km command in a subprocess with the server's environment; the server never writes the database.
-**M33** A write's subprocess is killed after 120 seconds, and the write reports the time-out.
-**M34** Every write returns `{code, stdout, stderr, secs}`: exit code, output, and seconds taken. A non-zero `code` is also `isError: true`.
+**M33** A write's subprocess is killed after 120 seconds, with any processes it started in its own process group, and the write reports the time-out.
+**M34** Every write that runs returns `{code, stdout, stderr, secs}`: exit code, output, and seconds taken. `code` is `null` when the command timed out or couldn't start. A `code` other than 0 is also `isError: true`, with the same `{code, stdout, stderr, secs}`.
 **M35** The server opens loop.db read-only and never writable.
 **M36** If loop.db's `-shm` file can't be created, the error says so plainly, naming the file.
 
@@ -89,7 +89,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M62** `resolution` and `title` must be non-empty (after trimming whitespace); otherwise nothing is run.
 **M63** `loop.stop(reason?)` runs `10km pause [reason]`; `loop.kill(reason?)` runs `10km pause --now [reason]`; `loop.resume()` runs `10km resume`; `loop.dispatch()` runs `10km dispatch`.
 **M64** `loop.start()` runs `10km start` detached (a new session, stdio closed), so run-loop outlives the server, and returns once it has started.
-**M65** In a container, where run-loop is the main process, `loop.start` runs nothing and reports an error explaining that the container's run-loop is already the scheduler.
+**M65** In a container, where run-loop is the main process, `loop.start` runs nothing and reports an error explaining that the container's run-loop is already the scheduler. 10km's image marks its containers with `TENKM_CONTAINER=1` in their environment, which every `docker exec` inherits.
 **M66** `sessions.start_one_shot`, `sessions.start_interactive`, `sessions.restart_interactive`, `sessions.stop_agent`, `sessions.cancel`, `sessions.done`, `sessions.terminal_write` and `sessions.terminal_resize` are write tools (see Operator Sessions). `sessions.done(name)` runs `10km session done <name>`.
 **M67** Each write tool's description says plainly what it does and what can't be undone. `loop.kill`'s names the consequences: running agents stopped, their sessions expired, unfinished work not merged. `sessions.cancel`'s says the work won't be merged and uncommitted changes are lost.
 

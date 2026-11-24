@@ -252,7 +252,7 @@ class TestProtocol(McpCase):
                                      f"{tool['name']} {key}")
 
     def test_every_tool_without_required_arguments_conforms_to_its_output_schema(self):  # M16
-        c = self.start()
+        c = self.start("--read-only")  # write tools would change the loop: test_mcp_write.py
         for tool in c.result("tools/list")["tools"]:
             if tool["inputSchema"].get("required"):
                 continue

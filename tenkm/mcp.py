@@ -419,7 +419,7 @@ class Server:
             text = (tool.get("summary") or (lambda d: summary(tool["name"], d)))(data)
             json.dumps(data)  # fail here, as a tool error, rather than in send
         except ToolError as e:
-            return _error_result(str(e))
+            return _error_result(str(e), e.data)
         except Exception as e:  # M20: a tool that fails while running
             log(f"{tool['name']} failed:\n{traceback.format_exc().rstrip()}")
             return _error_result(f"{tool['name']} failed: {type(e).__name__}: {e}")
@@ -429,8 +429,11 @@ class Server:
                 "isError": False}
 
 
-def _error_result(message):
-    return {"content": [{"type": "text", "text": message}], "isError": True}
+def _error_result(message, data=None):
+    result = {"content": [{"type": "text", "text": message}], "isError": True}
+    if data is not None:  # M34: a failed write still returns {code, stdout, stderr, secs}
+        result["structuredContent"] = data
+    return result
 
 
 # --- tools ----------------------------------------------------------------------
@@ -566,9 +569,10 @@ def read_tools(cfg):
 
 def tools(cfg):
     """Every tool `10km mcp` serves, in tools/list order (M15): spec §2's table,
-    loop.live first and loop.changes second."""
+    loop.live first and loop.changes second, then the write tools (PH3)."""
+    from .mcpwrite import write_tools
     reads = read_tools(cfg)
-    return reads[:1] + [changes_tool(cfg)] + reads[1:]
+    return reads[:1] + [changes_tool(cfg)] + reads[1:] + write_tools(cfg)
 
 
 def instructions(cfg):
