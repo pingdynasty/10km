@@ -11,6 +11,7 @@ requirements are in [requirements.md](requirements.md); how a loop is used is in
 - `bin/`: entry points. Python entry points are thin wrappers over `tenkm`; Bash is
   only for light scripts.
 - `hooks/`: git hooks (Bash).
+- `scripts/`: developer tools, e.g. `scripts/isolated` (see Testing).
 - `prompts/`: role prompts. Each loop adapts these.
 - `config.env`: loop settings, sourced as shell; environment variables override.
 - `docs/`: requirements, usage, this file.
