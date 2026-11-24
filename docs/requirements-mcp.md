@@ -61,7 +61,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M40** agent.log and terminal.log are not in the token; clients read them with their own tools.
 
 ## Read Tools
-**M41** Each read tool returns the same data, in the same shape, as mtv 0.1 does for the same loop, except where stated below. mtv's golden files of 0.1's output are the reference. Where 0.1's value is not an object (MCP's `structuredContent` must be one), it is wrapped: `loop.schema` as `{user_version, supported, missing}`, `audits.list` as `{rows}`, `docs.get` as `{name, text}` and `repos.status` as `{repos}`.
+**M41** Each read tool returns the same data, in the same shape, as mtv 0.1 does for the same loop, except where stated below. mtv's golden files of 0.1's output are the reference. Where 0.1's value is not an object (MCP's `structuredContent` must be one), it is wrapped: `loop.schema` as `{user_version, supported, missing}`, `audits.list` as `{rows}`, `docs.get` as `{name, text}` and `repos.status` as `{repos}`. One field is added to 0.1's shapes: `imported` (boolean, always present) on every `cycles.list` row and on `cycles.get` (M73).
 **M42** Paging and size parameters have defaults that suit agents; clients may pass explicit limits.
 **M43** `loop.live()`: the live summary of the loop, as mtv 0.1's live view.
 **M44** `loop.schema()`: the database schema, as mtv 0.1 reports it.
@@ -100,7 +100,7 @@ Each rule has a fixture and a test in 10km's suite.
 **M70** A `harness` value that isn't a plain name (older loops logged `VAR=value`) is reported as `unknown`.
 **M71** Sessions removed from loop.db still appear, from usage.jsonl.
 **M72** `alive` is `null` (unknown) when a session's working directory doesn't exist on this host.
-**M73** Cycles imported from project history (no Planner session) are flagged `imported: true`.
+**M73** Cycles imported from project history (no Planner session) are flagged `imported: true`: true exactly when, as mtv 0.1's page decides it, the headline starts with `Imported from project history` (ASCII letters in any case) and the cycle has no Planner session (null or empty); `false` otherwise.
 **M74** Days and months are local calendar dates; hours are aligned to UTC.
 **M75** agent.log is read as Claude `stream-json`, Claude single-result JSON, Kiro output, or plain text lines.
 **M76** A loop that has never run (no database) is served: read tools return empty data or a plain error, never a crash.
