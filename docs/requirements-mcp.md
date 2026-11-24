@@ -109,7 +109,7 @@ Each rule has a fixture and a test in 10km's suite.
 An operator session has a worktree of every repo on its own branch, and the operator's agent (`OPERATOR_AGENT`) working in it. It is one-shot or interactive.
 
 ### Shared
-**M77** 10km runs `OPERATOR_AGENT` for an operator session through `LAUNCHER`, as the Dispatcher runs agent roles: the launcher's handle goes on the session record, a line with role `operator` goes to usage.jsonl once the agent has exited (recorded by the next Dispatcher pass, `session stop` or the session's removal), and the launcher can stop the agent.
+**M77** 10km runs `OPERATOR_AGENT` for an operator session through `LAUNCHER`, as the Dispatcher runs agent roles: the launcher's handle goes on the session record, a line with role `operator` goes to usage.jsonl once the agent has exited (recorded by the next Dispatcher pass, `session stop` or the session's removal), and the launcher can stop the agent. For such sessions this replaces requirements.md's R160 (sessions not launched by the Dispatcher have no handle).
 **M78** The Dispatcher still never times out or stops operator sessions, they don't count toward `MAX_CONCURRENT_AGENTS`, and `pause --now` and `stop --now` leave them alone.
 **M79** Operator agents run with the harness's permission checks off, as the loop's agents do; 10km adds no limits of its own.
 **M80** `10km session stop <name>` stops the session's agent within `KILL_GRACE`. The session stays active and its commits stay.
