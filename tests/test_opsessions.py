@@ -71,9 +71,11 @@ class OneShotCase(CurateScriptCase):
 
 class TestDetach(OneShotCase):
     def test_returns_at_once_with_handle_log_and_usage(self):  # M86 M77 M88 M85
-        p, secs = self.start("add", "the", "file", FAKE_OPERATOR="slow", FAKE_DELAY="3")
+        # The agent waits for the release file: the command must return while it
+        # still runs, without a wall-clock bound a loaded host could break.
+        release = testenv.release_file(self)
+        p, _ = self.start("add", "the", "file", FAKE_OPERATOR="wait", FAKE_RELEASE=release)
         self.assertExit(p, 0)
-        self.assertLess(secs, 3)  # before the agent, which sleeps 3 s first, is done
         name = p.stdout.strip()
         self.assertEqual(p.stdout, name + "\n")  # stdout: the session name only
         self.assertIn(f"10km session stop {name}", p.stderr)
@@ -84,6 +86,8 @@ class TestDetach(OneShotCase):
         directory = os.path.join(self.loop.root, name)
         self.assertTrue(os.path.exists(os.path.join(directory, "agent.log")))
         self.assertEqual(self.data().session(name)["kind"], "one_shot")
+        self.assertEqual(self.committed(name), [])  # the agent hasn't done its work
+        open(release, "w").close()
         # The agent follows its instructions, commits, marks the session done (M88).
         self.assertTrue(wait_for(lambda: self.alive(name) is False))
         self.assertEqual(self.record(name)["status"], "done")
@@ -246,9 +250,11 @@ class TestExitCode(OneShotCase):
             return json.load(f)
 
     def test_zero_and_non_zero(self):  # M110 M77
-        name = self.started("work", FAKE_OPERATOR="slow", FAKE_DELAY="2")
+        release = testenv.release_file(self)  # holds the agent: no timing
+        name = self.started("work", FAKE_OPERATOR="wait", FAKE_RELEASE=release)
         self.assertIsNone(self.code(name))            # running
         self.assertRegex(self.record(name)["handle"], r"^process:\d+:.+")  # the handle as before
+        open(release, "w").close()
         self.assertTrue(wait_for(lambda: self.alive(name) is False))
         self.assertEqual(self.code(name), 0)
         status = self.agent_json(name)

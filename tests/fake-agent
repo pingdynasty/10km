@@ -6,6 +6,7 @@
 # the first one set, e.g. FAKE_CYCLE1_WORKER2, FAKE_WORKER2, FAKE_WORKER:
 #   ok        (default) do the role's work and set the session done
 #   slow      the same, after sleeping FAKE_DELAY seconds (default 2)
+#   wait      the same, once the file FAKE_RELEASE exists (the test creates it)
 #   hang      never finish (a Worker commits its work first)
 #   die       exit 1 without setting the session done (a Worker commits first)
 #   conflict  Worker: write its session name to shared.txt instead of <task>.txt
@@ -84,6 +85,9 @@ usage_result() {  # a Claude-like JSON result
 [ "${FAKE_USAGE-}" = 1 ] && trap usage_result EXIT
 
 [ "$mode" = slow ] && sleep "${FAKE_DELAY:-2}"
+if [ "$mode" = wait ]; then
+  while [ ! -e "$FAKE_RELEASE" ]; do sleep 0.05; done
+fi
 
 case $s in
   *-planner-*)

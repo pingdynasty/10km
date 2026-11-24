@@ -349,12 +349,15 @@ class TestTerminalTools(TerminalCase):
         tools = self.tools()
         out = tools["sessions.terminal_resize"]["handler"]({"name": name, "cols": 99, "rows": 33})
         self.assertEqual(out["code"], 0)
-        self.assertTrue(wait_for(lambda: b"winch 33 99" in self.log(name)))
+        self.assertTrue(wait_for(lambda: b"winch 33 99" in self.log(name)), self.log(name))
         out = self.type(name, b"hi\r")
         self.assertEqual((out["code"], out["stderr"]), (0, ""))
-        self.assertTrue(wait_for(lambda: b"echo: hi" in self.log(name)))
-        self.type(name, b"exit 0\r")
-        self.assertTrue(wait_for(lambda: self.alive(name) is False))
+        self.assertTrue(wait_for(lambda: b"echo: hi" in self.log(name)), self.log(name))
+        self.assertEqual(self.type(name, b"exit 0\r")["code"], 0)
+        # Wait for what the tools go by: the exit code in terminal.json (M93, M98),
+        # as well as the launcher's view (the host gone).
+        self.assertTrue(wait_for(lambda: self.exited(name) and self.alive(name) is False),
+                        self.log(name))
         for tool, args in (("sessions.terminal_write", {"name": name, "data": _b64(b"x")}),
                            ("sessions.terminal_resize", {"name": name, "cols": 10, "rows": 10})):
             with self.assertRaisesRegex(ToolError, "isn't alive"):

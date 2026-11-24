@@ -6,6 +6,7 @@ import fcntl
 import glob
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -376,15 +377,23 @@ class TestGateScript(GateCase):
 
     def test_a_quick_gate_returns_well_under_a_second(self):
         # R34: waiting on the detached run doesn't round a quick gate up to a
-        # second. Best of three distinct runs, so load on the host can't make it flaky.
-        times = []
+        # second. What is timed is that wait: from the gate command's own end (it
+        # writes the time) to `gate`'s exit, not the start-up of python, bash and git
+        # before it, which a loaded host can stretch past a second (0.88 s once).
+        # Best of three distinct runs.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        waits = []
         for n in range(3):
-            start = time.monotonic()
-            p, results = self.gate(f"true {n}")
-            times.append(time.monotonic() - start)
+            end = os.path.join(tmp, f"end{n}")
+            p, results = self.gate(f"{shlex.quote(sys.executable)} -c "
+                                   f"\"import time; open('{end}', 'w').write(repr(time.time()))\"")
+            exited = time.time()
             self.assertExit(p, 0)
             self.assertEqual(results[0]["result"], "passed")
-        self.assertLess(min(times), 0.8, times)
+            with open(end) as f:
+                waits.append(exited - float(f.read()))
+        self.assertLess(min(waits), 0.5, waits)
 
     def test_killed_gate_counts_as_failed_and_is_rerun(self):
         command = "sleep 60"
