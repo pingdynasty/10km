@@ -46,11 +46,14 @@ UNKNOWN = "no-such-record"
 
 def kinds():
     """The fixture kinds mtvfixtures.make_loop builds, in the order it tests them:
-    its KINDS if it has one, else every `kind == '...'` branch of make_loop."""
+    its KINDS if it has one, else every kind make_loop's `kind == '...'` and
+    `kind in ('...', ...)` branches name."""
     declared = getattr(mtvfixtures, "KINDS", None)
     if declared:
         return tuple(declared)
-    found = re.findall(r"kind == '(\w+)'", inspect.getsource(mtvfixtures.make_loop))
+    found = []
+    for m in re.finditer(r"kind (?:==|in) (\([^)]*\)|'\w+')", inspect.getsource(mtvfixtures.make_loop)):
+        found += re.findall(r"'(\w+)'", m.group(1))
     return tuple(dict.fromkeys(found))
 
 
