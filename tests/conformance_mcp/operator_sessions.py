@@ -37,6 +37,6 @@ MAP = {
     "M88": DETACH,
     "M89": [ARGV, W + "TestResults.test_empty_arguments_run_nothing"],
 }
-# M79: OPERATOR_AGENT's permission flags are host.env's (kickoff), not yet checked.
+MAP["M79"] = O + "TestPresetPermissions.test_operator_agents_run_without_permission_checks"
 # M90-M100: task B (interactive sessions).
-PENDING = {"M79"} | {f"M{n}" for n in range(90, 101)}
+PENDING = {f"M{n}" for n in range(90, 101)}

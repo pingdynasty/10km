@@ -72,34 +72,44 @@ class Runner:
         when the command couldn't start or was killed at the time-out (M33)."""
         exe = os.path.join(self.bin_dir, argv[0])
         cwd = self.cfg.root if os.path.isdir(self.cfg.root) else None
-        t0 = time.monotonic()
-        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        result, _ = run_script(exe, argv[1:], self.env, self.timeout, cwd=cwd, label=argv[0])
+        return result
+
+
+def run_script(exe, args, env, timeout, cwd=None, label=None):
+    """Runs the Python script `exe` with `args` as the write tools do (M33): in a
+    session of its own, stdin closed, output in temporary files, its process group
+    killed after `timeout` seconds. Returns ({code, stdout, stderr, secs}, timed_out);
+    code is None when it couldn't start or was killed. Also status.report's and
+    metrics.report's runner (M56, M109)."""
+    t0 = time.monotonic()
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            p = subprocess.Popen([sys.executable, exe, *args], cwd=cwd, env=env,
+                                 stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                 start_new_session=True)
+        except OSError as e:
+            return ({"code": None, "stdout": "", "stderr": f"Can't run {label or exe}: {e}",
+                     "secs": round(time.monotonic() - t0, 3)}, False)
+        timed_out = False
+        try:
+            code = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
             try:
-                p = subprocess.Popen([sys.executable, exe, *argv[1:]], cwd=cwd, env=self.env,
-                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                     start_new_session=True)
-            except OSError as e:
-                return {"code": None, "stdout": "", "stderr": f"Can't run {argv[0]}: {e}",
-                        "secs": round(time.monotonic() - t0, 3)}
-            timed_out = False
-            try:
-                code = p.wait(timeout=self.timeout)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)  # the command and what it started
-                except OSError:
-                    p.kill()
-                p.wait()
-                code = None
-            secs = round(time.monotonic() - t0, 3)
-            out.seek(0)
-            err.seek(0)
-            stdout, stderr = _tail(out.read()), _tail(err.read())
-        if timed_out:
-            stderr += (("\n" if stderr and not stderr.endswith("\n") else "")
-                       + f"10km mcp: timed out after {self.timeout} s; killed\n")
-        return {"code": code, "stdout": stdout, "stderr": stderr, "secs": secs}
+                os.killpg(p.pid, signal.SIGKILL)  # the command and what it started
+            except OSError:
+                p.kill()
+            p.wait()
+            code = None
+        secs = round(time.monotonic() - t0, 3)
+        out.seek(0)
+        err.seek(0)
+        stdout, stderr = _tail(out.read()), _tail(err.read())
+    if timed_out:
+        stderr += (("\n" if stderr and not stderr.endswith("\n") else "")
+                   + f"10km mcp: timed out after {timeout} s; killed\n")
+    return {"code": code, "stdout": stdout, "stderr": stderr, "secs": secs}, timed_out
 
 
 def _label(argv):

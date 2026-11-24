@@ -1,7 +1,8 @@
 """One-shot operator sessions (docs/requirements-mcp.md, Operator Sessions: M77,
 M78, M80-M82, M86-M88, and M85's `kind`): `10km session start --detach`,
 `session stop` and `session cancel`, run as subprocesses against a temporary
-loop (ScriptLoop) with tests/fake-agent as OPERATOR_AGENT.
+loop (ScriptLoop) with tests/fake-agent as OPERATOR_AGENT; and the presets'
+OPERATOR_AGENT permission flags (M79).
 """
 import json
 import os
@@ -16,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from testenv import SUFFIX, wait_for  # noqa: E402
 from test_curate_scripts import CurateScriptCase  # noqa: E402
-from tenkm import config, launchers, loopdata  # noqa: E402
+from tenkm import config, launchers, loopdata, presets  # noqa: E402
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
@@ -254,6 +255,38 @@ class TestKind(unittest.TestCase):
         self.assertEqual(kind(dict(gone), "one_shot")["kind"], "one_shot")
         self.assertIsNone(kind(dict(gone))["kind"])
         self.assertNotIn("kind", kind({"session": None, "usage": [{"role": "worker"}]}, "x"))
+
+
+class TestPresetPermissions(unittest.TestCase):
+    """M79: each preset's OPERATOR_AGENT turns the harness's permission checks off in
+    one-shot and interactive runs, with the flag its LOOP_AGENT uses."""
+
+    @staticmethod
+    def argv(cmd, **env):
+        """The words the shell runs for `cmd` (its variables expanded as launches do)."""
+        env = dict({"PATH": os.environ.get("PATH", "")}, **env)
+        p = subprocess.run(["sh", "-c", 'eval "set -- $CMD"; printf "%s\\n" "$@"'],
+                           env=dict(env, CMD=cmd), capture_output=True, text=True, check=True)
+        return p.stdout.splitlines()
+
+    def test_operator_agents_run_without_permission_checks(self):
+        self.assertEqual(set(presets.PERMISSION_FLAGS), set(presets.PRESETS))
+        known = {f for f in presets.PERMISSION_FLAGS.values() if f}
+        for name, flag in presets.PERMISSION_FLAGS.items():
+            loop_argv = self.argv(presets.command(name, "LOOP_AGENT"), SESSION="s", FIRST_MESSAGE="go on")
+            for mode, env in (("one-shot", {"ONE_SHOT": "1"}), ("interactive", {})):
+                for first in ("go on", ""):
+                    with self.subTest(preset=name, mode=mode, message=first):
+                        argv = self.argv(presets.command(name, "OPERATOR_AGENT"), SESSION="s",
+                                         FIRST_MESSAGE=first, **env)
+                        if flag:
+                            self.assertIn(flag, argv)
+                            self.assertIn(flag, loop_argv)  # the loop's agents' flag
+                        else:   # pi asks none; codex's isn't known (tenkm/presets.py)
+                            self.assertFalse(known & set(argv + loop_argv))
+                        if first:
+                            self.assertEqual(argv[-1], first)
+        self.assertIsNone(presets.PERMISSION_FLAGS["pi"])
 
 
 if __name__ == "__main__":
