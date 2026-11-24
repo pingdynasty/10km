@@ -58,5 +58,16 @@ MAP = {
     "M99": [TT + "test_write_and_resize"],
     "M100": [TT + "test_absent_with_read_only", W + "TestIdentity.test_read_only_command"],
 }
+E = O + "TestExitCode."
+SO = D + "TestSessionOutcome."
+SERVER = "tests/test_mcp_read.py:TestReadTools.test_session_worktrees_and_commits_through_the_server"
+MAP["M110"] = [E + "test_zero_and_non_zero", E + "test_stopped_agent", E + "test_cancelled_session",
+               SO + "test_exit_code_of_operator_sessions", SO + "test_to_mtv01_drops_them",
+               TR + "test_refused_while_alive_then_continues_the_log",
+               TC + "test_stop_stops_the_agent_and_its_host", SERVER]
+MAP["M111"] = [E + "test_cancelled_session", SO + "test_cancelled_session",
+               SO + "test_cancelled_without_a_usage_line", SO + "test_bad_records_are_ignored",
+               SO + "test_to_mtv01_drops_them", TC + "test_cancel_removes_the_session", SERVER]
+MAP["M97"] = MAP["M97"] + [SO + "test_terminal_read_defaults_under_16k"]
 MAP["M79"] = O + "TestPresetPermissions.test_operator_agents_run_without_permission_checks"
 PENDING = set()

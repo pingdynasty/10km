@@ -1,5 +1,6 @@
 """tenkm.opsessions: operator sessions with an agent run through the launcher
-(docs/requirements-mcp.md, Operator Sessions: M77-M82, M86-M88; `kind` of M85).
+(docs/requirements-mcp.md, Operator Sessions: M77-M82, M86-M88, M110, M111;
+`kind` of M85).
 
     start_one_shot(cfg, user, message)  `10km session start <user> --detach -- <message>`
     start_interactive(cfg, user, cols, rows)
@@ -14,7 +15,9 @@ and a usage.jsonl line with role operator once it has exited (the Dispatcher's
 next pass, `session stop` or the session's removal records it). The Dispatcher
 never times out, stops or counts operator sessions (M78, tenkm/dispatch.py). The
 session's kind (M85) is in <session dir>/session.json while the session exists,
-and in its usage line after.
+and in its usage line after. The launcher runs tenkm/agentexit.py in the agent's
+place, which runs OPERATOR_AGENT and records its exit code in
+<session dir>/agent.json (M110).
 
 An interactive session's agent (M90-M94) runs on a pseudo-terminal held by
 tenkm/termhost.py, which the launcher starts in place of OPERATOR_AGENT (the
@@ -35,6 +38,10 @@ from . import gitutil, launchers, msm, sessions, usage
 ONE_SHOT = "one_shot"
 INTERACTIVE = "interactive"
 HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "termhost.py")
+WRAPPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agentexit.py")
+ONE_SHOT_VAR = "TENKM_ONE_SHOT_AGENT"   # the wrapper's agent command (M110)
+AGENT_STATUS = "agent.json"             # a one-shot agent's {code, ...} (M110)
+CANCELLED_DIR = "cancelled"             # under <root>/.10km: cancelled sessions' records (M111)
 TERMINAL_LOG, TERMINAL_IN, TERMINAL_CTL, TERMINAL_STATUS = (
     "terminal.log", "terminal.in", "terminal.ctl", "terminal.json")
 DEFAULT_COLS, DEFAULT_ROWS = 120, 36
@@ -91,11 +98,17 @@ def start_one_shot(cfg, user, message):
         usage.write_kind(directory, ONE_SHOT)
         first = f"{intro(s)}\n\nThe operator's instructions: {message}"
         env = operator_env(cfg, name, first, one_shot=True)
+        # M110: the wrapper runs OPERATOR_AGENT and records its exit code in agent.json.
+        _write_json(directory, AGENT_STATUS, {"code": None})
+        env[ONE_SHOT_VAR] = cfg.agent_command("operator")
+        wrapper = " ".join(shlex.quote(a) for a in (sys.executable, "-I", WRAPPER, directory,
+                                                    str(_grace(cfg))))
         with msm.transaction(cfg.db) as m:  # as the Dispatcher does, before the launch
             m.session_update(name, {"handle": f"pending:{os.getpid()}"})
         # The agent works in the session's loop worktree, as in a terminal (R127).
-        handle = launchers.get(cfg).launch(cfg, dict(s, working_directory=os.path.join(
-            directory, "loop")), "operator", env, os.path.join(directory, "agent.log"))
+        handle = launchers.get(cfg).launch(_HostConfig(cfg, f"exec {wrapper}"), dict(
+            s, working_directory=os.path.join(directory, "loop")), "operator", env,
+            os.path.join(directory, "agent.log"))
         with msm.transaction(cfg.db) as m:
             m.session_update(name, {"handle": handle})
     except Exception as e:
@@ -154,20 +167,57 @@ def stop_agent(cfg, name):
 
 
 def _branch_heads(cfg, name):
-    """(repo, branch, last commit) of each repo where the session's branch exists."""
+    """(repo, branch, last commit, its full sha, subject, commit time) of each repo
+    where the session's branch exists."""
     heads = []
     for repo in cfg.repos():
         path = cfg.repo_path(repo)
         if os.path.isdir(path) and gitutil.branch_exists(cfg, repo, name):
             last = gitutil.git(path, "log", "-1", "--format=%h %s", name, check=False)
-            heads.append((repo, name, last))
+            sha, _, rest = gitutil.git(path, "log", "-1", "--format=%H%x1f%ct%x1f%s", name,
+                                       check=False).partition("\x1f")
+            at, _, subject = rest.partition("\x1f")
+            heads.append((repo, name, last, sha, subject, int(at) if at.isdigit() else None))
     return heads
+
+
+def _user(name):
+    """The user of an operator session from its msm name, operator-<user>-<suffix>."""
+    return name[len("operator-"):].rsplit("-", 1)[0] if name.startswith("operator-") else None
+
+
+def cancelled_path(cfg, name):
+    """M111: where `session cancel` keeps a cancelled session's record."""
+    return os.path.join(cfg.state_dir, CANCELLED_DIR, name + ".json")
+
+
+def _record_cancel(cfg, s, heads):
+    """M111: a durable record of a cancelled session, outside its removed directory:
+    <root>/.10km/cancelled/<name>.json, written atomically, with the agent's last
+    exit code (M110) as its directory had it."""
+    name, directory = s["name"], s["working_directory"]
+    kind = usage.read_kind(directory)
+    status = {INTERACTIVE: TERMINAL_STATUS, ONE_SHOT: AGENT_STATUS}.get(kind)
+    try:
+        with open(os.path.join(directory, status)) as f:
+            code = json.load(f).get("code") if status else None
+    except (OSError, ValueError, AttributeError, TypeError):
+        code = None
+    record = {"name": name, "user": _user(name), "kind": kind,
+              "exit_code": code if isinstance(code, int) and not isinstance(code, bool) else None,
+              "cancelled_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              "branches": [{"repo": repo, "branch": branch, "sha": sha, "subject": subject,
+                            "time": at} for repo, branch, _, sha, subject, at in heads]}
+    os.makedirs(os.path.dirname(cancelled_path(cfg, name)), exist_ok=True)
+    _write_json(os.path.dirname(cancelled_path(cfg, name)), name + ".json", record)
+    return record
 
 
 def cancel(cfg, name):
     """M81, M82: end an operator session without merging it. Stops its agent,
     removes its worktrees, directory and record (so no Curator sees it), keeps its
-    branches and prints each with its last commit; logs `session cancel`."""
+    branches and prints each with its last commit; logs `session cancel`. Leaves
+    a record of the cancelled session in <root>/.10km/cancelled/ (M111)."""
     s = _operator_session(cfg, name)
     if s["status"] != "active":
         with msm.transaction(cfg.db) as m:
@@ -179,10 +229,11 @@ def cancel(cfg, name):
     with msm.transaction(cfg.db) as m:
         m.check_caller()
         m.log("session cancel", name=name, role=s["role"], cycle=s["cycle"],
-              branches={repo: last for repo, _, last in heads})
+              branches={repo: last for repo, _, last, *_ in heads})
+    _record_cancel(cfg, s, heads)  # before the directory goes: it reads the kind
     sessions.remove(cfg, name, protected={name})  # usage first, then all but branches
     print(f"Cancelled {name}: not merged; uncommitted changes are lost.")
-    for repo, branch, last in heads:
+    for repo, branch, last, *_ in heads:
         print(f"{repo}: branch {branch} at {last}")
     return 0
 
@@ -190,8 +241,9 @@ def cancel(cfg, name):
 # --- interactive sessions (M90-M94) -------------------------------------------
 
 class _HostConfig:
-    """cfg as the launcher sees it for an interactive session: the operator's agent
-    command is the terminal host's, which runs OPERATOR_AGENT (M90)."""
+    """cfg as the launcher sees it for an operator session: the operator's agent
+    command is the terminal host's (M90) or the one-shot wrapper's (M110), which
+    runs OPERATOR_AGENT."""
 
     def __init__(self, cfg, command):
         self._cfg, self._command = cfg, command
@@ -213,11 +265,23 @@ def terminal_status(directory):
     return status if isinstance(status, dict) else {}
 
 
-def _write_status(directory, status):
-    tmp = os.path.join(directory, TERMINAL_STATUS + ".tmp")
+def _write_json(directory, filename, value):
+    """Write <directory>/<filename> atomically."""
+    tmp = os.path.join(directory, filename + ".tmp")
     with open(tmp, "w") as f:
-        json.dump(status, f)
-    os.replace(tmp, os.path.join(directory, TERMINAL_STATUS))
+        json.dump(value, f)
+    os.replace(tmp, os.path.join(directory, filename))
+
+
+def _write_status(directory, status):
+    _write_json(directory, TERMINAL_STATUS, status)
+
+
+def _grace(cfg):
+    """How long the terminal host or the one-shot wrapper waits after SIGTERM before
+    it kills the agent: half of KILL_GRACE, so the code is recorded before the
+    launcher's own SIGKILL (M93, M110)."""
+    return max(0.5, cfg.int("KILL_GRACE", 10) / 2)
 
 
 def _check_size(cols, rows):
@@ -238,7 +302,7 @@ def _launch_terminal(cfg, s, cols, rows):
     _write_status(directory, {"cols": cols, "rows": rows, "code": None})
     env = operator_env(cfg, name, intro(s))
     env["TENKM_TERMINAL_AGENT"] = cfg.agent_command("operator")
-    grace = max(0.5, cfg.int("KILL_GRACE", 10) / 2)  # the host stops the agent first
+    grace = _grace(cfg)  # the host stops the agent first
     host = " ".join(shlex.quote(a) for a in (sys.executable, "-I", HOST, directory, str(cols),
                                              str(rows), str(grace)))
     with msm.transaction(cfg.db) as m:  # as the Dispatcher does, before the launch

@@ -99,6 +99,13 @@ def _usage_sessions(root):
     return names
 
 
+def _cancelled(root):
+    """The sessions `10km session cancel` left a record of (M111)."""
+    folder = os.path.join(root, ".10km", "cancelled")
+    names = os.listdir(folder) if os.path.isdir(folder) else ()
+    return sorted(n[:-len(".json")] for n in names if n.endswith(".json"))
+
+
 def _with_worktrees(root):
     """The loop.db sessions with a worktree of every central/ repo (M84): the ones
     sessions.worktrees describes rather than refuses."""
@@ -147,7 +154,8 @@ def calls(root):
     out += [("tasks.get", {"id": i}) for i in _rows(root, "select id from tasks order by id")]
     out += [("issues.get", {"id": i}) for i in _rows(root, "select id from issues order by id")]
     out += [("audits.get", {"id": i}) for i in _rows(root, "select id from audits order by id")]
-    sessions = _rows(root, "select name from sessions order by name") + _usage_sessions(root)
+    sessions = (_rows(root, "select name from sessions order by name") + _usage_sessions(root)
+                + _cancelled(root))
     for name in dict.fromkeys(sessions):
         out += [("sessions.get", {"name": name}), ("sessions.log", {"name": name}),
                 ("sessions.log", {"name": name, "tail_bytes": 2_000_000})]

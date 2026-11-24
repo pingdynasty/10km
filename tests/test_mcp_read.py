@@ -126,7 +126,7 @@ class TestReadTools(ReadCase):
         log = c.tool("sessions.log", {"name": "cycle3-worker1-cccc", "tail_bytes": 40})
         self.assertTrue(log["structuredContent"]["truncated"])  # M51
 
-    def test_session_worktrees_and_commits_through_the_server(self):  # M84 M85
+    def test_session_worktrees_and_commits_through_the_server(self):  # M84 M85 M110 M111
         c = self.start("sessions")
         names = [t["name"] for t in c.result("tools/list")["tools"]]
         self.assertEqual(names.index("sessions.worktrees"), names.index("sessions.get") + 1)
@@ -145,6 +145,14 @@ class TestReadTools(ReadCase):
         removed = c.tool("sessions.get", {"name": sessionfixtures.REMOVED})
         self.assertEqual(len(removed["structuredContent"]["commits"]), 3)
         self.assertIn("3 commits on main", removed["content"][0]["text"])
+        # M110, M111: exit_code and cancelled, through the server and in the summary.
+        oneshot = c.tool("sessions.get", {"name": sessionfixtures.ONESHOT})
+        self.assertEqual((oneshot["structuredContent"]["exit_code"], oneshot["structuredContent"]["cancelled"]),
+                         (3, False))
+        self.assertIn("agent exited 3", oneshot["content"][0]["text"])
+        cancelled = c.tool("sessions.get", {"name": sessionfixtures.CANCELLED})["structuredContent"]
+        self.assertEqual((cancelled["cancelled"], cancelled["exit_code"], cancelled["branches"][0]["subject"]),
+                         (True, 143, "Add d"))
 
     def test_unknown_ids_are_tool_errors(self):  # M46
         c = self.start("basic")
