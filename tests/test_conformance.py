@@ -1,6 +1,7 @@
 """Runs the conformance check (tests/conformance.py), and tests the checker on
 small inputs."""
 import os
+import re
 import sys
 import unittest
 
@@ -63,6 +64,30 @@ class TestChecker(unittest.TestCase):
                                      ("/x/b.py", "Two", {"R3": TEST},
                                       {f"R{conformance.LAST_PENDABLE + 1}"})])
         self.assertTrue(any("can't be pending" in e for e in r["errors"]), r["errors"])
+
+
+class TestMcpRequirements(unittest.TestCase):
+    """docs/requirements-mcp.md: its own Mn IDs, linked from docs/requirements.md."""
+    MCP = os.path.join(conformance.CODE, "docs", "requirements-mcp.md")
+
+    def read(self, path):
+        with open(path) as f:
+            return f.read()
+
+    def test_ids_are_unique_and_well_formed(self):
+        text = self.read(self.MCP)
+        ids = re.findall(r"\*\*([A-Z]+)(\d+)\*\*", text)
+        self.assertTrue(ids)
+        self.assertEqual({prefix for prefix, _ in ids}, {"M"}, "only Mn IDs, no Rn")
+        numbers = [int(n) for _, n in ids]
+        dups = sorted({n for n in numbers if numbers.count(n) > 1})
+        self.assertEqual(dups, [], f"duplicate IDs: {dups}")
+        self.assertEqual(numbers[0], 1, "IDs start at M1")
+
+    def test_linked_from_requirements_without_m_ids(self):
+        text = self.read(conformance.REQUIREMENTS)
+        self.assertIn("(requirements-mcp.md)", text)
+        self.assertNotRegex(text, r"\*\*M\d+\*\*")
 
 
 if __name__ == "__main__":
