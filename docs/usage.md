@@ -213,9 +213,35 @@ a client just runs it: `<root>/central/loop/bin/10km mcp` locally, `docker exec 
 <name> /home/monkey/loop/central/loop/bin/10km mcp` for a container. Logs go to
 stderr; it exits when stdin closes. The caller is whoever started it: the operator,
 or the session in `LOOP_SESSION`. `--read-only` leaves out the tools that change the
-loop. So far it serves `loop.changes(since?)`, which returns `{token, changed}`:
-pass the token back as `since` to learn whether to re-read. The requirements are in
-[requirements-mcp.md](requirements-mcp.md).
+loop. The requirements are in [requirements-mcp.md](requirements-mcp.md).
+
+Its read tools, in the order `tools/list` gives them (each result is JSON in
+`structuredContent`, with a one-line text summary; defaults suit an agent's
+context, and clients may pass larger limits):
+
+| Tool | Parameters | Returns |
+|---|---|---|
+| `loop.live` | | the live summary: state, current cycle and tasks, sessions, open escalations and backlog, latest audits, counts and cost, repos |
+| `loop.changes` | `since?` | `{token, changed}`: pass the token back as `since` to learn whether to re-read (it changes with loop.db, usage.jsonl and dispatch.json, and every 15 s) |
+| `loop.schema` | | `{user_version, supported, missing}` |
+| `cycles.list` | `q?, offset=0, limit=20` | a page of cycles, newest first |
+| `cycles.get` | `id` | one cycle, its report, tasks and usage |
+| `tasks.get` | `id` | one task, its instructions and report |
+| `issues.list` | `type?, status?, severity?, assignee_role?, assigner_role?, q?, offset=0, limit=20` | a page of issues, newest first |
+| `issues.get` | `id` | one issue |
+| `audits.list` | `limit=20` | `{rows}`: the latest audits |
+| `audits.get` | `id` | one audit |
+| `sessions.get` | `name` | one session: its record, usage and task |
+| `sessions.log` | `name, tail_bytes=65536` | the end of its agent.log, as events |
+| `sessions.timeline` | `from?, to?, limit=500` | session spans (epoch seconds) |
+| `metrics.buckets` | `by=cycle\|hour\|day\|month, from?, to?` | task outcomes, cost and credits per bucket |
+| `docs.get` | `name=GOALS\|PLAN\|LEARNINGS` | `{name, text}` from `central/loop` |
+| `repos.status` | | `{repos}`: each central repo's branch, last commit, uncommitted files, ahead/behind |
+| `status.report` | | `10km status`'s `{code, stdout, stderr, secs}` |
+
+`q` is a case-insensitive substring match. An unknown id, or bad arguments, give a
+result with `isError: true` and the reason. On a loop that has never run, the
+reads that need loop.db say it has no database yet.
 
 ## Metrics and logs
 

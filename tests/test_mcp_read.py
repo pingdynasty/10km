@@ -180,5 +180,23 @@ class TestPayloadBudget(ReadCase):
                     self.assertLess(size, BUDGET, f"{kind}: {tool} {args}: {size} bytes")
 
 
+class TestSdkConformance(unittest.TestCase):
+    """`make conformance`'s script, when the SDK's Python is here (M107). The
+    Curator's gate runs it as `make conformance`; this runs it in `make test` too,
+    so a Worker sees it fail first."""
+
+    def test_sdk_client_on_every_fixture(self):  # M107
+        sdk = os.environ.get("MCP_SDK_PYTHON", "")
+        if not (sdk and os.access(sdk, os.X_OK)):
+            self.skipTest("MCP_SDK_PYTHON is not set to a Python with the MCP SDK")
+        p = subprocess.run([sdk, os.path.join(testenv.TESTS, "sdk_conformance.py")],
+                           env=testenv.clean_env(), capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=testenv.DEADLINE)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for kind in mcpcalls.kinds() + ("never-run",):
+            self.assertIn(f"ok   {kind}: ", p.stdout)
+        self.assertIn("--read-only hides", p.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
