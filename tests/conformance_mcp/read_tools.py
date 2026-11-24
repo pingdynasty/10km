@@ -25,7 +25,12 @@ MAP = {
     "M54": D + "TestReposAndDocs.test_docs_get",
     "M55": [D + "TestReposAndDocs.test_repos_status", D + "TestReposAndDocs.test_repos_cached"],
     "M56": [D + "TestStatusReport.test_runs_10km_status", D + "TestStatusReport.test_timeout",
-            D + "TestStatusReport.test_real_10km_status"],
+            D + "TestStatusReport.test_real_10km_status",
+            D + "TestStatusReport.test_timeout_kills_the_process_group"],
+    "M109": [D + "TestStatusReport.test_metrics_report", D + "TestStatusReport.test_real_10km_metrics",
+             D + "TestStatusReport.test_timeout_kills_the_process_group",
+             D + "TestPayloadBudget.test_defaults_under_16k", WIRE,
+             R + "test_read_only_lists_the_same_read_tools"],
 }
 MAP["M50"] = [GOLDEN, D + "TestDataRules.test_sessions_from_usage",
               D + "TestOperatorCommits.test_removed_operator_session_has_its_trailer_commits",

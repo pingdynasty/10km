@@ -58,5 +58,5 @@ MAP = {
     "M99": [TT + "test_write_and_resize"],
     "M100": [TT + "test_absent_with_read_only", W + "TestIdentity.test_read_only_command"],
 }
-# M79: OPERATOR_AGENT's permission flags are host.env's (kickoff), not yet checked.
-PENDING = {"M79"}
+MAP["M79"] = O + "TestPresetPermissions.test_operator_agents_run_without_permission_checks"
+PENDING = set()

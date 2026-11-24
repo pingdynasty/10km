@@ -1,5 +1,5 @@
 """Tests for tenkm.loopdata: the read-only data layer and tool definitions behind
-the MCP read tools (docs/requirements-mcp.md M17, M35, M36, M41-M57, M68-M76).
+the MCP read tools (docs/requirements-mcp.md M17, M35, M36, M41-M57, M68-M76, M109).
 
 The fixture loops are mtv's (tests/mtvfixtures.py) and the reference outputs are
 mtv 0.1's golden files (tests/golden_mtv/), compared under the same frozen time,
@@ -271,9 +271,10 @@ class TestGolden(Base):
     def test_golden_tools_cover_spec_reads(self):
         for kind in ('basic', 'full'):
             stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, kind))}
-            # status.report, sessions.worktrees and sessions.terminal_read have no mtv 0.1
-            # source; tested below and in tests/test_terminal.py.
-            self.assertEqual(stems | {'status.report', 'sessions.worktrees', 'sessions.terminal_read'},
+            # status.report, metrics.report, sessions.worktrees and sessions.terminal_read have
+            # no mtv 0.1 source; tested below and in tests/test_terminal.py.
+            self.assertEqual(stems | {'status.report', 'metrics.report', 'sessions.worktrees',
+                                      'sessions.terminal_read'},
                              set(loopdata.ORDER), kind)
 
     def test_full_fixture_has_repos_and_docs(self):
@@ -304,7 +305,8 @@ class TestToolDefinitions(Base):
         self.assertEqual([t['name'] for t in tools], [
             'loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
             'audits.list', 'audits.get', 'sessions.get', 'sessions.worktrees', 'sessions.log',
-            'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status', 'status.report'])
+            'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status',
+            'status.report', 'metrics.report'])
         for t in tools:
             self.assertEqual(set(t), {'name', 'description', 'inputSchema', 'outputSchema', 'handler', 'write'})
             self.assertIs(t['write'], False)
@@ -391,7 +393,8 @@ class TestOutputSchemas(Base):
 
 class TestPayloadBudget(Base):
     def test_defaults_under_16k(self):
-        """M57: each read tool at default parameters returns under 16 KB of JSON on every fixture."""
+        """M57: each read tool at default parameters returns under 16 KB of JSON on every fixture
+        (metrics.report included, M109)."""
         for kind in FIXTURES:
             _, data = self.loop(kind)
             tools = self.tools(data)
@@ -621,6 +624,64 @@ class TestStatusReport(Base):
             LoopData(root, tenkm=stub, status_timeout=0.5).status_report()
         self.assertIn('timed out', str(cm.exception))
         self.assertLess(time.monotonic() - t0, 30)
+
+    def test_timeout_kills_the_process_group(self):
+        """M56, M109: at the time-out the command and what it started are killed, as writes (M33)."""
+        root, _ = self.loop('basic')
+        pidfile = os.path.join(self.tmp, 'child.pid')
+        stub = self.stub('import os, subprocess, sys, time\n'
+                         'c = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
+                         f'with open({pidfile + ".tmp"!r}, "w") as f:\n'
+                         '    f.write(str(c.pid))\n'
+                         f'os.rename({pidfile + ".tmp"!r}, {pidfile!r})\n'
+                         'time.sleep(60)\n')
+        data = LoopData(root, tenkm=stub, status_timeout=2)
+        for call in (data.status_report, data.metrics_report):
+            with self.subTest(call=call.__name__):
+                if os.path.exists(pidfile):
+                    os.remove(pidfile)
+                with self.assertRaises(ToolError) as cm:
+                    call()
+                self.assertIn('timed out after 2 s', str(cm.exception))
+                with open(pidfile) as f:
+                    pid = int(f.read())
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.05)
+                else:
+                    os.kill(pid, 9)
+                    self.fail('the command\'s child outlived the time-out')
+
+    def test_metrics_report(self):
+        """M109: {code, stdout, stderr, secs} of `10km metrics [--cycle <cycle>]`, LOOP_ROOT the loop's."""
+        self.assertEqual(loopdata.IN['metrics.report']['properties'], {'cycle': {'type': 'integer'}})
+        root, _ = self.loop('basic')
+        stub = self.stub('import os, sys\nprint(sys.argv[1:], os.environ["LOOP_ROOT"])\n'
+                         'print("warn", file=sys.stderr)\nsys.exit(2)\n')
+        data = LoopData(root, tenkm=stub)
+        out = self.call(data, 'metrics.report')
+        self.assertEqual((out['code'], out['stdout'], out['stderr']), (2, f"['metrics'] {root}\n", 'warn\n'))
+        self.assertEqual(validate(out, loopdata.OUT['metrics.report']), [])
+        out = self.call(data, 'metrics.report', cycle=3)
+        self.assertEqual(out['stdout'], f"['metrics', '--cycle', '3'] {root}\n")
+        for bad in (0, -1, 'x', 1.5, True):
+            with self.subTest(cycle=bad), self.assertRaises(ToolError) as cm:
+                self.call(data, 'metrics.report', cycle=bad)
+            self.assertIn("'cycle'", str(cm.exception))
+
+    def test_real_10km_metrics(self):
+        """M109: the real `10km metrics` on a fixture loop, with and without a cycle."""
+        root, data = self.loop('basic')
+        for args in ({}, {'cycle': 1}):
+            with self.subTest(args=args):
+                out = self.call(data, 'metrics.report', **args)
+                self.assertEqual(validate(out, loopdata.OUT['metrics.report']), [])
+                self.assertEqual(out['code'], 0, out['stderr'])
+                self.assertTrue(out['stdout'].strip())
 
     def test_real_10km_status(self):
         """The default command is this checkout's bin/10km; it gives a result, whatever its code."""

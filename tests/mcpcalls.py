@@ -26,6 +26,7 @@ READ_TOOLS = (
     "issues.list", "issues.get", "audits.list", "audits.get", "sessions.get", "sessions.worktrees",
     "sessions.log", "sessions.terminal_read",
     "sessions.timeline", "metrics.buckets", "docs.get", "repos.status", "status.report",
+    "metrics.report",
 )
 
 # What mtv 0.1's page asks for (mtv/static/index.html and mtv/data.py at v0.1.0):
@@ -42,6 +43,7 @@ MTV_LIMITS = (
     ("metrics.buckets", {"by": "hour"}),
     ("metrics.buckets", {"by": "day", "from": 0}),
     ("metrics.buckets", {"by": "month", "from": 0}),
+    ("metrics.report", {"cycle": 1}),  # M109; the default call is in DEFAULTS
 )
 
 UNKNOWN = "no-such-record"

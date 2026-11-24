@@ -571,6 +571,7 @@ READ_SUMMARIES = {
         f"; {r['name']} on {r['branch']}" + (f", {r['dirty']} uncommitted" if r["dirty"] else "")
         for r in d["repos"][:5]),
     "status.report": _code_summary("status.report"),
+    "metrics.report": _code_summary("metrics.report"),
 }
 
 

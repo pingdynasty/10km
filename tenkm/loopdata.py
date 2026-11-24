@@ -15,12 +15,12 @@ import re
 import sqlite3
 import stat
 import subprocess
-import sys
 import threading
 import time
 from datetime import datetime
 
 from .mcptools import ToolError
+from .mcpwrite import run_script
 from .usage import read_kind
 
 ISSUE_SHORT = ('id, type, title, assigner_session, assigner_role, assignee_role, severity, status, '
@@ -772,19 +772,28 @@ class LoopData:
                             'cost': j.get('total_cost_usd'), 'ms': j.get('duration_ms'), 'turns': j.get('num_turns')})
         return {'exists': True, 'events': out, 'truncated': size > tail}
 
+    def run_10km(self, args):
+        """`10km <args>` for this loop through the write tools' runner (its own process
+        group, killed after the time-out; output in temporary files): {code, stdout,
+        stderr, secs}, or ToolError when it couldn't run or timed out (M56, M109)."""
+        what = ' '.join(['10km', *args])
+        result, timed_out = run_script(self.tenkm, args, dict(os.environ, LOOP_ROOT=self.root),
+                                       self.status_timeout, label=what)
+        if timed_out:
+            raise ToolError(f'{what} timed out after {self.status_timeout} s')
+        if result['code'] is None:
+            raise ToolError(result['stderr'].strip())
+        return result
+
     def status_report(self):
         """`10km status` for this loop: {code, stdout, stderr, secs}, killed after the time-out (M56)."""
-        env = dict(os.environ, LOOP_ROOT=self.root)
-        t0 = time.monotonic()
-        try:
-            p = subprocess.run([sys.executable, self.tenkm, 'status'], env=env, stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True, errors='replace', timeout=self.status_timeout)
-        except subprocess.TimeoutExpired:
-            raise ToolError(f'10km status timed out after {self.status_timeout} s')
-        except OSError as e:
-            raise ToolError(f"Can't run 10km status: {e}")
-        return {'code': p.returncode, 'stdout': p.stdout, 'stderr': p.stderr,
-                'secs': round(time.monotonic() - t0, 3)}
+        return self.run_10km(['status'])
+
+    def metrics_report(self, cycle=None):
+        """`10km metrics [--cycle <cycle>]` for this loop, as status_report (M109)."""
+        if cycle is not None and cycle < 1:
+            raise ToolError("metrics.report: argument 'cycle' must be a positive integer")
+        return self.run_10km(['metrics'] + (['--cycle', str(cycle)] if cycle is not None else []))
 
 
 # ---------------------------------------------------------------- tool definitions
@@ -892,6 +901,7 @@ OUT = {
     'docs.get': _obj({'name': {'type': 'string', 'enum': list(DOCS)}, 'text': S}, ('name', 'text')),
     'repos.status': _obj({'repos': _arr(REPO_ROW)}, ('repos',)),
     'status.report': CODE_RESULT,
+    'metrics.report': CODE_RESULT,
 }
 OUT['sessions.log']['properties']['events']['items']['properties']['k'] = {
     'type': 'string', 'enum': ['text', 'say', 'tool', 'result']}
@@ -934,6 +944,7 @@ IN = {
     'docs.get': _in({'name': {'type': 'string', 'enum': list(DOCS)}}, ('name',)),
     'repos.status': _in(),
     'status.report': _in(),
+    'metrics.report': _in({'cycle': {'type': 'integer'}}),
 }
 
 DESCRIPTIONS = {
@@ -978,6 +989,8 @@ DESCRIPTIONS = {
                     'its upstream.',
     'status.report': 'The output of `10km status` for this loop: {code, stdout, stderr, secs}; '
                      'times out after 120 s.',
+    'metrics.report': 'The output of `10km metrics` for this loop (with --cycle <cycle> when given, a '
+                      'positive integer): {code, stdout, stderr, secs}; times out after 120 s.',
 }
 
 _JSON_TYPES = {'string': str, 'integer': int, 'number': (int, float), 'boolean': bool,
@@ -1038,6 +1051,7 @@ def _handlers(d):
         'docs.get': lambda a: {'name': a['name'], 'text': d.doc(a['name'])},
         'repos.status': lambda a: {'repos': d.repos()},
         'status.report': lambda a: d.status_report(),
+        'metrics.report': lambda a: d.metrics_report(a.get('cycle')),
     }
 
 
@@ -1045,7 +1059,7 @@ def _handlers(d):
 ORDER = ('loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
          'audits.list', 'audits.get', 'sessions.get', 'sessions.worktrees', 'sessions.log',
          'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets',
-         'docs.get', 'repos.status', 'status.report')
+         'docs.get', 'repos.status', 'status.report', 'metrics.report')
 
 
 def read_tools(data):
