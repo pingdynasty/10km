@@ -17,5 +17,6 @@ MAP = {
     "M67": f"{W}:TestDescriptions.test_say_what_runs_and_what_cant_be_undone",
 }
 # M66: sessions.done is tested (TestArgv.test_each_tool_runs_its_command); the
-# operator-session write tools it also lists come with PH5/PH6.
+# operator-session write tools it also lists: start_one_shot, stop_agent and cancel
+# there too (M83, M89); the interactive ones come with PH6.
 PENDING = {"M66"}
