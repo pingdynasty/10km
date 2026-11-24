@@ -1,5 +1,8 @@
 """Conformance map (docs/requirements-mcp.md): Payload Budget. See tests/conformance.py."""
 SECTION = "Payload Budget"
 
-MAP = {}
-PENDING = {"M57"}
+MAP = {
+    "M57": ["tests/test_loopdata.py:TestPayloadBudget.test_defaults_under_16k",
+            "tests/test_mcp_read.py:TestPayloadBudget.test_defaults_under_16k_on_every_fixture"],
+}
+PENDING = set()

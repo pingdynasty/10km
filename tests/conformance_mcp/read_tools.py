@@ -1,5 +1,32 @@
 """Conformance map (docs/requirements-mcp.md): Read Tools. See tests/conformance.py."""
 SECTION = "Read Tools"
 
-MAP = {}
-PENDING = {f"M{n}" for n in range(41, 57)}
+D = "tests/test_loopdata.py:"
+GOLDEN = D + "TestGolden.test_every_golden_file"
+R = "tests/test_mcp_read.py:TestReadTools."
+WIRE = R + "test_every_read_tool_conforms_on_every_fixture"
+LIMITS = R + "test_limits_are_honoured_through_the_server"
+
+MAP = {
+    "M41": [GOLDEN, D + "TestGolden.test_golden_tools_cover_spec_reads", WIRE],
+    "M42": [D + "TestToolDefinitions.test_defaults", LIMITS],
+    "M43": [GOLDEN, WIRE],
+    "M44": [GOLDEN, WIRE],
+    "M45": [GOLDEN, D + "TestToolDefinitions.test_defaults", LIMITS],
+    "M46": [D + "TestToolDefinitions.test_unknown_ids", R + "test_unknown_ids_are_tool_errors"],
+    "M47": [GOLDEN, LIMITS, WIRE],
+    "M48": [GOLDEN, LIMITS],
+    "M49": [GOLDEN, LIMITS],
+    "M51": [GOLDEN, D + "TestToolDefinitions.test_defaults", D + "TestDataRules.test_agent_log_formats",
+            LIMITS],
+    "M52": [GOLDEN, D + "TestDataRules.test_timeline_range_and_limit", LIMITS],
+    "M53": [GOLDEN, D + "TestDataRules.test_metrics_hour_default_last_7_days",
+            D + "TestDataRules.test_local_days_utc_hours"],
+    "M54": D + "TestReposAndDocs.test_docs_get",
+    "M55": [D + "TestReposAndDocs.test_repos_status", D + "TestReposAndDocs.test_repos_cached"],
+    "M56": [D + "TestStatusReport.test_runs_10km_status", D + "TestStatusReport.test_timeout",
+            D + "TestStatusReport.test_real_10km_status"],
+}
+# M50: sessions.get's operator-session fields (kind, commits; M85) aren't built yet.
+# Its other parts: TestGolden.test_every_golden_file, TestDataRules.test_sessions_from_usage.
+PENDING = {"M50"}

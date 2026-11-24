@@ -478,10 +478,97 @@ def changes_tool(cfg):
     }
 
 
+def _n(count, word):
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
+def _code_summary(name):
+    return lambda d: (f"{name}: exit {d['code']} in {d['secs']} s, "
+                      f"{_n(len(d['stdout'].splitlines()), 'line')} on stdout, "
+                      f"{len(d['stderr'].splitlines())} on stderr")
+
+
+def _page_summary(name, what):
+    return lambda d: (f"{name}: {_n(len(d['rows']), what)} of {d['total']}"
+                      + (f" from offset {d['offset']}" if d["offset"] else ""))
+
+
+def _live_summary(d):
+    loop, c = d["loop"] or {}, d["counts"]
+    state = "stopped" if loop.get("stopped") else "running"
+    return (f"loop.live: {d['name']}, {state}, cycle {loop.get('current_cycle', 0)} "
+            f"({loop.get('phase', '?')}); {_n(len(d['sessions']), 'session')}, "
+            f"{_n(len(d['escalations']), 'open escalation')}, {c.get('backlog_open', 0)} open "
+            f"backlog item(s); cost ${c['cost']}, {c['credits']} credits")
+
+
+def _schema_summary(d):
+    missing = sum(len(v) for v in d["missing"].values())
+    return (f"loop.schema: user_version {d['user_version']}, "
+            f"{'supported' if d['supported'] else 'not supported'}"
+            + (f", {_n(missing, 'missing column')}" if missing else ""))
+
+
+def _cycle_summary(d):
+    return (f"cycles.get: cycle {d['id']} ({d['status']}), {_n(len(d['tasks']), 'task')}, "
+            f"{_n(len(d['usage']), 'usage record')}: {d.get('headline') or 'no headline'}")
+
+
+def _session_summary(d):
+    s = d["session"]
+    where = f"{s['role']}, {s['status']}" if s else "not in loop.db"
+    return f"sessions.get: {d['name']} ({where}), {_n(len(d['usage']), 'usage record')}"
+
+
+def _log_summary(d):
+    if not d["exists"]:
+        return "sessions.log: no agent.log"
+    return (f"sessions.log: {_n(len(d['events']), 'event')}"
+            + (" (tail of a longer log)" if d.get("truncated") else ""))
+
+
+# M16: each read tool's one-line text item, not a copy of its structuredContent.
+READ_SUMMARIES = {
+    "loop.live": _live_summary,
+    "loop.schema": _schema_summary,
+    "cycles.list": _page_summary("cycles.list", "cycle"),
+    "cycles.get": _cycle_summary,
+    "tasks.get": lambda d: f"tasks.get: task {d.get('shortname')} of cycle {d['cycle']}, {d['status']}",
+    "issues.list": _page_summary("issues.list", "issue"),
+    "issues.get": lambda d: (f"issues.get: {d['type']} {d['id']}, {d['status']}"
+                             f"{', ' + d['severity'] if d.get('severity') else ''}: {d.get('title')}"),
+    "audits.list": lambda d: f"audits.list: {_n(len(d['rows']), 'audit')}",
+    "audits.get": lambda d: f"audits.get: audit {d['id']} of {d.get('created_at')}",
+    "sessions.get": _session_summary,
+    "sessions.log": _log_summary,
+    "sessions.timeline": lambda d: (f"sessions.timeline: {_n(len(d['rows']), 'span')} of "
+                                    f"{d['total']}"),
+    "metrics.buckets": lambda d: (f"metrics.buckets: {_n(len(d['keys']), d['by'] + ' bucket')}, "
+                                  f"total ${d['total']}, {d['credits']} credits, "
+                                  f"{_n(d['sessions'], 'usage record')}"),
+    "docs.get": lambda d: (f"docs.get: {d['name']}, {_n(len(d['text'].splitlines()), 'line')}"
+                           if d["text"] else f"docs.get: {d['name']} doesn't exist (empty)"),
+    "repos.status": lambda d: f"repos.status: {_n(len(d['repos']), 'repo')}" + "".join(
+        f"; {r['name']} on {r['branch']}" + (f", {r['dirty']} uncommitted" if r["dirty"] else "")
+        for r in d["repos"][:5]),
+    "status.report": _code_summary("status.report"),
+}
+
+
+def read_tools(cfg):
+    """The read tools over cfg's loop (tenkm.loopdata, M41-M56), each with its
+    summary (M16). The data layer reads the files the change token covers (M38)."""
+    from .loopdata import LoopData, Usage, read_tools as data_tools
+    data = LoopData(cfg.root)
+    data.db, data.usage = cfg.db, Usage(cfg.usage_log)  # MSM_DB and USAGE_LOG, as cfg
+    return [dict(t, summary=READ_SUMMARIES[t["name"]]) for t in data_tools(data)]
+
+
 def tools(cfg):
-    """Every tool `10km mcp` serves, in tools/list order (M15). The read tools
-    (task mcp-data) and the write tools (PH3) are added here."""
-    return [changes_tool(cfg)]
+    """Every tool `10km mcp` serves, in tools/list order (M15): spec §2's table,
+    loop.live first and loop.changes second."""
+    reads = read_tools(cfg)
+    return reads[:1] + [changes_tool(cfg)] + reads[1:]
 
 
 def instructions(cfg):

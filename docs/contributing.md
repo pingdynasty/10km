@@ -68,11 +68,16 @@ the Dispatcher or the Curator flow.
   runs in a temporary directory, removed on exit, and uses neither a live loop's
   settings nor your git config, so it is safe inside a loop session.
 - `10km mcp` (`tenkm/mcp.py`; requirements in `requirements-mcp.md`, cited as `Mn`)
-  is tested by `tests/test_mcp.py`, which checks results against their
-  `outputSchema` with `tests/schemacheck.py`, a small validator of the schema subset
-  the tools may use. `make conformance` runs `tests/sdk_conformance.py` with the
-  official MCP SDK (`MCP_SDK_PYTHON`, test-only, no network); it is not part of
-  `make test`.
+  is tested by `tests/test_mcp.py` (command, protocol, concurrency) and
+  `tests/test_mcp_read.py` (every read tool through the server, on every fixture
+  loop of `tests/mtvfixtures.py`, and the payload budget), which check results
+  against their `outputSchema` with `tests/schemacheck.py`, a small validator of
+  the schema subset the tools may use; the read side's data is checked against
+  mtv 0.1's golden files by `tests/test_loopdata.py`. `tests/mcpcalls.py` lists
+  the calls both the protocol test and `make conformance` make. `make conformance`
+  runs `tests/sdk_conformance.py` with the official MCP SDK (`MCP_SDK_PYTHON`,
+  test-only, no network); `make test` runs it too when `MCP_SDK_PYTHON` is set,
+  and skips it otherwise.
 - Requirement IDs map to tests or prompt phrases in `tests/conformance/`, one file
   per section of the requirements; `python3 tests/conformance.py` lists what is
   unmapped.
