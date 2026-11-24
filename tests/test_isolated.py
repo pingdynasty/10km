@@ -1,7 +1,8 @@
 """scripts/isolated: runs a command cut off from any live loop (spec-10km-mcp §0
-Isolation; §6 isolation gate). Each test builds a fake loop environment (variables,
-a central/x/bin and a directory with `msm` and `10km` on PATH) in a temporary
-directory and runs the script on it as a subprocess."""
+Isolation; §6 isolation gate; M101-M103 in docs/requirements-mcp.md). Each test
+builds a fake loop environment (variables, a central/x/bin and a directory with
+`msm` and `10km` on PATH) in a temporary directory and runs the script on it as a
+subprocess."""
 import json
 import os
 import shutil
