@@ -35,6 +35,7 @@ make test         # unit and script tests, in parallel: python3 tests/run.py
 make smoke        # end to end with a fake agent, in the container (needs Docker)
 make smoke-host   # the same end-to-end test on this host (Linux or macOS)
 make agent-test   # tests that run a real agent harness (spend credits)
+make conformance  # the official MCP SDK's client against `10km mcp` (MCP_SDK_PYTHON)
 ```
 
 Run the unit tests before every commit; run the smoke test when changing scripts,
@@ -66,6 +67,12 @@ the Dispatcher or the Curator flow.
 - The end-to-end test, `tests/smoke.sh`, needs Bash, git, jq and Python 3.9+. It
   runs in a temporary directory, removed on exit, and uses neither a live loop's
   settings nor your git config, so it is safe inside a loop session.
+- `10km mcp` (`tenkm/mcp.py`; requirements in `requirements-mcp.md`, cited as `Mn`)
+  is tested by `tests/test_mcp.py`, which checks results against their
+  `outputSchema` with `tests/schemacheck.py`, a small validator of the schema subset
+  the tools may use. `make conformance` runs `tests/sdk_conformance.py` with the
+  official MCP SDK (`MCP_SDK_PYTHON`, test-only, no network); it is not part of
+  `make test`.
 - Requirement IDs map to tests or prompt phrases in `tests/conformance/`, one file
   per section of the requirements; `python3 tests/conformance.py` lists what is
   unmapped.

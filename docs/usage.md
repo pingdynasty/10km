@@ -204,6 +204,19 @@ exit code, time and log (`--timeout SECONDS`, default 600). `10km gate` waits un
 the gates finish and keeps its logs in `<root>/.10km/evidence/operator/`; such a
 run never counts as a session's gate.
 
+### Over MCP
+
+`10km mcp [--read-only]` serves the loop's state as an MCP server (revision
+2026-07-28 only) on stdin and stdout, for mtv or any MCP-capable agent. It finds
+its loop from where it is installed and reads host.env and config.env itself, so
+a client just runs it: `<root>/central/loop/bin/10km mcp` locally, `docker exec -i
+<name> /home/monkey/loop/central/loop/bin/10km mcp` for a container. Logs go to
+stderr; it exits when stdin closes. The caller is whoever started it: the operator,
+or the session in `LOOP_SESSION`. `--read-only` leaves out the tools that change the
+loop. So far it serves `loop.changes(since?)`, which returns `{token, changed}`:
+pass the token back as `since` to learn whether to re-read. The requirements are in
+[requirements-mcp.md](requirements-mcp.md).
+
 ## Metrics and logs
 
 `10km metrics [--cycle N] [--json]` lists every session the loop still knows of, by cycle and role: its task and outcome, start and duration, commits on main (by `Loop-Session:` trailer) and harness usage (agent time, turns, tokens, cost or credits); then totals per cycle and role. Sessions are removed once curated, so times come from what survives: the session row, the Worker's task, the session's lines in the action log, and usage records. `--json` gives the same data for agents.
