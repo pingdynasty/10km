@@ -36,7 +36,8 @@ META = {"io.modelcontextprotocol/protocolVersion": VERSION,
 CLIENT = {"io.modelcontextprotocol/clientInfo": {"name": "mtv", "version": "0.2"}}
 WAIT = 60
 WRITES = ["issues.answer", "issues.resolve", "issues.create_backlog", "loop.stop", "loop.kill",
-          "loop.resume", "loop.start", "loop.dispatch", "sessions.done"]
+          "loop.resume", "loop.start", "loop.dispatch", "sessions.start_one_shot",
+          "sessions.stop_agent", "sessions.cancel", "sessions.done"]
 
 # The stub msm and 10km: one record per run in $STUB_DIR/runs.jsonl; what to do
 # from $STUB_DIR/plan.json (exit, stdout, stderr, sleep, child).
@@ -186,7 +187,7 @@ class WriteCase(unittest.TestCase):
 
 
 class TestArgv(WriteCase):
-    def test_each_tool_runs_its_command(self):  # M58 M59 M61 M63 M66 M32
+    def test_each_tool_runs_its_command(self):  # M58 M59 M61 M63 M66 M83 M89 M32
         calls = [
             ("issues.answer", {"id": "i-1", "resolution": "yes"},
              ["msm", "issue", "update", "i-1", {"status": "answered", "resolution": "yes"}]),
@@ -203,6 +204,10 @@ class TestArgv(WriteCase):
             ("loop.dispatch", {}, ["10km", "dispatch"]),
             ("loop.start", {}, ["10km", "start"]),
             ("sessions.done", {"name": "s-1"}, ["10km", "session", "done", "s-1"]),
+            ("sessions.start_one_shot", {"user": "ann", "message": "fix the -- docs\nplease"},
+             ["10km", "session", "start", "ann", "--detach", "--", "fix the -- docs\nplease"]),
+            ("sessions.stop_agent", {"name": "s-2"}, ["10km", "session", "stop", "s-2"]),
+            ("sessions.cancel", {"name": "s-3"}, ["10km", "session", "cancel", "s-3"]),
         ]
         for name, arguments, _ in calls:
             out = self.ok(name, arguments)
@@ -351,6 +356,10 @@ class TestResults(WriteCase):
                  ("issues.create_backlog", {"title": " "}, "title"),
                  ("issues.answer", {"id": "", "resolution": "r"}, "id"),
                  ("sessions.done", {"name": ""}, "name"),
+                 ("sessions.stop_agent", {"name": " "}, "name"),
+                 ("sessions.cancel", {}, "name"),
+                 ("sessions.start_one_shot", {"user": "ann", "message": " \n"}, "message"),
+                 ("sessions.start_one_shot", {"user": "", "message": "go"}, "user"),
                  ("issues.answer", {"id": "i"}, "resolution"),
                  ("issues.create_backlog", {}, "title")]
         for name, arguments, argument in cases:
@@ -380,7 +389,8 @@ class TestOperator(WriteCase):
         self.ok("issues.answer", {"id": "i", "resolution": "plain"})
         self.ok("issues.answer", {"id": "i", "resolution": "blank", "operator": " "})
         got = [json.loads(r["argv"][3])["resolution"] for r in self.runs()]
-        self.assertEqual(got, ["go (by ann via mtv)", "done (by ann via unknown)", "plain",
+        # After a blank line, as mtv 0.1 did (cycle 4 Planner decision).
+        self.assertEqual(got, ["go\n\n(by ann via mtv)", "done\n\n(by ann via unknown)", "plain",
                                "blank"])
 
 
@@ -436,13 +446,19 @@ class TestDescriptions(unittest.TestCase):
                 "issues.create_backlog": "msm issue create", "loop.stop": "10km pause",
                 "loop.kill": "10km pause --now", "loop.resume": "10km resume",
                 "loop.start": "10km start", "loop.dispatch": "10km dispatch",
-                "sessions.done": "10km session done"}
+                "sessions.done": "10km session done",
+                "sessions.start_one_shot": "10km session start <user> --detach --",
+                "sessions.stop_agent": "10km session stop", "sessions.cancel": "10km session cancel"}
+        self.assertEqual(set(runs), set(WRITES))
         for name, command in runs.items():
             self.assertIn(f"runs `{command}", tools[name], name)
             self.assertRegex(tools[name], r"can't|not merged|undoes|undone|again", name)
         kill = tools["loop.kill"]
         for consequence in ("agents", "stopped", "sessions expired", "not merged"):
             self.assertIn(consequence, kill)
+        cancel = tools["sessions.cancel"]  # M67
+        for consequence in ("won't be merged", "Uncommitted changes are lost", "branches"):
+            self.assertIn(consequence, cancel)
 
 
 if __name__ == "__main__":

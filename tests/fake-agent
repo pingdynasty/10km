@@ -10,6 +10,9 @@
 #   die       exit 1 without setting the session done (a Worker commits first)
 #   conflict  Worker: write its session name to shared.txt instead of <task>.txt
 #   broken    Worker: also commit broken.txt
+# FAKE_<KEY's first word> also applies, e.g. FAKE_OPERATOR for every operator session.
+# As OPERATOR_AGENT, it commits operator.txt (FIRST_MESSAGE) in every project repo and
+# marks its session done.
 # FAKE_TASKS: the Planner's task shortnames, space-separated (default "hello";
 # set but empty plans an empty cycle). A Worker commits in every project repo.
 # FAKE_USAGE=1: on exit, print a Claude-like JSON result (as --output-format json).
@@ -47,7 +50,7 @@ projects=$(repos | sed 1d)
 key=$(tr 'a-z-' 'A-Z_' <<<"${s%-*}")  # CYCLE1_WORKER2, AUDITOR1
 numbered=${key#CYCLE*_}               # WORKER2
 mode=
-for v in "FAKE_$key" "FAKE_$numbered" "FAKE_${numbered%%[0-9]*}"; do
+for v in "FAKE_$key" "FAKE_$numbered" "FAKE_${numbered%%[0-9]*}" "FAKE_${key%%_*}"; do
   [ -n "${!v-}" ] && { mode=${!v}; break; }
 done
 mode=${mode:-ok}
@@ -108,6 +111,14 @@ case $s in
     "$MSM" task update --session "$s" "{\"branch\": \"$s\"}" >/dev/null
     give_up
     "$MSM" task update --session "$s" "{\"report\": \"added $name\"}" >/dev/null
+    "$MSM" session done "$s" >/dev/null ;;
+  operator-*)  # as OPERATOR_AGENT: commit operator.txt (the instructions) everywhere
+    for project in $projects; do
+      echo "${FIRST_MESSAGE-}" >"$dir/$project/operator.txt"
+      git -C "$dir/$project" add operator.txt
+      git -C "$dir/$project" commit -q -m "Operator change"
+    done
+    give_up
     "$MSM" session done "$s" >/dev/null ;;
   auditor*)
     give_up

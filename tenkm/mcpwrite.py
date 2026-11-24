@@ -1,5 +1,6 @@
 """tenkm.mcpwrite: the write tools of `10km mcp` (docs/requirements-mcp.md,
-Identity and Permissions, Write Tools: M28-M34, M58-M67).
+Identity and Permissions, Write Tools: M28-M34, M58-M67; the one-shot operator
+session tools of Operator Sessions: M83, M89).
 
 A write tool changes the loop only by running msm or a 10km command, from this
 10km's own bin/ (as other 10km commands find them, not from PATH), in a
@@ -157,7 +158,7 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
         text = _non_empty(tool, arguments, "resolution")
         operator = (arguments.get("operator") or "").strip()
         if operator:
-            text += f" (by {operator} via {mcp.request_client() or 'unknown'})"
+            text += f"\n\n(by {operator} via {mcp.request_client() or 'unknown'})"  # as mtv 0.1
         return text
 
     def issue_update(tool, status):  # M58, M59
@@ -189,9 +190,16 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
                             "loop.resume to resume a stopped loop, or restart the container.")
         return run(["10km", "start"])
 
-    def session_done(arguments):  # M66
-        name = _non_empty("sessions.done", arguments, "name")
-        return run(["10km", "session", "done", name])
+    def session_command(tool, verb):  # M66, M83
+        def handler(arguments):
+            name = _non_empty(tool, arguments, "name")
+            return run(["10km", "session", verb, name])
+        return handler
+
+    def start_one_shot(arguments):  # M89
+        user = _non_empty("sessions.start_one_shot", arguments, "user")
+        message = _non_empty("sessions.start_one_shot", arguments, "message")
+        return run(["10km", "session", "start", user, "--detach", "--", message])
 
     reason = _obj({"reason": S})
     answer_in = _obj({"id": S, "resolution": S, "operator": S}, ("id", "resolution"))
@@ -199,13 +207,14 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
         ("issues.answer", answer_in, issue_update("issues.answer", "answered"),
          "Answer an issue: runs `msm issue update <id>` setting status answered and the "
          "resolution (non-empty), as the operator, or as the calling session under msm's rules. "
-         "With operator, ' (by <operator> via <client>)' is appended. The answer is recorded "
+         "With operator, '(by <operator> via <client>)' is appended after a blank line. The "
+        "answer is recorded "
          "and the role that raised the issue acts on it; it can't be withdrawn, only followed "
          "by another update."),
         ("issues.resolve", answer_in, issue_update("issues.resolve", "resolved"),
          "Resolve an issue: runs `msm issue update <id>` setting status resolved and the "
-         "resolution (non-empty), under msm's rules. With operator, ' (by <operator> via "
-         "<client>)' is appended. A resolved issue is closed: it can't be reopened."),
+         "resolution (non-empty), under msm's rules. With operator, '(by <operator> via "
+         "<client>)' is appended after a blank line. A resolved issue is closed: it can't be reopened."),
         ("issues.create_backlog",
          _obj({"title": S, "description": S,
                   "severity": {"type": "string", "enum": list(SEVERITIES)}}, ("title",)),
@@ -233,7 +242,26 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
          "Run one Dispatcher pass now: runs `10km dispatch`, which may start agents, time out "
          "or expire sessions and advance the loop's phase, as the scheduled pass would. What "
          "it starts or expires isn't undone."),
-        ("sessions.done", _obj({"name": S}, ("name",)), session_done,
+        ("sessions.start_one_shot", _obj({"user": S, "message": S}, ("user", "message")),
+         start_one_shot,
+         "Start a one-shot operator session: runs `10km session start <user> --detach -- "
+         "<message>`, which creates the session (a worktree of every repo on its own branch) "
+         "and runs the operator's agent (OPERATOR_AGENT, permission checks off) on the "
+         "instructions in message (non-empty), unattended, detached from this server; stdout "
+         "is the session name. What the agent does can't be undone here: stop it with "
+         "sessions.stop_agent, discard the session with sessions.cancel."),
+        ("sessions.stop_agent", _obj({"name": S}, ("name",)),
+         session_command("sessions.stop_agent", "stop"),
+         "Stop an operator session's agent: runs `10km session stop <name>`, which stops it "
+         "within KILL_GRACE. The session stays active with its commits; its uncommitted "
+         "changes stay in its worktrees. The stopped run can't be resumed."),
+        ("sessions.cancel", _obj({"name": S}, ("name",)),
+         session_command("sessions.cancel", "cancel"),
+         "Cancel an operator session: runs `10km session cancel <name>`, which stops its "
+         "agent and removes its worktrees, directory and record, so the Curator never sees it "
+         "and its work won't be merged. Its branches are kept (stdout names each with its "
+         "last commit). Uncommitted changes are lost. This can't be undone."),
+        ("sessions.done", _obj({"name": S}, ("name",)), session_command("sessions.done", "done"),
          "Mark a session done: runs `10km session done <name>`, handing its committed work to "
          "the Curator to merge. It can't be marked active again; uncommitted changes in its "
          "worktrees are not merged."),

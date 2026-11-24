@@ -110,11 +110,13 @@ class Pass:
 
     # --- usage -------------------------------------------------------------
     def record_usage(self):
-        """Record each finished session whose agent has exited, once. Never raises."""
+        """Record each finished session whose agent has exited, once, and each
+        operator session whose launched agent has exited (M77). Never raises."""
         try:
             with msm.transaction(self.cfg.db) as m:
                 done = [s for s in m.list("session")
-                        if s["status"] != "active" and s["role"] != "operator"]
+                        if (s["role"] == "operator" and s.get("handle"))
+                        or (s["status"] != "active" and s["role"] != "operator")]
             seen = usage.recorded(self.cfg)
         except Exception as e:
             log(f"usage not recorded: {e}")
@@ -124,6 +126,8 @@ class Pass:
                 continue
             handle = s.get("handle") or ""
             launcher = launchers.for_handle(handle) if handle else None
+            if launcher is None and s["role"] == "operator":
+                continue  # a launch in progress ("pending:"): removal records it
             try:
                 if launcher is not None and launcher.alive(self.cfg, handle) is not False:
                     continue  # still writing its log, or can't tell: removal records it

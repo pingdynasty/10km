@@ -163,6 +163,16 @@ There are three kinds:
 
 Write one-shot instructions to be complete: what to change, in which repo, what is approved (for example a `docs/requirements.md` change), which escalations to answer and with what decision, "mark the session done" at the end (or run `10km session done <session>` yourself), and "do not resume the loop" if the loop should stay stopped. For long instructions, put them in a file and pass `"$(cat file)"`. Start one session per topic, after the previous one is done; two sessions that change the same files conflict when the Curator merges them. A status report ([prompts/status.md](../prompts/status.md): state, deliverables, recent cycles, audits, cost and open escalations) changes nothing but marking its session done.
 
+**Detached one-shot.** The same, but the agent runs in the background, through `LAUNCHER` as the loop's agents do, and the command returns at once, printing only the session name. The agent's output goes to `<root>/<session>/agent.log`, its handle to the session record, and its usage to `usage.jsonl` (role `operator`) once it has exited. The Dispatcher never times out, stops or counts it, and `pause --now` and `stop --now` leave it alone.
+
+```sh
+10km session start <username> --detach -- "<instructions>"   # prints the session name
+10km session stop <session>      # stop its agent (within KILL_GRACE); the session stays active
+10km session cancel <session>    # end the session without merging it
+```
+
+`--detach` needs instructions. After `session stop`, the session and its commits stay: mark it done, or work on in its worktrees. `session cancel` stops the agent, then removes the session's worktrees, directory and record, so no Curator sees or merges it; it keeps the session's branches and prints each with its last commit, so the work can be recovered. Uncommitted changes are lost. It is recorded in the action log. Both work on operator sessions only; `cancel` also takes a done session, unless a Curator (which may be merging it) is running.
+
 **Manual.** No agent: you, or an agent you run yourself, work in the worktrees by hand.
 
 ```sh
@@ -231,7 +241,7 @@ context, and clients may pass larger limits):
 | `issues.get` | `id` | one issue |
 | `audits.list` | `limit=20` | `{rows}`: the latest audits |
 | `audits.get` | `id` | one audit |
-| `sessions.get` | `name` | one session: its record, usage and task |
+| `sessions.get` | `name` | one session: its record, usage and task; for an operator session, its `kind` (`one_shot`, or null without a detached agent) |
 | `sessions.log` | `name, tail_bytes=65536` | the end of its agent.log, as events |
 | `sessions.timeline` | `from?, to?, limit=500` | session spans (epoch seconds) |
 | `metrics.buckets` | `by=cycle\|hour\|day\|month, from?, to?` | task outcomes, cost and credits per bucket |
@@ -254,11 +264,13 @@ The write tools run the same commands an operator would, from the server's own
 | `loop.stop(reason?)`, `loop.kill(reason?)` | `10km pause [reason]`, `10km pause --now [reason]` |
 | `loop.resume()`, `loop.dispatch()` | `10km resume`, `10km dispatch` |
 | `loop.start()` | `10km start`, detached, so run-loop outlives the server |
+| `sessions.start_one_shot(user, message)` | `10km session start <user> --detach -- <message>` |
+| `sessions.stop_agent(name)`, `sessions.cancel(name)` | `10km session stop <name>`, `10km session cancel <name>` |
 | `sessions.done(name)` | `10km session done <name>` |
 
 With `LOOP_SESSION` set they act as that session, under msm's rules (an agent can't
-answer the operator's escalations). `operator` adds ` (by <operator> via <client>)`
-to the resolution, the client being the caller's `clientInfo` name. An empty
+answer the operator's escalations). `operator` adds `(by <operator> via <client>)`
+to the resolution, after a blank line, the client being the caller's `clientInfo` name. An empty
 `resolution` or `title` runs nothing. Each returns `{code, stdout, stderr, secs}`;
 a non-zero code is an error result. A command still running after 120 s is killed.
 In 10km's container (`TENKM_CONTAINER=1`), run-loop is the main process, so

@@ -84,7 +84,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 ## Write Tools
 **M58** `issues.answer(id, resolution, operator?)` runs `msm issue update <id>` setting status `answered` and the resolution.
 **M59** `issues.resolve(id, resolution, operator?)` runs `msm issue update <id>` setting status `resolved` and the resolution.
-**M60** When `operator` is given, ` (by <operator> via <client>)` is appended to the resolution, `<client>` being the request's `clientInfo` name, or `unknown` without one.
+**M60** When `operator` is given, `(by <operator> via <client>)` is appended to the resolution after a blank line (`\n\n(by <operator> via <client>)`, as mtv 0.1 did), `<client>` being the request's `clientInfo` name, or `unknown` without one.
 **M61** `issues.create_backlog(title, description?, severity=low|high|blocking)` runs `msm issue create` for a backlog item assigned to the Planner (default severity `low`).
 **M62** `resolution` and `title` must be non-empty (after trimming whitespace); otherwise nothing is run.
 **M63** `loop.stop(reason?)` runs `10km pause [reason]`; `loop.kill(reason?)` runs `10km pause --now [reason]`; `loop.resume()` runs `10km resume`; `loop.dispatch()` runs `10km dispatch`.
@@ -109,18 +109,18 @@ Each rule has a fixture and a test in 10km's suite.
 An operator session has a worktree of every repo on its own branch, and the operator's agent (`OPERATOR_AGENT`) working in it. It is one-shot or interactive.
 
 ### Shared
-**M77** 10km runs `OPERATOR_AGENT` for an operator session through `LAUNCHER`, as the Dispatcher runs agent roles: the launcher's handle goes on the session record, a line with role `operator` goes to usage.jsonl, and the launcher can stop the agent.
+**M77** 10km runs `OPERATOR_AGENT` for an operator session through `LAUNCHER`, as the Dispatcher runs agent roles: the launcher's handle goes on the session record, a line with role `operator` goes to usage.jsonl once the agent has exited (recorded by the next Dispatcher pass, `session stop` or the session's removal), and the launcher can stop the agent.
 **M78** The Dispatcher still never times out or stops operator sessions, they don't count toward `MAX_CONCURRENT_AGENTS`, and `pause --now` and `stop --now` leave them alone.
 **M79** Operator agents run with the harness's permission checks off, as the loop's agents do; 10km adds no limits of its own.
 **M80** `10km session stop <name>` stops the session's agent within `KILL_GRACE`. The session stays active and its commits stay.
-**M81** `10km session cancel <name>` ends an operator session without merging it: it stops the agent, removes the session's worktrees, directory and record, keeps its branches, and prints each branch's name and last commit. Uncommitted changes are lost. It is recorded in the action log.
+**M81** `10km session cancel <name>` ends an operator session without merging it: it stops the agent, removes the session's worktrees, directory and record, keeps its branches, and prints each branch's name and last commit. Uncommitted changes are lost. It is recorded in the action log. `session stop` and `session cancel` refuse sessions of other roles, and `cancel` refuses a session that is no longer active while a Curator, which may be merging it, is active.
 **M82** After `session cancel`, the Curator never sees or merges the session.
 **M83** `sessions.stop_agent(name)` runs `10km session stop <name>`; `sessions.cancel(name)` runs `10km session cancel <name>`.
 **M84** `sessions.worktrees(name, max_commits=50, max_files=200)` (read tool) returns, per repo: the worktree path, its branch, the main branch and its commit, the commits on the session branch not on main (sha, subject, time; at most `max_commits`), the number of commits on main not on the branch, the uncommitted files as `git status --porcelain` lists them (at most `max_files`), and a diffstat against the merge base.
-**M85** `sessions.get` for an operator session adds `kind` (`one_shot` or `interactive`), and, once the session has been removed, `commits`: the commits on each main branch whose `Loop-Session:` trailer names it, as `10km metrics` finds them.
+**M85** `sessions.get` for an operator session adds `kind` (`one_shot` or `interactive`; `null` for a session whose agent didn't run through the launcher, such as one started without `--detach`), while it is active and after it is removed, and, once the session has been removed, `commits`: the commits on each main branch whose `Loop-Session:` trailer names it, as `10km metrics` finds them.
 
 ### One-shot
-**M86** `10km session start <user> --detach -- <message>` creates the session and runs `OPERATOR_AGENT` with `ONE_SHOT=1`, the usual session introduction and the instructions, through the launcher, with its output in `<session dir>/agent.log`. It prints the session name and returns at once.
+**M86** `10km session start <user> --detach -- <message>` creates the session and runs `OPERATOR_AGENT` with `ONE_SHOT=1`, the usual session introduction and the instructions, through the launcher, with its output in `<session dir>/agent.log`. It prints the session name (alone on stdout) and returns at once. The agent works in the session's loop worktree.
 **M87** `--detach` without a message is an error, and creates nothing.
 **M88** The agent follows `prompts/session.md`: it commits, and marks the session done itself when the instructions say so.
 **M89** `sessions.start_one_shot(user, message)` runs `10km session start <user> --detach -- <message>`.

@@ -19,6 +19,7 @@ import time
 from datetime import datetime
 
 from .mcptools import ToolError
+from .usage import read_kind
 
 ISSUE_SHORT = ('id, type, title, assigner_session, assigner_role, assignee_role, severity, status, '
                'created_at, answered_at, resolved_at')
@@ -38,6 +39,7 @@ DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
 # non-unicode /i never matches non-ASCII to ASCII, hence re.A.
 IMPORTED_HEADLINE = re.compile(r'Imported from project history', re.I | re.A)
 BUCKETS = ('cycle', 'hour', 'day', 'month')
+KINDS = ('one_shot', 'interactive')   # M85: operator session kinds
 TENKM = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bin', '10km')
 
 
@@ -88,6 +90,19 @@ def alive(handle, wd=None):
         return True
 
 
+def with_kind(got, recorded=None):
+    """M85: sessions.get adds `kind` to an operator session: one_shot (or, later,
+    interactive) as its directory records it while it exists, else as its usage line
+    recorded it, else null (a session started without --detach). Other roles: unchanged."""
+    s = got['session']
+    role = s['role'] if s else next((u['role'] for u in got['usage'] if u['role']), None)
+    if role != 'operator':
+        return got
+    kind = read_kind(s['working_directory']) if s and s.get('working_directory') else None
+    got['kind'] = kind or recorded
+    return got
+
+
 class Usage:
     """usage.jsonl, read incrementally from a remembered offset, rows kept in memory (M68)."""
     KEYS = ('cycle', 'role', 'session', 'recorded_at', 'duration_ms', 'num_turns', 'input_tokens', 'output_tokens',
@@ -100,6 +115,7 @@ class Usage:
         self.ino = None
         self.rows = []
         self.by_session = {}
+        self.kinds = {}      # M85: an operator session's kind, from its usage line
 
     def refresh(self):
         with self.lock:
@@ -108,7 +124,7 @@ class Usage:
             except OSError:
                 return
             if st.st_ino != self.ino or st.st_size < self.pos:   # M68: replaced or truncated
-                self.pos, self.ino, self.rows, self.by_session = 0, st.st_ino, [], {}
+                self.pos, self.ino, self.rows, self.by_session, self.kinds = 0, st.st_ino, [], {}, {}
             if st.st_size == self.pos:
                 return
             with open(self.path, 'rb') as f:
@@ -134,6 +150,8 @@ class Usage:
                 r['t'] = ts(r['recorded_at'])
                 self.rows.append(r)
                 self.by_session.setdefault(r['session'], []).append(r)
+                if u.get('kind') in KINDS:   # not a row field: rows keep mtv 0.1's shape (M41)
+                    self.kinds[r['session']] = u['kind']
 
     def total(self):
         return sum(r['total_cost_usd'] or 0 for r in self.rows)
@@ -416,7 +434,8 @@ class LoopData:
         t = self.q1(f'select {TASK_SHORT} from tasks where session = ?', (name,))
         if not s and not us and not t:
             return None
-        return {'session': s, 'usage': us, 'task': t, 'name': name}
+        return with_kind({'session': s, 'usage': us, 'task': t, 'name': name},
+                         self.usage.kinds.get(name))
 
     def metrics(self, a):
         """Tasks and cost per cycle, hour, day or month (M53).
@@ -676,7 +695,8 @@ OUT = {
                         ('rows',)),
     'audits.get': _obj({'id': I, 'period': S, 'summary': S, 'created_at': S}, ('id',)),
     'sessions.get': _obj({'name': S, 'session': _obj(SESSION_ROW, ('name', 'status'), null=True),
-                          'usage': _arr(USAGE_ROW), 'task': _obj(TASK_SHORT_P, null=True)},
+                          'usage': _arr(USAGE_ROW), 'task': _obj(TASK_SHORT_P, null=True),
+                          'kind': {'type': ['string', 'null'], 'enum': [*KINDS, None]}},
                          ('name', 'session', 'usage', 'task')),
     'sessions.log': _obj({'exists': B, 'truncated': B, 'events': _arr(_obj(
         {'k': _t('string'), 't': S, 'cost': ANY, 'ms': ANY, 'turns': ANY}, ('k', 't')))}, ('exists', 'events')),
@@ -747,7 +767,9 @@ DESCRIPTIONS = {
     'audits.list': 'The latest audits, newest first, with the start of each summary. Default limit=20.',
     'audits.get': 'One audit with its full summary.',
     'sessions.get': 'One session: its loop.db record (with alive: true, false or null when unknown), its '
-                    'usage records and its task. Includes sessions known only from usage.jsonl.',
+                    'usage records and its task. Includes sessions known only from usage.jsonl. An '
+                    'operator session also has kind: one_shot, interactive, or null (no agent run '
+                    'through the launcher).',
     'sessions.log': "The end of a session's agent.log, parsed into events (text, say, tool, result). "
                     'Default tail_bytes=65536 (max 2000000).',
     'sessions.timeline': 'Session spans overlapping from..to (epoch seconds; default: everything up to now), '

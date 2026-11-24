@@ -114,14 +114,31 @@ def _drop_imported(tool, cycle):
     return cycle
 
 
+def _drop_kind(got):
+    """Check M85's `kind` (present exactly on operator sessions), then remove it."""
+    got = dict(got)
+    s = got['session']
+    role = s['role'] if s else next((u['role'] for u in got['usage'] if u['role']), None)
+    if (role == 'operator') != ('kind' in got):
+        raise AssertionError(f'sessions.get {got["name"]}: role {role!r}, kind '
+                             f'{"present" if "kind" in got else "missing"} (M85)')
+    if got.pop('kind', None) not in (None, 'one_shot', 'interactive'):
+        raise AssertionError(f'sessions.get {got["name"]}: bad kind (M85)')
+    return got
+
+
 def to_mtv01(tool, out):
     """A read tool's structuredContent back to mtv 0.1's value: the one place that undoes
     10km's stated differences from 0.1 (M41), for the golden comparison and PH4's parity test.
 
     - M41's wrappers, for tools whose 0.1 value isn't an object;
     - M73's `imported` on cycles.list rows and cycles.get, checked against 0.1's page rule
-      (AssertionError if wrong or missing) and removed.
+      (AssertionError if wrong or missing) and removed;
+    - M85's `kind` on operator sessions' sessions.get, checked (present exactly for
+      operator sessions, one of its values) and removed.
     """
+    if tool == 'sessions.get':
+        return _drop_kind(out)
     if tool == 'cycles.list':
         return {**out, 'rows': [_drop_imported(tool, r) for r in out['rows']]}
     if tool == 'cycles.get':
