@@ -38,6 +38,7 @@ GIT_TIMEOUT = 30              # sessions.worktrees' and sessions.get's git calls
 MAX_COMMITS = 1000            # largest sessions.worktrees max_commits
 MAX_FILES = 5000              # largest sessions.worktrees max_files
 MAX_TERMINAL = 1 << 20        # largest sessions.terminal_read max_bytes (1 MB: the console's replay)
+TERMINAL_DEFAULT = 8192       # M97: sessions.terminal_read's default max_bytes (about 11 KB of base64, M57)
 OPERATOR_PREFIX = 'operator-'  # msm's operator session names: operator-<user>-<suffix>
 # loop.db PRAGMA user_version values understood (mtv 0.1's SCHEMA_VERSIONS).
 SCHEMA_VERSIONS = (1, 2)
@@ -47,6 +48,10 @@ DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
 IMPORTED_HEADLINE = re.compile(r'Imported from project history', re.I | re.A)
 BUCKETS = ('cycle', 'hour', 'day', 'month')
 KINDS = ('one_shot', 'interactive')   # M85: operator session kinds
+MAX_RECORD = 64 * 1024        # largest agent.json, terminal.json or cancelled record read (M110, M111)
+MAX_FIELD = 1000              # longest string kept from a cancelled record (M111)
+MAX_BRANCHES = 100            # most branches kept from a cancelled record (M111)
+SESSION_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
 TENKM = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bin', '10km')
 
 
@@ -95,6 +100,48 @@ def alive(handle, wd=None):
         return False
     except (PermissionError, OverflowError):
         return True
+
+
+def _json_file(path, limit=MAX_RECORD):
+    """A small JSON object from a file in the loop (untrusted): {} when missing, not a
+    regular file, a symbolic link, larger than limit or not a JSON object."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0))
+    except OSError:
+        return {}
+    try:
+        with os.fdopen(fd, 'rb') as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return {}
+            raw = f.read(limit + 1)
+    except OSError:
+        return {}
+    if len(raw) > limit:
+        return {}
+    try:
+        value = json.loads(raw.decode('utf-8'))
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _int(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _str(v, limit=MAX_FIELD):
+    return v[:limit] if isinstance(v, str) else None
+
+
+def exit_code(s):
+    """M110: an operator session's agent's last exit code, from its directory: terminal.json's
+    code for an interactive session, agent.json's for a one-shot one; None while the agent
+    runs, before it has run, or when unknown (no directory, no file, not an integer)."""
+    wd = s.get('working_directory') if s else None
+    if not wd:
+        return None
+    status = {'interactive': 'terminal.json', 'one_shot': 'agent.json'}.get(read_kind(wd))
+    return _int(_json_file(os.path.join(wd, status)).get('code')) if status else None
 
 
 def with_kind(got, recorded=None):
@@ -471,7 +518,36 @@ class LoopData:
         if not s and not us and not t and not name.startswith(OPERATOR_PREFIX):
             return None
         out = self.operator_fields({'session': s, 'usage': us, 'task': t, 'name': name})
-        return with_kind(out, self.usage.kinds.get(name)) if out is not None else None
+        if out is None:
+            return None
+        cancel = out.pop('_cancelled', None)
+        out = with_kind(out, self.usage.kinds.get(name) or (cancel or {}).get('kind'))
+        if cancel is not None and 'kind' not in out:   # cancelled without a usage line (no agent)
+            out['kind'] = cancel['kind']
+        if 'kind' in out:   # an operator session (M85): M110's exit_code, M111's cancelled
+            out['exit_code'] = exit_code(s) if cancel is None else cancel['exit_code']
+            out['cancelled'] = cancel is not None
+            if cancel is not None:
+                out.update((k, cancel[k]) for k in ('cancelled_at', 'user', 'branches'))
+        return out
+
+    def cancelled(self, name):
+        """M111: the record `10km session cancel` left of a cancelled session, checked
+        (it is the loop's, untrusted): {kind, exit_code, cancelled_at, user, branches}, or None."""
+        if not SESSION_NAME.fullmatch(name or ''):
+            return None
+        r = _json_file(os.path.join(self.dot, 'cancelled', name + '.json'))
+        if r.get('name') != name or not isinstance(r.get('cancelled_at'), str):
+            return None
+        branches = []
+        for b in r.get('branches') if isinstance(r.get('branches'), list) else ():
+            if isinstance(b, dict) and isinstance(b.get('repo'), str) and isinstance(b.get('branch'), str):
+                branches.append({'repo': _str(b['repo']), 'branch': _str(b['branch']),
+                                 'sha': _str(b.get('sha')) or None, 'subject': _str(b.get('subject')),
+                                 'time': _int(b.get('time'))})
+        return {'kind': r.get('kind') if r.get('kind') in KINDS else None, 'exit_code': _int(r.get('exit_code')),
+                'cancelled_at': _str(r['cancelled_at'], 64), 'user': _str(r.get('user')),
+                'branches': branches[:MAX_BRANCHES]}
 
     # ------------------------------------------------------------ operator sessions
     @property
@@ -494,9 +570,12 @@ class LoopData:
         if not (any(u.get('role') == 'operator' for u in out['usage']) or name.startswith(OPERATOR_PREFIX)):
             return out
         commits = self.trailer_commits(name)
-        if not commits and not out['usage'] and not out['task']:
+        cancel = self.cancelled(name)   # M111
+        if not commits and not out['usage'] and not out['task'] and cancel is None:
             return None
         out['commits'] = commits
+        if cancel is not None:
+            out['_cancelled'] = cancel
         return out
 
     def trailer_commits(self, name):
@@ -688,7 +767,7 @@ class LoopData:
         """One plan document from the central loop worktree, '' if missing (M54)."""
         return readf(os.path.join(self.root, 'central', 'loop', name + '.md'))
 
-    def terminal_read(self, name, offset=0, max_bytes=65536):
+    def terminal_read(self, name, offset=0, max_bytes=TERMINAL_DEFAULT):
         """M97: at most max_bytes of an interactive session's terminal.log from offset,
         base64: {data, offset (where to read next), alive, code}. alive is false once
         the terminal host recorded the agent's exit code, else as sessions.get's;
@@ -871,7 +950,10 @@ OUT = {
                           'usage': _arr(USAGE_ROW), 'task': _obj(TASK_SHORT_P, null=True),
                           'kind': {'type': ['string', 'null'], 'enum': [*KINDS, None]},
                           'commits': _arr(_obj({'repo': S, 'sha': S, 'subject': S, 'time': I0},
-                                               ('repo', 'sha', 'subject', 'time')))},
+                                               ('repo', 'sha', 'subject', 'time'))),
+                          'exit_code': I0, 'cancelled': B, 'cancelled_at': S, 'user': S0,
+                          'branches': _arr(_obj({'repo': S, 'branch': S, 'sha': S0, 'subject': S0,
+                                                 'time': I0}, ('repo', 'branch', 'sha', 'subject', 'time')))},
                          ('name', 'session', 'usage', 'task')),
     'sessions.worktrees': _obj({'name': S, 'working_directory': S, 'repos': _arr(_obj({
         'repo': S, 'path': S, 'branch': S0, 'head': S0, 'main_branch': S, 'main_commit': S0,
@@ -964,8 +1046,11 @@ DESCRIPTIONS = {
     'sessions.get': 'One session: its loop.db record (with alive: true, false or null when unknown), its '
                     'usage records and its task. Includes sessions known only from usage.jsonl. An '
                     'operator session also has kind: one_shot, interactive, or null (no agent run '
-                    'through the launcher); once removed from loop.db, also commits: the commits on '
-                    'each repo\'s main branch whose Loop-Session trailer names it.',
+                    'through the launcher); exit_code: its agent\'s last exit code (null while it runs, '
+                    'before it has run, or when unknown); cancelled: true if it was ended with '
+                    '`10km session cancel`, then with cancelled_at, user and branches (each repo\'s kept '
+                    'branch and its last commit: the unmerged work); once removed from loop.db, also '
+                    'commits: the commits on each repo\'s main branch whose Loop-Session trailer names it.',
     'sessions.worktrees': "A session's worktree of each repo: path, branch, the main branch and its commit, "
                           'the commits on the branch not on main (newest first, at most max_commits, '
                           'default 50; ahead counts them all), how many commits on main the branch lacks '
@@ -975,7 +1060,7 @@ DESCRIPTIONS = {
     'sessions.log': "The end of a session's agent.log, parsed into events (text, say, tool, result). "
                     'Default tail_bytes=65536 (max 2000000).',
     'sessions.terminal_read': "An interactive operator session's terminal output (terminal.log, raw bytes as "
-                              'the agent wrote them): at most max_bytes (default 65536, max 1048576) from '
+                              'the agent wrote them): at most max_bytes (default 8192, max 1048576) from '
                               'offset (default 0), base64 in data, exactly the bytes after offset; offset: '
                               'where to read from next; alive: whether the agent runs; code: its exit code '
                               'once it has exited, else null. Read-only.',
@@ -1045,7 +1130,7 @@ def _handlers(d):
                                                     min(MAX_FILES, a.get('max_files', 200))),
         'sessions.log': lambda a: d.agent_log(a['name'], tail=min(MAX_TAIL, max(1, a.get('tail_bytes') or 65536))),
         'sessions.terminal_read': lambda a: d.terminal_read(a['name'], a.get('offset') or 0,
-                                                            min(MAX_TERMINAL, a.get('max_bytes', 65536))),
+                                                            min(MAX_TERMINAL, a.get('max_bytes', TERMINAL_DEFAULT))),
         'sessions.timeline': lambda a: d.timeline(a),
         'metrics.buckets': lambda a: d.metrics(a),
         'docs.get': lambda a: {'name': a['name'], 'text': d.doc(a['name'])},

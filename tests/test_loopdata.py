@@ -120,7 +120,7 @@ def _drop_kind(got):
     got = dict(got)
     s = got['session']
     role = s['role'] if s else next((u['role'] for u in got['usage'] if u['role']), None)
-    if (role == 'operator') != ('kind' in got):
+    if (role == 'operator' or got.get('cancelled') is True) != ('kind' in got):
         raise AssertionError(f'sessions.get {got["name"]}: role {role!r}, kind '
                              f'{"present" if "kind" in got else "missing"} (M85)')
     if got.pop('kind', None) not in (None, 'one_shot', 'interactive'):
@@ -137,10 +137,16 @@ def to_mtv01(tool, out):
       (AssertionError if wrong or missing) and removed;
     - M85's `kind` on operator sessions' sessions.get, checked (present exactly for
       operator sessions, one of its values) and removed;
-    - M85's `commits` on sessions.get (removed operator sessions), removed.
+    - M85's `commits` on sessions.get (removed operator sessions), removed;
+    - M110's `exit_code` and M111's `cancelled` (with cancelled_at, user, branches) on
+      operator sessions' sessions.get, present exactly with `kind`, removed.
     """
     if tool == 'sessions.get':
-        return {k: v for k, v in _drop_kind(out).items() if k != 'commits'}
+        outcome = ('exit_code', 'cancelled')
+        if any((k in out) != ('kind' in out) for k in outcome):
+            raise AssertionError(f'sessions.get {out["name"]}: exit_code and cancelled go with kind (M110, M111)')
+        return {k: v for k, v in _drop_kind(out).items()
+                if k not in ('commits', *outcome, 'cancelled_at', 'user', 'branches')}
     if tool == 'cycles.list':
         return {**out, 'rows': [_drop_imported(tool, r) for r in out['rows']]}
     if tool == 'cycles.get':
@@ -561,6 +567,90 @@ class TestOperatorCommits(SessionsBase):
     def test_to_mtv01_drops_commits(self):
         out = self.call(self.data, 'sessions.get', name=sessionfixtures.REMOVED)
         self.assertEqual(set(to_mtv01('sessions.get', out)), {'session', 'usage', 'task', 'name'})
+
+
+class TestSessionOutcome(SessionsBase):
+    """M110's exit_code and M111's cancelled on sessions.get (sessionfixtures' loop)."""
+
+    def get(self, name):
+        out = self.call(self.data, 'sessions.get', name=name)
+        self.assertEqual(validate(out, self.tools(self.data)['sessions.get']['outputSchema']), [])
+        return out
+
+    def test_exit_code_of_operator_sessions(self):  # M110
+        self.assertEqual(self.get(sessionfixtures.ONESHOT)['exit_code'], 3)      # agent.json
+        self.assertEqual(self.get(sessionfixtures.BROKEN)['exit_code'], 0)       # terminal.json
+        self.assertIsNone(self.get(sessionfixtures.ACTIVE)['exit_code'])         # no kind: unknown
+        self.assertIsNone(self.get(sessionfixtures.REMOVED)['exit_code'])        # no directory
+        self.assertNotIn('exit_code', self.get(sessionfixtures.WORKER))          # other roles: none
+        status = os.path.join(self.root, sessionfixtures.ONESHOT, 'agent.json')
+        for bad in ('{"code": null}', '{"code": true}', '{"code": "3"}', '[3]', 'not json', ''):
+            with self.subTest(agent_json=bad):
+                with open(status, 'w') as f:
+                    f.write(bad)
+                self.assertIsNone(self.get(sessionfixtures.ONESHOT)['exit_code'])
+        os.remove(status)
+        os.symlink(os.path.join(self.root, sessionfixtures.BROKEN, 'terminal.json'), status)
+        self.assertIsNone(self.get(sessionfixtures.ONESHOT)['exit_code'])        # not followed
+
+    def test_cancelled_session(self):  # M111
+        out = self.get(sessionfixtures.CANCELLED)
+        self.assertIsNone(out['session'])
+        self.assertEqual((out['cancelled'], out['cancelled_at'], out['user'], out['kind'], out['exit_code']),
+                         (True, '2026-11-22T10:30:00Z', 'gus', 'one_shot', 143))
+        sha = self.rev('proj', sessionfixtures.CANCELLED)
+        self.assertEqual(out['branches'], [{'repo': 'proj', 'branch': sessionfixtures.CANCELLED, 'sha': sha,
+                                            'subject': 'Add d', 'time': out['branches'][0]['time']}])
+        self.assertIsInstance(out['branches'][0]['time'], int)
+        self.assertEqual(out['commits'], [])        # merged nothing: told apart by cancelled
+        for name in (sessionfixtures.REMOVED, sessionfixtures.ACTIVE, sessionfixtures.ONESHOT):
+            with self.subTest(name=name):
+                out = self.get(name)
+                self.assertIs(out['cancelled'], False)
+                self.assertNotIn('branches', out)
+        self.assertNotIn('cancelled', self.get(sessionfixtures.WORKER))
+
+    def test_cancelled_without_a_usage_line(self):  # M111: a session whose agent never ran
+        os.remove(os.path.join(self.root, '.10km', 'usage.jsonl'))
+        out = self.get(sessionfixtures.CANCELLED)
+        self.assertEqual((out['cancelled'], out['kind'], out['usage']), (True, 'one_shot', []))
+        self.assertEqual(set(to_mtv01('sessions.get', out)), {'session', 'usage', 'task', 'name'})
+
+    def test_bad_records_are_ignored(self):  # M111: the record is untrusted loop data
+        path = os.path.join(self.root, '.10km', 'cancelled', sessionfixtures.CANCELLED + '.json')
+        with open(path) as f:
+            good = json.load(f)
+        for bad in ({**good, 'name': 'operator-x-0000'}, {**good, 'cancelled_at': 5}, [good], 'x' * 70000):
+            with self.subTest(record=str(bad)[:40]):
+                with open(path, 'w') as f:
+                    f.write(json.dumps(bad))
+                self.assertIs(self.get(sessionfixtures.CANCELLED)['cancelled'], False)
+        branches = [{'repo': 'proj', 'branch': 'b', 'sha': 5, 'subject': 's' * 5000, 'time': 'x'}, 'junk',
+                    {'repo': 1, 'branch': 'b'}] + [{'repo': 'r', 'branch': 'b'}] * 500
+        with open(path, 'w') as f:
+            json.dump({**good, 'user': ['gus'], 'kind': 'weird', 'exit_code': True, 'branches': branches}, f)
+        out = self.get(sessionfixtures.CANCELLED)
+        self.assertEqual(out['branches'][0], {'repo': 'proj', 'branch': 'b', 'sha': None,
+                                              'subject': 's' * loopdata.MAX_FIELD, 'time': None})
+        self.assertEqual((len(out['branches']), out['user'], out['kind'], out['exit_code']),
+                         (loopdata.MAX_BRANCHES, None, 'one_shot', None))
+        self.assertLess(len(json.dumps(out).encode()), BUDGET)    # M57 even so
+        self.assertIsNone(self.data.cancelled('../' + sessionfixtures.CANCELLED))
+
+    def test_to_mtv01_drops_them(self):  # mtv 0.1 parity (M41)
+        for name in (sessionfixtures.CANCELLED, sessionfixtures.ONESHOT):
+            with self.subTest(name=name):
+                self.assertEqual(set(to_mtv01('sessions.get', self.get(name))), {'session', 'usage', 'task', 'name'})
+
+    def test_terminal_read_defaults_under_16k(self):  # M97, M57
+        wd = os.path.join(self.root, sessionfixtures.BROKEN)
+        with open(os.path.join(wd, 'terminal.log'), 'wb') as f:
+            f.write(os.urandom(40 * 1024))
+        out = self.call(self.data, 'sessions.terminal_read', name=sessionfixtures.BROKEN)
+        self.assertEqual((out['offset'], loopdata.TERMINAL_DEFAULT), (8192, 8192))
+        self.assertLess(len(json.dumps(out).encode()), BUDGET)
+        out = self.call(self.data, 'sessions.terminal_read', name=sessionfixtures.BROKEN, max_bytes=1 << 30)
+        self.assertEqual(out['offset'], 40 * 1024)       # the cap (1 MB) is above the file
 
 
 class TestReposAndDocs(Base):

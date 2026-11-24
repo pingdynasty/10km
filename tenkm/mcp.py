@@ -522,7 +522,9 @@ def _session_summary(d):
     s = d["session"]
     where = f"{s['role']}, {s['status']}" if s else "not in loop.db"
     return (f"sessions.get: {d['name']} ({where}), {_n(len(d['usage']), 'usage record')}"
-            + (f", {_n(len(d['commits']), 'commit')} on main" if "commits" in d else ""))
+            + (f", {_n(len(d['commits']), 'commit')} on main" if "commits" in d else "")
+            + (", cancelled" if d.get("cancelled") else "")
+            + (f", agent exited {d['exit_code']}" if d.get("exit_code") is not None else ""))
 
 
 def _worktrees_summary(d):

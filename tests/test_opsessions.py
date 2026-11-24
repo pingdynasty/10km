@@ -1,5 +1,5 @@
 """One-shot operator sessions (docs/requirements-mcp.md, Operator Sessions: M77,
-M78, M80-M82, M86-M88, and M85's `kind`): `10km session start --detach`,
+M78, M80-M82, M86-M88, M110, M111, and M85's `kind`): `10km session start --detach`,
 `session stop` and `session cancel`, run as subprocesses against a temporary
 loop (ScriptLoop) with tests/fake-agent as OPERATOR_AGENT; and the presets'
 OPERATOR_AGENT permission flags (M79).
@@ -233,6 +233,73 @@ class TestCancel(OneShotCase):
         self.loop.ok("10km", "session", "cancel", name)
         self.assertNotIn(name, [s["name"] for s in self.loop.sessions()])
         self.assertIn(name, self.loop.branches("project"))
+
+
+class TestExitCode(OneShotCase):
+    """M110: a one-shot agent's exit code in sessions.get, recorded by tenkm/agentexit.py."""
+
+    def code(self, name):
+        return self.data().session(name)["exit_code"]
+
+    def agent_json(self, name):
+        with open(os.path.join(self.loop.root, name, "agent.json")) as f:
+            return json.load(f)
+
+    def test_zero_and_non_zero(self):  # M110 M77
+        name = self.started("work", FAKE_OPERATOR="slow", FAKE_DELAY="2")
+        self.assertIsNone(self.code(name))            # running
+        self.assertRegex(self.record(name)["handle"], r"^process:\d+:.+")  # the handle as before
+        self.assertTrue(wait_for(lambda: self.alive(name) is False))
+        self.assertEqual(self.code(name), 0)
+        status = self.agent_json(name)
+        self.assertEqual(status["code"], 0)
+        self.assertRegex(status["exited_at"], r"^\d{4}-\d\d-\d\dT")
+        self.dispatch()   # the usage line is as before: agent.log ends with the harness's result
+        [line] = self.usage()
+        self.assertEqual((line["session"], line["kind"], line["total_cost_usd"]), (name, "one_shot", 0.25))
+        failed = self.started("fail", OPERATOR_AGENT="echo failing; exit 7")
+        self.assertTrue(wait_for(lambda: self.alive(failed) is False))
+        self.assertEqual(self.code(failed), 7)
+        log = testenv.read(os.path.join(self.loop.root, failed, "agent.log"))
+        self.assertEqual(log, "failing\n")       # the wrapper writes nothing to agent.log
+
+    def test_stopped_agent(self):  # M110 M80
+        name = self.started("work", FAKE_OPERATOR="hang")
+        self.assertTrue(wait_for(lambda: self.committed(name) == ["Operator change"]))
+        self.loop.ok("10km", "session", "stop", name)
+        self.assertIs(self.alive(name), False)
+        self.assertEqual(self.code(name), 128 + 15)   # SIGTERM, as termhost records it
+        # An agent that ignores SIGTERM is killed after half of KILL_GRACE: SIGKILL's code.
+        stubborn = self.started("x", OPERATOR_AGENT="trap '' TERM; while :; do sleep 0.2; done")
+        self.assertTrue(wait_for(lambda: self.agent_json(stubborn).get("agent_pid")))
+        t0 = time.monotonic()
+        self.loop.ok("10km", "session", "stop", stubborn)
+        self.assertLess(time.monotonic() - t0, 2 + 5)  # KILL_GRACE, and a margin
+        self.assertIs(self.alive(stubborn), False)
+        self.assertEqual(self.code(stubborn), 128 + 9)
+
+    def test_cancelled_session(self):  # M111 M110
+        name = self.started("work", FAKE_OPERATOR="hang")
+        self.assertTrue(wait_for(lambda: self.committed(name) == ["Operator change"]))
+        heads = {repo: self.loop.git(self.loop.repo(repo), "log", "-1", "--format=%H %s", name).split(" ", 1)
+                 for repo in ("loop", "project")}
+        self.loop.ok("10km", "session", "cancel", name)
+        with open(os.path.join(self.loop.root, ".10km", "cancelled", name + ".json")) as f:
+            record = json.load(f)
+        self.assertEqual((record["name"], record["user"], record["kind"], record["exit_code"]),
+                         (name, "ann", "one_shot", 143))
+        got = self.data().session(name)
+        self.assertIsNone(got["session"])
+        self.assertEqual((got["cancelled"], got["user"], got["kind"], got["exit_code"]),
+                         (True, "ann", "one_shot", 143))
+        self.assertEqual(got["cancelled_at"], record["cancelled_at"])
+        self.assertEqual(sorted((b["repo"], b["branch"], b["sha"], b["subject"]) for b in got["branches"]),
+                         [(repo, name, *heads[repo]) for repo in ("loop", "project")])
+        self.assertTrue(all(isinstance(b["time"], int) for b in got["branches"]))
+        self.assertEqual(got["commits"], [])        # nothing merged: told apart by cancelled
+        # Any other operator session is not cancelled.
+        other = self.loop.session("operator", "bo")["name"]
+        self.assertIs(self.data().session(other)["cancelled"], False)
 
 
 class TestKind(unittest.TestCase):

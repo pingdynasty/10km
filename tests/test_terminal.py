@@ -1,5 +1,5 @@
 """Interactive operator sessions (docs/requirements-mcp.md, Operator Sessions,
-Interactive: M90-M100, and M66, M77, M78, M80, M81, M85 for them): the terminal
+Interactive: M90-M100, and M66, M77, M78, M80, M81, M85, M110, M111 for them): the terminal
 host (tenkm/termhost.py), `10km session start --terminal`, `session run
 --terminal`, and the terminal tools, against a temporary loop (ScriptLoop) with
 tests/fake-terminal-agent as OPERATOR_AGENT. No real agent harness (M105).
@@ -235,8 +235,11 @@ class TestRunTerminal(TerminalCase):
         p = self.loop.run("10km", "session", "run", name, "--terminal")
         self.assertExit(p, 2)
         self.assertIn("still running", p.stderr)
+        self.assertIsNone(self.data().session(name)["exit_code"])   # M110: running
         self.type(name, b"exit 5\r")
         self.assertTrue(wait_for(lambda: self.alive(name) is False))
+        self.assertTrue(wait_for(lambda: self.exited(name)))
+        self.assertEqual(self.data().session(name)["exit_code"], 5)  # M110: from terminal.json
         before = self.log(name)
         p = self.loop.run("10km", "session", "run", name, "--terminal")
         self.assertExit(p, 0)
@@ -248,6 +251,7 @@ class TestRunTerminal(TerminalCase):
         self.assertRegex(added.split(b"fake agent ready")[0],
                          rb"--- 10km: agent restarted at \S+ \(the last exited 5\) ---\r\n$")
         self.assertIsNone(opsessions.terminal_status(self.dir(name))["code"])
+        self.assertIsNone(self.data().session(name)["exit_code"])   # M110: running again
         self.assertTrue(self.alive(name))
         self.type(name, b"size\r")  # the last size again
         self.assertTrue(wait_for(lambda: b"size 21 70" in self.log(name)))
@@ -279,6 +283,9 @@ class TestStopAndCancel(TerminalCase):
         self.assertTrue(wait_for(lambda: not _exists(agent)))
         self.assertEqual(self.record(name)["status"], "active")
         self.assertTrue(self.exited(name))
+        self.assertEqual(self.data().session(name)["exit_code"],
+                         opsessions.terminal_status(self.dir(name))["code"])   # M110
+        self.assertIn(self.data().session(name)["exit_code"], (128 + 1, 128 + 15, 128 + 9))
         # Stopped: it can be started again (M94).
         self.assertExit(self.loop.run("10km", "session", "run", name, "--terminal"), 0)
         self.assertTrue(self.alive(name))
@@ -294,6 +301,10 @@ class TestStopAndCancel(TerminalCase):
         self.assertNotIn(name, [s["name"] for s in self.loop.sessions()])
         self.assertFalse(os.path.exists(self.dir(name)))
         self.assertIn(name, self.loop.branches("project"))
+        got = self.data().session(name)   # M111, M110: the record, with the stopped agent's code
+        self.assertEqual((got["cancelled"], got["kind"]), (True, "interactive"))
+        self.assertIn(got["exit_code"], (128 + 1, 128 + 15, 128 + 9))
+        self.assertIn(("project", name), [(b["repo"], b["branch"]) for b in got["branches"]])
 
     def test_the_dispatcher_leaves_it_alone(self):  # M78
         self.loop.start()

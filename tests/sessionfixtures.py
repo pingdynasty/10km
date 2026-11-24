@@ -23,10 +23,15 @@ and these sessions:
   REMOVED  operator, removed from loop.db: known from its usage line, with
            Loop-Session trailer commits on both main branches
   TRAILERS operator, removed, known only from a trailer commit on proj's main
+  ONESHOT  operator, active, one-shot, no worktrees: its agent exited 3 (agent.json, M110)
+  CANCELLED operator, cancelled (M111): known from its usage line (kind one_shot) and
+           its record in .10km/cancelled/ (its agent stopped: exit code 143), its branch
+           kept in proj with one commit
 """
 import json
 import os
 import sqlite3
+import subprocess
 
 import mtvfixtures
 from mtvfixtures import _commit, _git, _init_repo
@@ -36,6 +41,8 @@ WORKER = 'cycle1-worker1-dddd'
 BROKEN = 'operator-bob-c3d4'
 REMOVED = 'operator-cy-e5f6'
 TRAILERS = 'operator-dee-g7h8'
+ONESHOT = 'operator-fay-k1l2'
+CANCELLED = 'operator-gus-m3n4'
 TERMINAL_LOG = (b'fake agent ready\r\n\x1b[1;32mfake>\x1b[0m hello\r\necho: hello\r\n'
                 b'fake> caf\xe9\r\n' + b'fake> exit 0\r\n')
 
@@ -63,7 +70,8 @@ def make_loop(root):
       "null, null, null)")
     x("insert into tasks values ('t-1', 1, 1, 'worktrees', 'Do it.', 'cycle1-planner-aaaa', ?, null, 'active', "
       "'2026-11-22T08:05:00Z', '2026-11-22T08:10:00Z', null, null)", (WORKER,))
-    for name, role, cycle in ((ACTIVE, 'operator', None), (WORKER, 'worker', 1), (BROKEN, 'operator', None)):
+    for name, role, cycle in ((ACTIVE, 'operator', None), (WORKER, 'worker', 1), (BROKEN, 'operator', None),
+                              (ONESHOT, 'operator', None)):
         x("insert into sessions values (?, ?, ?, 'active', null, ?, '2026-11-22T09:00:00Z', "
           "'2026-11-22T09:00:00Z')", (name, role, cycle, os.path.join(root, name)))
     con.commit()
@@ -71,7 +79,9 @@ def make_loop(root):
     usage = [{'cycle': None, 'role': 'operator', 'session': REMOVED, 'harness': 'claude',
               'recorded_at': '2026-11-21T10:00:00Z', 'duration_ms': 60_000, 'total_cost_usd': 0.75},
              {'cycle': None, 'role': 'operator', 'session': ACTIVE, 'harness': 'claude',
-              'recorded_at': '2026-11-22T10:00:00Z', 'duration_ms': 60_000, 'total_cost_usd': 0.5}]
+              'recorded_at': '2026-11-22T10:00:00Z', 'duration_ms': 60_000, 'total_cost_usd': 0.5},
+             {'cycle': None, 'role': 'operator', 'session': CANCELLED, 'harness': 'claude', 'kind': 'one_shot',
+              'recorded_at': '2026-11-22T10:30:00Z', 'duration_ms': 30_000, 'total_cost_usd': 0.25}]
     with open(os.path.join(dot, 'usage.jsonl'), 'w') as f:
         for r in usage:
             f.write(json.dumps(r) + '\n')
@@ -116,4 +126,23 @@ def make_loop(root):
     _write(os.path.join(broken, 'terminal.json'), json.dumps({'cols': 80, 'rows': 24, 'code': 0}))
     with open(os.path.join(broken, 'terminal.log'), 'wb') as f:
         f.write(TERMINAL_LOG)
+
+    oneshot = os.path.join(root, ONESHOT)
+    os.makedirs(oneshot)
+    _write(os.path.join(oneshot, 'session.json'), json.dumps({'kind': 'one_shot'}))
+    _write(os.path.join(oneshot, 'agent.json'), json.dumps(
+        {'code': 3, 'started_at': '2026-11-22T09:00:00Z', 'exited_at': '2026-11-22T09:05:00Z'}))
+
+    # As `10km session cancel` leaves it: the branch kept, the record in .10km/cancelled/.
+    _git(proj, 'branch', CANCELLED, 'trunk')
+    _git(proj, 'checkout', '-q', CANCELLED)
+    _commit(proj, {'d.py': 'D = 1\n'}, 'Add d', '2026-11-22T10:20:00+00:00')
+    sha, at = subprocess.run(['git', '-C', proj, 'log', '-1', '--format=%H %ct'], capture_output=True,
+                             text=True, check=True).stdout.split()
+    _git(proj, 'checkout', '-q', 'trunk')
+    os.makedirs(os.path.join(dot, 'cancelled'))
+    _write(os.path.join(dot, 'cancelled', CANCELLED + '.json'), json.dumps(
+        {'name': CANCELLED, 'user': 'gus', 'kind': 'one_shot', 'exit_code': 143, 'cancelled_at': '2026-11-22T10:30:00Z',
+         'branches': [{'repo': 'proj', 'branch': CANCELLED, 'sha': sha, 'subject': 'Add d',
+                       'time': int(at)}]}))
     return root
