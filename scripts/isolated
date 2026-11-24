@@ -1,0 +1,80 @@
+#!/bin/sh
+# Usage: scripts/isolated <command> [args...]
+#
+# Runs a command cut off from any live loop (spec-10km-mcp §0 Isolation, §6
+# isolation gate), so tests run inside a loop session never touch it:
+# - LOOP_ROOT, MSM_DB, USAGE_LOG, MSM_LOG and LOOP_SESSION unset; TMPDIR a fresh
+#   temporary directory, removed afterwards; everything else (PYTHON39_BIN,
+#   MCP_SDK_PYTHON, MCP_WHEELS, ...) passes through unchanged;
+# - every */central/*/bin directory, and every directory holding an `msm` or
+#   `10km` executable, removed from PATH, except this repo's own bin/;
+# - refuses to start (exit 2) if LOOP_ROOT or MSM_DB would still be visible to
+#   the command, as `env` on the cleaned PATH reports it;
+# - otherwise exits with the command's exit code, in the current directory.
+
+if [ $# -eq 0 ]; then
+    echo "usage: scripts/isolated <command> [args...]" >&2
+    exit 2
+fi
+
+own_bin=$(cd "$(dirname "$0")/../bin" 2>/dev/null && pwd -P) || own_bin=
+
+unset LOOP_ROOT MSM_DB USAGE_LOG MSM_LOG LOOP_SESSION
+
+# The PATH entries to keep. An empty entry means the current directory.
+clean_path=
+set -f
+saved_ifs=$IFS
+IFS=:
+for dir in $PATH; do
+    IFS=$saved_ifs
+    real=$(cd "${dir:-.}" 2>/dev/null && pwd -P) || real=
+    keep=yes
+    if [ -n "$own_bin" ] && [ "$real" = "$own_bin" ]; then
+        keep=yes
+    else
+        case "$dir" in
+            */central/*/bin | */central/*/bin/) keep=no ;;
+        esac
+        case "$real" in
+            */central/*/bin) keep=no ;;
+        esac
+        for name in msm 10km; do
+            if [ -f "${dir:-.}/$name" ] && [ -x "${dir:-.}/$name" ]; then
+                keep=no
+            fi
+        done
+    fi
+    if [ "$keep" = yes ]; then
+        clean_path=${clean_path:+$clean_path:}$dir
+    fi
+done
+IFS=$saved_ifs
+set +f
+PATH=$clean_path
+export PATH
+
+# Fail closed: refuse if the check itself fails or still sees a loop variable.
+if ! seen=$(env 2>/dev/null); then
+    echo "scripts/isolated: cannot check the environment (env failed); refusing" >&2
+    exit 2
+fi
+leak=$(printf '%s\n' "$seen" | grep -E '^(LOOP_ROOT|MSM_DB)=' | cut -d= -f1 | tr '\n' ' ')
+if [ -n "$leak" ]; then
+    echo "scripts/isolated: ${leak}still visible to the command; refusing" >&2
+    exit 2
+fi
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/isolated.XXXXXX") || {
+    echo "scripts/isolated: cannot create a temporary directory" >&2
+    exit 2
+}
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+TMPDIR=$tmp
+export TMPDIR
+
+"$@"
+status=$?
+exit "$status"

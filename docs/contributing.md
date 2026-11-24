@@ -46,6 +46,16 @@ the Dispatcher or the Curator flow.
   `python3 -m unittest discover tests` also works, serially.
 - Tests must be safe to run in parallel: temporary roots, no fixed ports or shared
   paths.
+- Inside a live loop session, run tests through `scripts/isolated`
+  (`scripts/isolated make test`, `scripts/isolated python3 tests/run.py test_msm`);
+  the loop's gates do. It runs the command with `LOOP_ROOT`, `MSM_DB`, `USAGE_LOG`,
+  `MSM_LOG` and `LOOP_SESSION` unset and `TMPDIR` a fresh temporary directory
+  (removed afterwards); `PYTHON39_BIN`, `MCP_SDK_PYTHON`, `MCP_WHEELS` and the rest
+  of the environment pass through. It removes from `PATH` every `*/central/*/bin`
+  directory and every directory holding an `msm` or `10km` executable, except this
+  repo's own `bin/`. It refuses to start (exit 2) if `LOOP_ROOT` or `MSM_DB` would
+  still be visible to the command; otherwise it exits with the command's exit code,
+  in the current directory. `tests/test_isolated.py` tests it.
 - Tests never launch a real agent harness. Every test module imports
   `tests/testenv.py` first, which drops the caller's loop and agent settings and
   selects `tests/config.env`, where every agent command fails (exit 97) unless the
