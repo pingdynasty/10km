@@ -271,8 +271,10 @@ class TestGolden(Base):
     def test_golden_tools_cover_spec_reads(self):
         for kind in ('basic', 'full'):
             stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, kind))}
-            # status.report and sessions.worktrees have no mtv 0.1 source; tested below.
-            self.assertEqual(stems | {'status.report', 'sessions.worktrees'}, set(loopdata.ORDER), kind)
+            # status.report, sessions.worktrees and sessions.terminal_read have no mtv 0.1
+            # source; tested below and in tests/test_terminal.py.
+            self.assertEqual(stems | {'status.report', 'sessions.worktrees', 'sessions.terminal_read'},
+                             set(loopdata.ORDER), kind)
 
     def test_full_fixture_has_repos_and_docs(self):
         """M54, M55: the 'full' goldens hold real repos.status and docs.get content, so the
@@ -301,8 +303,8 @@ class TestToolDefinitions(Base):
         tools = read_tools(data)
         self.assertEqual([t['name'] for t in tools], [
             'loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
-            'audits.list', 'audits.get', 'sessions.get', 'sessions.worktrees', 'sessions.log', 'sessions.timeline',
-            'metrics.buckets', 'docs.get', 'repos.status', 'status.report'])
+            'audits.list', 'audits.get', 'sessions.get', 'sessions.worktrees', 'sessions.log',
+            'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status', 'status.report'])
         for t in tools:
             self.assertEqual(set(t), {'name', 'description', 'inputSchema', 'outputSchema', 'handler', 'write'})
             self.assertIs(t['write'], False)
@@ -893,7 +895,7 @@ class TestDataRules(Base):
                 continue
             args = {'cycles.get': {'id': 1}, 'audits.get': {'id': 1}, 'tasks.get': {'id': 'x'},
                     'issues.get': {'id': 'x'}, 'sessions.get': {'name': 'x'}, 'sessions.log': {'name': 'x'},
-                    'sessions.worktrees': {'name': 'x'}, 'docs.get': {'name': 'PLAN'}}.get(t['name'], {})
+                    'sessions.worktrees': {'name': 'x'}, 'sessions.terminal_read': {'name': 'x'}, 'docs.get': {'name': 'PLAN'}}.get(t['name'], {})
             with self.subTest(tool=t['name']):
                 try:
                     out = t['handler'](args)

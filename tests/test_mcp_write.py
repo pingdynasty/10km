@@ -37,7 +37,8 @@ CLIENT = {"io.modelcontextprotocol/clientInfo": {"name": "mtv", "version": "0.2"
 WAIT = 60
 WRITES = ["issues.answer", "issues.resolve", "issues.create_backlog", "loop.stop", "loop.kill",
           "loop.resume", "loop.start", "loop.dispatch", "sessions.start_one_shot",
-          "sessions.stop_agent", "sessions.cancel", "sessions.done"]
+          "sessions.start_interactive", "sessions.restart_interactive", "sessions.terminal_write",
+          "sessions.terminal_resize", "sessions.stop_agent", "sessions.cancel", "sessions.done"]
 
 # The stub msm and 10km: one record per run in $STUB_DIR/runs.jsonl; what to do
 # from $STUB_DIR/plan.json (exit, stdout, stderr, sleep, child).
@@ -187,7 +188,7 @@ class WriteCase(unittest.TestCase):
 
 
 class TestArgv(WriteCase):
-    def test_each_tool_runs_its_command(self):  # M58 M59 M61 M63 M66 M83 M89 M32
+    def test_each_tool_runs_its_command(self):  # M58 M59 M61 M63 M66 M83 M89 M96 M32
         calls = [
             ("issues.answer", {"id": "i-1", "resolution": "yes"},
              ["msm", "issue", "update", "i-1", {"status": "answered", "resolution": "yes"}]),
@@ -208,6 +209,12 @@ class TestArgv(WriteCase):
              ["10km", "session", "start", "ann", "--detach", "--", "fix the -- docs\nplease"]),
             ("sessions.stop_agent", {"name": "s-2"}, ["10km", "session", "stop", "s-2"]),
             ("sessions.cancel", {"name": "s-3"}, ["10km", "session", "cancel", "s-3"]),
+            ("sessions.start_interactive", {"user": "ann"},
+             ["10km", "session", "start", "ann", "--terminal", "--cols", "120", "--rows", "36"]),
+            ("sessions.start_interactive", {"user": "bo", "cols": 80, "rows": 24},
+             ["10km", "session", "start", "bo", "--terminal", "--cols", "80", "--rows", "24"]),
+            ("sessions.restart_interactive", {"name": "s-4"},
+             ["10km", "session", "run", "s-4", "--terminal"]),
         ]
         for name, arguments, _ in calls:
             out = self.ok(name, arguments)
@@ -298,7 +305,7 @@ class TestIdentity(WriteCase):
         self.assertEqual(listed, [])
         self.assertEqual(self.runs(), [])
 
-    def test_read_only_command(self):  # M31
+    def test_read_only_command(self):  # M31 M66 M100
         def names(*args):
             p = subprocess.run([os.path.join(testenv.BIN, "10km"), "mcp", *args],
                                input=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list",
@@ -360,6 +367,12 @@ class TestResults(WriteCase):
                  ("sessions.cancel", {}, "name"),
                  ("sessions.start_one_shot", {"user": "ann", "message": " \n"}, "message"),
                  ("sessions.start_one_shot", {"user": "", "message": "go"}, "user"),
+                 ("sessions.start_interactive", {"user": " "}, "user"),
+                 ("sessions.start_interactive", {"user": "ann", "cols": 0}, "cols"),
+                 ("sessions.start_interactive", {"user": "ann", "rows": 5000}, "rows"),
+                 ("sessions.restart_interactive", {"name": ""}, "name"),
+                 ("sessions.terminal_write", {"name": "", "data": "eA=="}, "name"),
+                 ("sessions.terminal_resize", {"name": " ", "cols": 1, "rows": 1}, "name"),
                  ("issues.answer", {"id": "i"}, "resolution"),
                  ("issues.create_backlog", {}, "title")]
         for name, arguments, argument in cases:
@@ -448,11 +461,18 @@ class TestDescriptions(unittest.TestCase):
                 "loop.start": "10km start", "loop.dispatch": "10km dispatch",
                 "sessions.done": "10km session done",
                 "sessions.start_one_shot": "10km session start <user> --detach --",
-                "sessions.stop_agent": "10km session stop", "sessions.cancel": "10km session cancel"}
-        self.assertEqual(set(runs), set(WRITES))
+                "sessions.stop_agent": "10km session stop", "sessions.cancel": "10km session cancel",
+                "sessions.start_interactive": "10km session start <user> --terminal",
+                "sessions.restart_interactive": "10km session run <name> --terminal"}
+        writes = {"sessions.terminal_write": "terminal.in",  # M98, M99: the FIFOs directly
+                  "sessions.terminal_resize": "terminal.ctl"}
+        self.assertEqual(set(runs) | set(writes), set(WRITES))
         for name, command in runs.items():
             self.assertIn(f"runs `{command}", tools[name], name)
             self.assertRegex(tools[name], r"can't|not merged|undoes|undone|again", name)
+        for name, fifo in writes.items():
+            self.assertRegex(tools[name], rf"writes .* to its {fifo}", name)
+            self.assertRegex(tools[name], r"can't|again", name)
         kill = tools["loop.kill"]
         for consequence in ("agents", "stopped", "sessions expired", "not merged"):
             self.assertIn(consequence, kill)

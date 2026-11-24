@@ -1,6 +1,11 @@
 """tenkm.mcpwrite: the write tools of `10km mcp` (docs/requirements-mcp.md,
-Identity and Permissions, Write Tools: M28-M34, M58-M67; the one-shot operator
-session tools of Operator Sessions: M83, M89).
+Identity and Permissions, Write Tools: M28-M34, M58-M67; the operator session
+tools of Operator Sessions: M83, M89, M96, M98-M100).
+
+sessions.terminal_write and sessions.terminal_resize are the exception to M32:
+they don't change the loop's state, only pass bytes to a running agent's
+terminal, so they write the terminal host's FIFOs directly (a subprocess per
+keystroke would make typing lag) and return the same {code, stdout, stderr, secs}.
 
 A write tool changes the loop only by running msm or a 10km command, from this
 10km's own bin/ (as other 10km commands find them, not from PATH), in a
@@ -18,9 +23,14 @@ non-zero or missing code is an isError result that still carries them (M34).
 
 Standard library only (M108).
 """
+import base64
+import binascii
+import errno
 import json
 import os
+import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -29,6 +39,7 @@ import time
 from . import mcp
 from .config import BIN
 from .mcptools import ToolError
+from .usage import read_kind
 
 WRITE_TIMEOUT = 120          # M33
 OUTPUT_CAP = 64 * 1024       # the tail of stdout and of stderr kept in a result
@@ -137,6 +148,64 @@ def _non_empty(tool, arguments, name):
     return value
 
 
+SESSION_NAME = re.compile(r"[A-Za-z0-9._-]+")
+FIFO_TIMEOUT = 5  # seconds a terminal write waits for the host to take its input
+
+
+def _terminal_dir(cfg, tool, name):
+    """An interactive session's directory (M98, M99), or ToolError."""
+    if not SESSION_NAME.fullmatch(name) or name in (".", ".."):
+        raise ToolError(f"{tool}: no session {name!r} in this loop")
+    directory = os.path.join(cfg.root, name)
+    if read_kind(directory) != "interactive":
+        raise ToolError(f"{tool}: {name} is not an interactive operator session of this loop")
+    return directory
+
+
+def _to_fifo(tool, directory, fifo, data):
+    """Write data to the terminal host's FIFO: {code, stdout, stderr, secs}.
+    ToolError when the agent isn't alive: its exit code is recorded, or no host has
+    the FIFO open for reading (ENXIO)."""
+    t0 = time.monotonic()
+    code = _terminal_code(directory)
+    if code is not None:
+        raise ToolError(f"{tool}: the agent isn't alive: it exited {code}")
+    try:
+        fd = os.open(os.path.join(directory, fifo), os.O_WRONLY | os.O_NONBLOCK
+                     | getattr(os, "O_NOFOLLOW", 0))
+    except OSError as e:
+        if e.errno in (errno.ENXIO, errno.ENOENT):
+            raise ToolError(f"{tool}: the agent isn't alive: no terminal host is running")
+        raise ToolError(f"{tool}: can't open {fifo}: {e}")
+    try:
+        if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+            raise ToolError(f"{tool}: {fifo} is not a FIFO")
+        sent, deadline = 0, t0 + FIFO_TIMEOUT
+        while sent < len(data):
+            try:
+                sent += os.write(fd, data[sent:])
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise ToolError(f"{tool}: the terminal took {sent} of {len(data)} bytes in "
+                                    f"{FIFO_TIMEOUT} s; the agent isn't reading")
+                time.sleep(0.02)
+            except BrokenPipeError:
+                raise ToolError(f"{tool}: the agent isn't alive: its terminal host exited")
+    finally:
+        os.close(fd)
+    return {"code": 0, "stdout": f"wrote {len(data)} bytes to {fifo}\n", "stderr": "",
+            "secs": round(time.monotonic() - t0, 3)}
+
+
+def _terminal_code(directory):
+    try:
+        with open(os.path.join(directory, "terminal.json")) as f:
+            code = json.load(f).get("code")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return code if isinstance(code, int) and not isinstance(code, bool) else None
+
+
 def _obj(props=None, required=()):
     schema = {"type": "object", "properties": props or {}}
     if required:
@@ -145,6 +214,7 @@ def _obj(props=None, required=()):
 
 
 S = {"type": "string"}
+INT = {"type": "integer"}
 
 
 def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
@@ -201,6 +271,38 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
         message = _non_empty("sessions.start_one_shot", arguments, "message")
         return run(["10km", "session", "start", user, "--detach", "--", message])
 
+    def size(tool, arguments, name, default=None):
+        value = arguments.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= 1000:
+            raise ToolError(f"{tool}: argument {name}: must be an integer from 1 to 1000")
+        return value
+
+    def start_interactive(arguments):  # M96
+        tool = "sessions.start_interactive"
+        user = _non_empty(tool, arguments, "user")
+        cols, rows = size(tool, arguments, "cols", 120), size(tool, arguments, "rows", 36)
+        return run(["10km", "session", "start", user, "--terminal", "--cols", str(cols),
+                    "--rows", str(rows)])
+
+    def restart_interactive(arguments):  # M96
+        name = _non_empty("sessions.restart_interactive", arguments, "name")
+        return run(["10km", "session", "run", name, "--terminal"])
+
+    def terminal_write(arguments):  # M98: straight to the FIFO, not a 10km command
+        tool = "sessions.terminal_write"
+        directory = _terminal_dir(cfg, tool, _non_empty(tool, arguments, "name"))
+        try:
+            data = base64.b64decode(arguments.get("data") or "", validate=True)
+        except (binascii.Error, ValueError):
+            raise ToolError(f"{tool}: argument data: must be base64")
+        return _to_fifo(tool, directory, "terminal.in", data)
+
+    def terminal_resize(arguments):  # M99
+        tool = "sessions.terminal_resize"
+        directory = _terminal_dir(cfg, tool, _non_empty(tool, arguments, "name"))
+        cols, rows = size(tool, arguments, "cols"), size(tool, arguments, "rows")
+        return _to_fifo(tool, directory, "terminal.ctl", f"{cols} {rows}\n".encode())
+
     reason = _obj({"reason": S})
     answer_in = _obj({"id": S, "resolution": S, "operator": S}, ("id", "resolution"))
     specs = [
@@ -250,6 +352,33 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
          "instructions in message (non-empty), unattended, detached from this server; stdout "
          "is the session name. What the agent does can't be undone here: stop it with "
          "sessions.stop_agent, discard the session with sessions.cancel."),
+        ("sessions.start_interactive",
+         _obj({"user": S, "cols": INT, "rows": INT}, ("user",)), start_interactive,
+         "Start an interactive operator session: runs `10km session start <user> --terminal "
+         "--cols <cols> --rows <rows>` (default 120 x 36), which creates the session (a "
+         "worktree of every repo on its own branch) and runs the operator's agent "
+         "(OPERATOR_AGENT, permission checks off) on a terminal of that size, detached from "
+         "this server; stdout is the session name. Read the terminal with "
+         "sessions.terminal_read, type with sessions.terminal_write. What the agent does "
+         "can't be undone here: stop it with sessions.stop_agent, discard the session with "
+         "sessions.cancel."),
+        ("sessions.restart_interactive", _obj({"name": S}, ("name",)), restart_interactive,
+         "Start an interactive session's agent again: runs `10km session run <name> "
+         "--terminal`, which starts a new agent in the session once the last one has exited "
+         "(refused while it runs); its output follows a separator line in the same terminal "
+         "log. The earlier agent's conversation is not resumed."),
+        ("sessions.terminal_write", _obj({"name": S, "data": S}, ("name", "data")),
+         terminal_write,
+         "Type into an interactive session's terminal: writes the base64-decoded data (keys "
+         "as bytes: text, Enter as \\r, Ctrl-C as \\x03, escape sequences) to its terminal.in, "
+         "which the agent reads as keyboard input; an error when the agent isn't alive. What "
+         "is typed reaches the agent at once and can't be taken back."),
+        ("sessions.terminal_resize",
+         _obj({"name": S, "cols": INT, "rows": INT}, ("name", "cols", "rows")),
+         terminal_resize,
+         "Resize an interactive session's terminal: writes '<cols> <rows>' to its "
+         "terminal.ctl; the agent sees the new size (SIGWINCH) and may redraw. An error when "
+         "the agent isn't alive. Resize again to change it back."),
         ("sessions.stop_agent", _obj({"name": S}, ("name",)),
          session_command("sessions.stop_agent", "stop"),
          "Stop an operator session's agent: runs `10km session stop <name>`, which stops it "

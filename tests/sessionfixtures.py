@@ -16,7 +16,10 @@ and these sessions:
            commits, then main moved by one, and uncommitted files (modified, staged,
            untracked); loop clean, level with main
   WORKER   worker, active: one commit in loop, proj level with main
-  BROKEN   operator, active: its directory has loop's worktree but not proj's
+  BROKEN   operator, active: its directory has loop's worktree but not proj's; an
+           interactive session whose agent has exited 0, with a small terminal.log
+           (TERMINAL_LOG: text, colours, CR LF and a non-UTF-8 byte) for
+           sessions.terminal_read (M97)
   REMOVED  operator, removed from loop.db: known from its usage line, with
            Loop-Session trailer commits on both main branches
   TRAILERS operator, removed, known only from a trailer commit on proj's main
@@ -33,6 +36,8 @@ WORKER = 'cycle1-worker1-dddd'
 BROKEN = 'operator-bob-c3d4'
 REMOVED = 'operator-cy-e5f6'
 TRAILERS = 'operator-dee-g7h8'
+TERMINAL_LOG = (b'fake agent ready\r\n\x1b[1;32mfake>\x1b[0m hello\r\necho: hello\r\n'
+                b'fake> caf\xe9\r\n' + b'fake> exit 0\r\n')
 
 
 def _write(path, text, mode='w'):
@@ -106,4 +111,9 @@ def make_loop(root):
             '2026-11-22T12:00:00+00:00')
 
     _worktree(root, BROKEN, 'loop', 'main')   # no proj worktree
+    broken = os.path.join(root, BROKEN)
+    _write(os.path.join(broken, 'session.json'), json.dumps({'kind': 'interactive'}))
+    _write(os.path.join(broken, 'terminal.json'), json.dumps({'cols': 80, 'rows': 24, 'code': 0}))
+    with open(os.path.join(broken, 'terminal.log'), 'wb') as f:
+        f.write(TERMINAL_LOG)
     return root
