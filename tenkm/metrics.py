@@ -42,34 +42,47 @@ def read_jsonl(path):
     return records
 
 
-def commits_by_session(cfg):
-    """({session: {repo: count}}, {session: latest commit time}) from the
-    Loop-Session trailers on each repo's main branch."""
-    found, latest = {}, {}
+def trailer_commits(cfg):
+    """Each commit on each repo's main branch, newest first per repo, as
+    (repo, sha, epoch seconds or None, subject, {session names in its Loop-Session
+    trailers}). Also behind sessions.get's `commits` (M85)."""
     for repo in cfg.repos():
         path = cfg.repo_path(repo)
         if not os.path.isdir(path):
             continue
         branch = gitutil.main_branch(cfg, repo)
-        rc, out, _ = gitutil.run(path, "log", branch,
-                                 f"--format=%x00%ct%n%(trailers:key={TRAILER},valueonly)")
+        rc, out, _ = gitutil.run(path, "log", branch, "--format=%x00%H%x1f%ct%x1f%s%n"
+                                 f"%(trailers:key={TRAILER},valueonly)")
         if rc != 0:
             continue
         for chunk in out.split("\0"):
             lines = chunk.splitlines()
             if not lines:
                 continue
+            sha, ct, subject = (lines[0].split("\x1f", 2) + ["", ""])[:3]
             try:
-                at = datetime.fromtimestamp(int(lines[0]), timezone.utc)
-            except (ValueError, OverflowError, OSError):
+                at = int(ct)
+            except ValueError:
                 at = None
             # Trailers are agent-written: skip values that could carry terminal escapes.
-            for name in {v.strip() for v in lines[1:] if v.strip().isprintable()
-                         and v.strip()}:
-                repos = found.setdefault(name, {})
-                repos[repo] = repos.get(repo, 0) + 1
-                if at and (name not in latest or at > latest[name]):
-                    latest[name] = at
+            names = {v.strip() for v in lines[1:] if v.strip().isprintable() and v.strip()}
+            yield repo, sha, at, subject, names
+
+
+def commits_by_session(cfg):
+    """({session: {repo: count}}, {session: latest commit time}) from the
+    Loop-Session trailers on each repo's main branch."""
+    found, latest = {}, {}
+    for repo, _, ct, _, names in trailer_commits(cfg):
+        try:
+            at = datetime.fromtimestamp(ct, timezone.utc) if ct is not None else None
+        except (ValueError, OverflowError, OSError):
+            at = None
+        for name in names:
+            repos = found.setdefault(name, {})
+            repos[repo] = repos.get(repo, 0) + 1
+            if at and (name not in latest or at > latest[name]):
+                latest[name] = at
     return found, latest
 
 

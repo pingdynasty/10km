@@ -27,7 +27,7 @@ MAP = {
     "M56": [D + "TestStatusReport.test_runs_10km_status", D + "TestStatusReport.test_timeout",
             D + "TestStatusReport.test_real_10km_status"],
 }
-# M50: sessions.get's operator-session `commits` (M85) isn't built yet; its `kind` is
-# (tests/test_opsessions.py).
-# Its other parts: TestGolden.test_every_golden_file, TestDataRules.test_sessions_from_usage.
-PENDING = {"M50"}
+MAP["M50"] = [GOLDEN, D + "TestDataRules.test_sessions_from_usage",
+              D + "TestOperatorCommits.test_removed_operator_session_has_its_trailer_commits",
+              "tests/test_opsessions.py:TestKind.test_kind_only_for_operator_sessions"]
+PENDING = set()

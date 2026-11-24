@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 import mcpcalls  # noqa: E402
 import schemacheck  # noqa: E402
+import sessionfixtures  # noqa: E402
 from test_mcp import Client, META, VERSION  # noqa: E402
 
 BUDGET = 16 * 1024  # M57, bytes of the serialised tools/call result
@@ -124,6 +125,26 @@ class TestReadTools(ReadCase):
         self.assertEqual(len(c.tool("audits.list", {"limit": 1})["structuredContent"]["rows"]), 1)
         log = c.tool("sessions.log", {"name": "cycle3-worker1-cccc", "tail_bytes": 40})
         self.assertTrue(log["structuredContent"]["truncated"])  # M51
+
+    def test_session_worktrees_and_commits_through_the_server(self):  # M84 M85
+        c = self.start("sessions")
+        names = [t["name"] for t in c.result("tools/list")["tools"]]
+        self.assertEqual(names.index("sessions.worktrees"), names.index("sessions.get") + 1)
+        result = c.tool("sessions.worktrees", {"name": sessionfixtures.ACTIVE, "max_commits": 1})
+        proj = result["structuredContent"]["repos"][1]
+        self.assertEqual((proj["repo"], proj["main_branch"], proj["ahead"], proj["behind"],
+                          len(proj["commits"]), proj["commits_truncated"], proj["files_total"]),
+                         ("proj", "trunk", 2, 1, 1, True, 3))
+        self.assertEqual(result["content"][0]["text"],
+                         f"sessions.worktrees: {sessionfixtures.ACTIVE}, 2 repos; loop on "
+                         f"{sessionfixtures.ACTIVE}: 0 ahead, 0 behind, 0 uncommitted; proj on "
+                         f"{sessionfixtures.ACTIVE}: 2 ahead, 1 behind, 3 uncommitted")
+        broken = c.tool("sessions.worktrees", {"name": sessionfixtures.BROKEN})
+        self.assertTrue(broken["isError"])
+        self.assertIn("no worktree of proj", broken["content"][0]["text"])
+        removed = c.tool("sessions.get", {"name": sessionfixtures.REMOVED})
+        self.assertEqual(len(removed["structuredContent"]["commits"]), 3)
+        self.assertIn("3 commits on main", removed["content"][0]["text"])
 
     def test_unknown_ids_are_tool_errors(self):  # M46
         c = self.start("basic")
