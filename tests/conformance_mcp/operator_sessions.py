@@ -7,6 +7,9 @@ W = "tests/test_mcp_write.py:"
 D = "tests/test_loopdata.py:"
 T = D + "TestSessionWorktrees."
 C = D + "TestOperatorCommits."
+X = "tests/test_terminal.py:"
+TH, TS, TR, TC, TT = (X + c + "." for c in ("TestHost", "TestStartTerminal", "TestRunTerminal",
+                                            "TestStopAndCancel", "TestTerminalTools"))
 DETACH = O + "TestDetach.test_returns_at_once_with_handle_log_and_usage"
 ARGV = W + "TestArgv.test_each_tool_runs_its_command"
 
@@ -14,12 +17,14 @@ MAP = {
     "M77": [DETACH, O + "TestDetach.test_agent_environment_and_directory",
             O + "TestStop.test_stops_the_agent_and_the_session_stays_active",
             "tests/test_usage.py:UsageTest.test_records_operator_agents_with_their_kind"],
-    "M78": O + "TestDispatcherLeavesItAlone.test_never_timed_out_stopped_or_counted",
+    "M78": [O + "TestDispatcherLeavesItAlone.test_never_timed_out_stopped_or_counted",
+            TC + "test_the_dispatcher_leaves_it_alone"],
     "M80": [O + "TestStop.test_stops_the_agent_and_the_session_stays_active",
-            O + "TestStop.test_refuses_other_sessions", O + "TestStop.test_a_session_without_an_agent"],
+            O + "TestStop.test_refuses_other_sessions", O + "TestStop.test_a_session_without_an_agent",
+            TC + "test_stop_stops_the_agent_and_its_host"],
     "M81": [O + "TestCancel.test_removes_the_session_keeps_its_branches",
             O + "TestCancel.test_a_done_session_is_not_cancelled_under_a_curator",
-            O + "TestCancel.test_a_session_without_an_agent"],
+            O + "TestCancel.test_a_session_without_an_agent", TC + "test_cancel_removes_the_session"],
     "M82": [O + "TestCancel.test_removes_the_session_keeps_its_branches",
             O + "TestCancel.test_a_done_session_is_not_cancelled_under_a_curator"],
     "M83": [ARGV, W + "TestDescriptions.test_say_what_runs_and_what_cant_be_undone"],
@@ -36,7 +41,22 @@ MAP = {
     "M87": O + "TestDetach.test_without_a_message_fails_and_creates_nothing",
     "M88": DETACH,
     "M89": [ARGV, W + "TestResults.test_empty_arguments_run_nothing"],
+    "M90": [TS + "test_starts_detached_on_a_terminal", TS + "test_default_size",
+            TS + "test_bad_arguments_create_nothing"],
+    "M91": [TH + "test_records_output_takes_input_and_resizes", TS + "test_starts_detached_on_a_terminal"],
+    "M92": [TH + "test_records_output_takes_input_and_resizes", TT + "test_write_and_resize"],
+    "M93": [TH + "test_records_the_exit_code_and_exits_with_the_agent",
+            TH + "test_sigterm_stops_an_agent_that_ignores_it", TS + "test_starts_detached_on_a_terminal",
+            TC + "test_stop_stops_the_agent_and_its_host"],
+    "M94": [TR + "test_refused_while_alive_then_continues_the_log", TR + "test_refused_for_other_sessions",
+            TC + "test_stop_stops_the_agent_and_its_host"],
+    "M95": [TS + "test_plain_start_is_unchanged", O + "TestDetach.test_plain_start_works_as_before"],
+    "M96": [ARGV, W + "TestResults.test_empty_arguments_run_nothing"],
+    "M97": [TT + "test_read_from_an_offset_returns_exactly_the_bytes_after_it",
+            "tests/test_mcp_read.py:TestReadTools.test_every_read_tool_conforms_on_every_fixture"],
+    "M98": [TT + "test_write_and_resize", TH + "test_records_the_exit_code_and_exits_with_the_agent"],
+    "M99": [TT + "test_write_and_resize"],
+    "M100": [TT + "test_absent_with_read_only", W + "TestIdentity.test_read_only_command"],
 }
 # M79: OPERATOR_AGENT's permission flags are host.env's (kickoff), not yet checked.
-# M90-M100: task B (interactive sessions).
-PENDING = {"M79"} | {f"M{n}" for n in range(90, 101)}
+PENDING = {"M79"}

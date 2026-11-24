@@ -21,6 +21,7 @@ result (M19, M20). The server validates `arguments` against `inputSchema` first
     mcp.serve(config.load(), read_only=False)          # what `10km mcp` runs
     mcp.Server(tools, out, read_only=True).serve(inp)  # tests: any tool list
 """
+import base64
 import hashlib
 import json
 import os
@@ -554,6 +555,11 @@ READ_SUMMARIES = {
     "sessions.get": _session_summary,
     "sessions.worktrees": _worktrees_summary,
     "sessions.log": _log_summary,
+    "sessions.terminal_read": lambda d: (
+        f"sessions.terminal_read: {_n(len(base64.b64decode(d['data'])), 'byte')} to offset "
+        f"{d['offset']}; the agent " + ("is running" if d["alive"] else
+                                         f"exited {d['code']}" if d["code"] is not None
+                                         else "is not running")),
     "sessions.timeline": lambda d: (f"sessions.timeline: {_n(len(d['rows']), 'span')} of "
                                     f"{d['total']}"),
     "metrics.buckets": lambda d: (f"metrics.buckets: {_n(len(d['keys']), d['by'] + ' bucket')}, "

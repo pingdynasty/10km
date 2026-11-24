@@ -8,10 +8,12 @@ definitions for `10km mcp`.
 
 Standard library only (M108).
 """
+import base64
 import json
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 import threading
@@ -35,6 +37,7 @@ REPO_CACHE_SECS = 30
 GIT_TIMEOUT = 30              # sessions.worktrees' and sessions.get's git calls, each
 MAX_COMMITS = 1000            # largest sessions.worktrees max_commits
 MAX_FILES = 5000              # largest sessions.worktrees max_files
+MAX_TERMINAL = 1 << 20        # largest sessions.terminal_read max_bytes (1 MB: the console's replay)
 OPERATOR_PREFIX = 'operator-'  # msm's operator session names: operator-<user>-<suffix>
 # loop.db PRAGMA user_version values understood (mtv 0.1's SCHEMA_VERSIONS).
 SCHEMA_VERSIONS = (1, 2)
@@ -685,6 +688,49 @@ class LoopData:
         """One plan document from the central loop worktree, '' if missing (M54)."""
         return readf(os.path.join(self.root, 'central', 'loop', name + '.md'))
 
+    def terminal_read(self, name, offset=0, max_bytes=65536):
+        """M97: at most max_bytes of an interactive session's terminal.log from offset,
+        base64: {data, offset (where to read next), alive, code}. alive is false once
+        the terminal host recorded the agent's exit code, else as sessions.get's;
+        code is that exit code, null while the agent runs. ToolError for a session
+        neither loop.db nor a terminal.log knows."""
+        if not re.fullmatch(r'[A-Za-z0-9._-]+', name or ''):
+            raise ToolError(f'No session {name!r} in this loop.')
+        s = self.q1('select status, handle, working_directory from sessions where name = ?', (name,))
+        wd = (s and s.get('working_directory')) or os.path.join(self.root, name)
+        path = os.path.join(wd, 'terminal.log')
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0))
+        except FileNotFoundError:
+            if s is None:
+                raise ToolError(f'No session {name!r} in this loop.')
+            fd = None
+        except OSError as e:
+            raise ToolError(f"Can't read the terminal of {name}: {e}")
+        data = b''
+        if fd is not None:
+            with os.fdopen(fd, 'rb') as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise ToolError(f"Can't read the terminal of {name}: not a regular file")
+                f.seek(offset)
+                data = f.read(max_bytes)
+        try:
+            with open(os.path.join(wd, 'terminal.json')) as f:
+                status = json.load(f)
+        except (OSError, ValueError):
+            status = {}
+        code = status.get('code') if isinstance(status, dict) else None
+        if not isinstance(code, int) or isinstance(code, bool):
+            code = None
+        if code is not None:
+            live = False
+        elif s is not None and s['status'] == 'active' and s.get('handle'):
+            live = alive(s['handle'], wd)
+        else:
+            live = False
+        return {'data': base64.b64encode(data).decode('ascii'), 'offset': offset + len(data),
+                'alive': live, 'code': code}
+
     def agent_log(self, name, tail=65536):
         """The end of a session's agent.log, parsed (M51, M75): at most `tail` bytes read."""
         if not re.fullmatch(r'[A-Za-z0-9._-]+', name or ''):
@@ -832,6 +878,8 @@ OUT = {
         ('name', 'working_directory', 'repos')),
     'sessions.log': _obj({'exists': B, 'truncated': B, 'events': _arr(_obj(
         {'k': _t('string'), 't': S, 'cost': ANY, 'ms': ANY, 'turns': ANY}, ('k', 't')))}, ('exists', 'events')),
+    'sessions.terminal_read': _obj({'data': S, 'offset': I, 'alive': B0, 'code': I0},
+                                   ('data', 'offset', 'alive', 'code')),
     'sessions.timeline': _obj({'from': N, 'to': N, 'start': N, 'total': I, 'rows': _arr(_obj(
         {'n': S, 'role': ANY, 'cycle': ANY, 's': N, 'e': N, 'active': B, 'harness': ANY},
         ('n', 's', 'e', 'active')))}, ('from', 'to', 'start', 'total', 'rows')),
@@ -877,6 +925,8 @@ IN = {
     'sessions.worktrees': _in({'name': ID_S, 'max_commits': {'type': 'integer'},
                                'max_files': {'type': 'integer'}}, ('name',)),
     'sessions.log': _in({'name': ID_S, 'tail_bytes': {'type': 'integer'}}, ('name',)),
+    'sessions.terminal_read': _in({'name': ID_S, 'offset': {'type': 'integer'},
+                                   'max_bytes': {'type': 'integer'}}, ('name',)),
     'sessions.timeline': _in({'from': {'type': 'number'}, 'to': {'type': 'number'},
                               'limit': {'type': 'integer'}}),
     'metrics.buckets': _in({'by': {'type': 'string', 'enum': list(BUCKETS)},
@@ -913,6 +963,11 @@ DESCRIPTIONS = {
                           'base. Read-only.',
     'sessions.log': "The end of a session's agent.log, parsed into events (text, say, tool, result). "
                     'Default tail_bytes=65536 (max 2000000).',
+    'sessions.terminal_read': "An interactive operator session's terminal output (terminal.log, raw bytes as "
+                              'the agent wrote them): at most max_bytes (default 65536, max 1048576) from '
+                              'offset (default 0), base64 in data, exactly the bytes after offset; offset: '
+                              'where to read from next; alive: whether the agent runs; code: its exit code '
+                              'once it has exited, else null. Read-only.',
     'sessions.timeline': 'Session spans overlapping from..to (epoch seconds; default: everything up to now), '
                          'from loop.db and usage.jsonl; the latest-starting limit spans (default 500).',
     'metrics.buckets': 'Task outcomes and cost (dollars) and credits per cycle, hour (UTC), day or month '
@@ -976,6 +1031,8 @@ def _handlers(d):
         'sessions.worktrees': lambda a: d.worktrees(a['name'], min(MAX_COMMITS, a.get('max_commits', 50)),
                                                     min(MAX_FILES, a.get('max_files', 200))),
         'sessions.log': lambda a: d.agent_log(a['name'], tail=min(MAX_TAIL, max(1, a.get('tail_bytes') or 65536))),
+        'sessions.terminal_read': lambda a: d.terminal_read(a['name'], a.get('offset') or 0,
+                                                            min(MAX_TERMINAL, a.get('max_bytes', 65536))),
         'sessions.timeline': lambda a: d.timeline(a),
         'metrics.buckets': lambda a: d.metrics(a),
         'docs.get': lambda a: {'name': a['name'], 'text': d.doc(a['name'])},
@@ -984,9 +1041,10 @@ def _handlers(d):
     }
 
 
-# tools/list order: the spec's table (§2 Tools), without the tools not built yet (terminal_read).
+# tools/list order: the spec's table (§2 Tools), sessions.terminal_read (§4) after sessions.log.
 ORDER = ('loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
-         'audits.list', 'audits.get', 'sessions.get', 'sessions.worktrees', 'sessions.log', 'sessions.timeline', 'metrics.buckets',
+         'audits.list', 'audits.get', 'sessions.get', 'sessions.worktrees', 'sessions.log',
+         'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets',
          'docs.get', 'repos.status', 'status.report')
 
 

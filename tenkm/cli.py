@@ -18,6 +18,11 @@
   10km session start <username> --detach -- <message>
                                   start a one-shot session, its agent detached;
                                   prints the session name
+  10km session start <username> --terminal [--cols N] [--rows N]
+                                  start an interactive session, its agent detached on a
+                                  terminal (terminal.log, terminal.in); prints the name
+  10km session run <name> --terminal
+                                  start an interactive session's exited agent again
   10km session stop <name>        stop an operator session's agent; the session stays
   10km session cancel <name>      end an operator session without merging it
                                   (keeps its branches; uncommitted changes are lost)
@@ -70,6 +75,17 @@ def _session(argv, cfg):
         except (opsessions.OpError, msm.MSMError) as e:
             print(f"{e.code}: {e.message}", file=sys.stderr)
             return e.code
+    if verb == "run":  # M94
+        if len(args) != 2 or args[1] != "--terminal":
+            print("usage: 10km session run <name> --terminal", file=sys.stderr)
+            return 1
+        try:
+            return opsessions.restart_interactive(cfg, args[0])
+        except (opsessions.OpError, msm.MSMError) as e:
+            print(f"{e.code}: {e.message}", file=sys.stderr)
+            return e.code
+    if verb == "start" and "--terminal" in args:  # M90
+        return _start_terminal(cfg, args)
     if verb == "start":
         message = []
         if "--" in args:
@@ -104,6 +120,35 @@ def _session(argv, cfg):
         return run_operator_agent(cfg, loop, intro, session=s["name"], one_shot=bool(message))
     print(__doc__, file=sys.stderr)
     return 1
+
+
+TERMINAL_USAGE = "usage: 10km session start <username> --terminal [--cols N] [--rows N]"
+
+
+def _start_terminal(cfg, args):
+    """`10km session start <username> --terminal [--cols N --rows N]` (M90)."""
+    size = {"--cols": opsessions.DEFAULT_COLS, "--rows": opsessions.DEFAULT_ROWS}
+    rest, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a in size:
+            if i + 1 == len(args) or not args[i + 1].isdigit():
+                print(TERMINAL_USAGE, file=sys.stderr)
+                return 1
+            size[a] = int(args[i + 1])
+            i += 2
+            continue
+        if a != "--terminal":
+            rest.append(a)
+        i += 1
+    if len(rest) != 1 or rest[0].startswith("-"):
+        print(TERMINAL_USAGE, file=sys.stderr)
+        return 1
+    try:
+        return opsessions.start_interactive(cfg, rest[0], size["--cols"], size["--rows"])
+    except opsessions.OpError as e:
+        print(f"{e.code}: {e.message}", file=sys.stderr)
+        return e.code
 
 
 def run_operator_agent(cfg, cwd, message="", session=None, one_shot=False):

@@ -24,7 +24,7 @@ import sessionfixtures
 READ_TOOLS = (
     "loop.live", "loop.changes", "loop.schema", "cycles.list", "cycles.get", "tasks.get",
     "issues.list", "issues.get", "audits.list", "audits.get", "sessions.get", "sessions.worktrees",
-    "sessions.log",
+    "sessions.log", "sessions.terminal_read",
     "sessions.timeline", "metrics.buckets", "docs.get", "repos.status", "status.report",
 )
 
@@ -115,11 +115,24 @@ def _with_worktrees(root):
             and all(os.path.exists(os.path.join(wd, r, ".git")) for r in repos)]
 
 
+def _with_terminal(root):
+    """The loop.db sessions with a terminal.log (M97)."""
+    db = os.path.join(root, ".10km", "loop.db")
+    if not os.path.exists(db):
+        return []
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        rows = con.execute("select name, working_directory from sessions order by name").fetchall()
+    finally:
+        con.close()
+    return [n for n, wd in rows if wd and os.path.isfile(os.path.join(wd, "terminal.log"))]
+
+
 def required(tool):
     """The arguments a tool can't be called without; None for the tools with none."""
     return {"cycles.get": "id", "tasks.get": "id", "issues.get": "id", "audits.get": "id",
             "sessions.get": "name", "sessions.worktrees": "name", "sessions.log": "name",
-            "docs.get": "name"}.get(tool)
+            "sessions.terminal_read": "name", "docs.get": "name"}.get(tool)
 
 
 DEFAULTS = tuple((t, {}) for t in READ_TOOLS if required(t) is None)
@@ -136,6 +149,9 @@ def calls(root):
     for name in dict.fromkeys(sessions):
         out += [("sessions.get", {"name": name}), ("sessions.log", {"name": name}),
                 ("sessions.log", {"name": name, "tail_bytes": 2_000_000})]
+    for name in _with_terminal(root):
+        out += [("sessions.terminal_read", {"name": name}),
+                ("sessions.terminal_read", {"name": name, "offset": 5, "max_bytes": 7})]
     for name in _with_worktrees(root):
         out += [("sessions.worktrees", {"name": name}),
                 ("sessions.worktrees", {"name": name, "max_commits": 1, "max_files": 1})]
@@ -146,4 +162,5 @@ def calls(root):
 def unknown_ids():
     return (("cycles.get", {"id": 999999}), ("tasks.get", {"id": UNKNOWN}),
             ("issues.get", {"id": UNKNOWN}), ("audits.get", {"id": 999999}),
-            ("sessions.get", {"name": UNKNOWN}), ("sessions.worktrees", {"name": UNKNOWN}))
+            ("sessions.get", {"name": UNKNOWN}), ("sessions.worktrees", {"name": UNKNOWN}),
+            ("sessions.terminal_read", {"name": UNKNOWN}))
