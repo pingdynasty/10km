@@ -27,6 +27,7 @@ MAP = {
     "M56": [D + "TestStatusReport.test_runs_10km_status", D + "TestStatusReport.test_timeout",
             D + "TestStatusReport.test_real_10km_status"],
 }
-# M50: sessions.get's operator-session fields (kind, commits; M85) aren't built yet.
-# Its other parts: TestGolden.test_every_golden_file, TestDataRules.test_sessions_from_usage.
+# M50: sessions.get's operator-session `kind` (M85) isn't built yet. Its other parts:
+# TestGolden.test_every_golden_file, TestDataRules.test_sessions_from_usage, and
+# `commits`: TestOperatorCommits.
 PENDING = {"M50"}

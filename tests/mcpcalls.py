@@ -1,7 +1,8 @@
 """The read-tool calls the MCP tests make on a fixture loop. Standard library only:
 tests/sdk_conformance.py imports it under the SDK's Python (M106, M107).
 
-    kinds()                 every kind of loop tests/mtvfixtures.py builds
+    kinds()                 every kind of loop tests/mtvfixtures.py builds, then
+                            "sessions" (tests/sessionfixtures.py: session worktrees)
     build(root, kind)       that loop at root (kind None: a loop that has never run)
     calls(root)             (tool, arguments) for every read tool on the loop at root:
                             defaults, the explicit limits mtv passes, and one call per
@@ -18,10 +19,12 @@ import re
 import sqlite3
 
 import mtvfixtures
+import sessionfixtures
 
 READ_TOOLS = (
     "loop.live", "loop.changes", "loop.schema", "cycles.list", "cycles.get", "tasks.get",
-    "issues.list", "issues.get", "audits.list", "audits.get", "sessions.get", "sessions.log",
+    "issues.list", "issues.get", "audits.list", "audits.get", "sessions.get", "sessions.worktrees",
+    "sessions.log",
     "sessions.timeline", "metrics.buckets", "docs.get", "repos.status", "status.report",
 )
 
@@ -42,6 +45,7 @@ MTV_LIMITS = (
 )
 
 UNKNOWN = "no-such-record"
+EXTRA_KINDS = ("sessions",)  # fixture kinds built by other modules than mtvfixtures
 
 
 def kinds():
@@ -50,16 +54,18 @@ def kinds():
     `kind in ('...', ...)` branches name."""
     declared = getattr(mtvfixtures, "KINDS", None)
     if declared:
-        return tuple(declared)
+        return tuple(declared) + EXTRA_KINDS
     found = []
     for m in re.finditer(r"kind (?:==|in) (\([^)]*\)|'\w+')", inspect.getsource(mtvfixtures.make_loop)):
         found += re.findall(r"'(\w+)'", m.group(1))
-    return tuple(dict.fromkeys(found))
+    return tuple(dict.fromkeys(found)) + EXTRA_KINDS
 
 
 def build(root, kind):
     os.makedirs(root, exist_ok=True)
-    if kind is not None:
+    if kind == "sessions":
+        sessionfixtures.make_loop(root)
+    elif kind is not None:
         mtvfixtures.make_loop(root, kind)
     return root
 
@@ -91,10 +97,29 @@ def _usage_sessions(root):
     return names
 
 
+def _with_worktrees(root):
+    """The loop.db sessions with a worktree of every central/ repo (M84): the ones
+    sessions.worktrees describes rather than refuses."""
+    central = os.path.join(root, "central")
+    repos = [r for r in (os.listdir(central) if os.path.isdir(central) else ())
+             if os.path.exists(os.path.join(central, r, ".git"))]
+    db = os.path.join(root, ".10km", "loop.db")
+    if not os.path.exists(db):
+        return []
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        rows = con.execute("select name, working_directory from sessions order by name").fetchall()
+    finally:
+        con.close()
+    return [n for n, wd in rows if wd and os.path.isdir(wd)
+            and all(os.path.exists(os.path.join(wd, r, ".git")) for r in repos)]
+
+
 def required(tool):
     """The arguments a tool can't be called without; None for the tools with none."""
     return {"cycles.get": "id", "tasks.get": "id", "issues.get": "id", "audits.get": "id",
-            "sessions.get": "name", "sessions.log": "name", "docs.get": "name"}.get(tool)
+            "sessions.get": "name", "sessions.worktrees": "name", "sessions.log": "name",
+            "docs.get": "name"}.get(tool)
 
 
 DEFAULTS = tuple((t, {}) for t in READ_TOOLS if required(t) is None)
@@ -111,6 +136,9 @@ def calls(root):
     for name in dict.fromkeys(sessions):
         out += [("sessions.get", {"name": name}), ("sessions.log", {"name": name}),
                 ("sessions.log", {"name": name, "tail_bytes": 2_000_000})]
+    for name in _with_worktrees(root):
+        out += [("sessions.worktrees", {"name": name}),
+                ("sessions.worktrees", {"name": name, "max_commits": 1, "max_files": 1})]
     out += [("docs.get", {"name": n}) for n in ("GOALS", "PLAN", "LEARNINGS")]
     return out
 
@@ -118,4 +146,4 @@ def calls(root):
 def unknown_ids():
     return (("cycles.get", {"id": 999999}), ("tasks.get", {"id": UNKNOWN}),
             ("issues.get", {"id": UNKNOWN}), ("audits.get", {"id": 999999}),
-            ("sessions.get", {"name": UNKNOWN}))
+            ("sessions.get", {"name": UNKNOWN}), ("sessions.worktrees", {"name": UNKNOWN}))

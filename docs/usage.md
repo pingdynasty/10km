@@ -231,7 +231,8 @@ context, and clients may pass larger limits):
 | `issues.get` | `id` | one issue |
 | `audits.list` | `limit=20` | `{rows}`: the latest audits |
 | `audits.get` | `id` | one audit |
-| `sessions.get` | `name` | one session: its record, usage and task |
+| `sessions.get` | `name` | one session: its record, usage and task; for an operator session removed from loop.db, also `commits`: those on each main branch whose `Loop-Session:` trailer names it |
+| `sessions.worktrees` | `name, max_commits=50, max_files=200` | per repo, the session's worktree: path, branch, main branch and commit, commits not on main (`ahead`, `behind`), uncommitted files (`git status --porcelain`) and a diffstat since the merge base |
 | `sessions.log` | `name, tail_bytes=65536` | the end of its agent.log, as events |
 | `sessions.timeline` | `from?, to?, limit=500` | session spans (epoch seconds) |
 | `metrics.buckets` | `by=cycle\|hour\|day\|month, from?, to?` | task outcomes, cost and credits per bucket |

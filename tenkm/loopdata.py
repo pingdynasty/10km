@@ -31,6 +31,10 @@ MAX_TAIL = 2_000_000          # largest sessions.log tail_bytes (mtv 0.1's fixed
 HOUR_DEFAULT = 7 * 86400      # M53: metrics.buckets by=hour defaults to the last 7 days
 STATUS_TIMEOUT = 120          # M56: status.report's time-out, as writes'
 REPO_CACHE_SECS = 30
+GIT_TIMEOUT = 30              # sessions.worktrees' and sessions.get's git calls, each
+MAX_COMMITS = 1000            # largest sessions.worktrees max_commits
+MAX_FILES = 5000              # largest sessions.worktrees max_files
+OPERATOR_PREFIX = 'operator-'  # msm's operator session names: operator-<user>-<suffix>
 # loop.db PRAGMA user_version values understood (mtv 0.1's SCHEMA_VERSIONS).
 SCHEMA_VERSIONS = (1, 2)
 DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
@@ -149,6 +153,34 @@ def _git(repo, *a):
         return ''
 
 
+def _gitout(repo, *a):
+    """git's stdout in repo, unstripped (porcelain lines start with a space), or None
+    if it fails. Read-only: --no-optional-locks keeps `git status` from refreshing
+    the index."""
+    try:
+        p = subprocess.run(['git', '--no-optional-locks', '-C', repo, *a], capture_output=True,
+                           encoding='utf-8', errors='replace', timeout=GIT_TIMEOUT,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+def _diffstat(numstat, max_files):
+    """`git diff --numstat` as {files, insertions, deletions, rows, truncated}: rows
+    [{path, insertions, deletions}] (null counts for binary files), at most max_files."""
+    rows = []
+    for line in numstat.splitlines():
+        parts = line.split('\t', 2)
+        if len(parts) == 3:
+            ins, dels, path = parts
+            rows.append({'path': path, 'insertions': int(ins) if ins.isdigit() else None,
+                         'deletions': int(dels) if dels.isdigit() else None})
+    return {'files': len(rows), 'insertions': sum(r['insertions'] or 0 for r in rows),
+            'deletions': sum(r['deletions'] or 0 for r in rows), 'rows': rows[:max_files],
+            'truncated': len(rows) > max_files}
+
+
 class LoopData:
     """One loop's state, read-only. Thread-safe: tool calls run on their own threads (M26).
 
@@ -167,6 +199,7 @@ class LoopData:
         self.status_timeout = status_timeout
         self._repo_cache = {'t': 0, 'v': []}
         self._repo_lock = threading.Lock()
+        self.cfg = None  # tenkm Config (operator sessions' repos and main branches); see config
 
     # ------------------------------------------------------------ database
     def connect(self):
@@ -414,9 +447,94 @@ class LoopData:
             s['alive'] = alive(s.get('handle'), s.get('working_directory'))
         us = self.usage.by_session.get(name, [])
         t = self.q1(f'select {TASK_SHORT} from tasks where session = ?', (name,))
-        if not s and not us and not t:
+        if not s and not us and not t and not name.startswith(OPERATOR_PREFIX):
             return None
-        return {'session': s, 'usage': us, 'task': t, 'name': name}
+        return self.operator_fields({'session': s, 'usage': us, 'task': t, 'name': name})
+
+    # ------------------------------------------------------------ operator sessions
+    @property
+    def config(self):
+        """The loop's tenkm Config: `cfg` when 10km mcp set it, else one for this root."""
+        if self.cfg is None:
+            from .config import Config
+            self.cfg = Config(LOOP_ROOT=self.root)
+        return self.cfg
+
+    def operator_fields(self, out):
+        """sessions.get's additions for operator sessions (M85), on session()'s result:
+        `commits` once the session has been removed from loop.db. A removed session
+        is an operator session when its usage records say so, or by its msm name
+        (operator-<user>-<suffix>); one known only from its trailers is found too.
+        None when nothing knows the session."""
+        s, name = out['session'], out['name']
+        if s is not None:
+            return out
+        if not (any(u.get('role') == 'operator' for u in out['usage']) or name.startswith(OPERATOR_PREFIX)):
+            return out
+        commits = self.trailer_commits(name)
+        if not commits and not out['usage'] and not out['task']:
+            return None
+        out['commits'] = commits
+        return out
+
+    def trailer_commits(self, name):
+        """M85: the commits on each repo's main branch whose Loop-Session trailer names
+        the session, as `10km metrics` finds them: [{repo, sha, subject, time}], each
+        repo's newest first."""
+        from .metrics import trailer_commits
+        return [{'repo': repo, 'sha': sha, 'subject': subject, 'time': at}
+                for repo, sha, at, subject, names in trailer_commits(self.config) if name in names]
+
+    def worktrees(self, name, max_commits=50, max_files=200):
+        """M84: the session's worktree of each repo, as {name, working_directory, repos}.
+        Read-only git only (`--no-optional-locks`: not even the index is refreshed).
+        ToolError for an unknown session, or one whose directory or a worktree is missing."""
+        s = self.q1('select name, working_directory from sessions where name = ?', (name,))
+        if s is None:
+            raise ToolError(f'No session {name!r} in this loop.')
+        wd = s['working_directory']
+        if not wd or not os.path.isdir(wd):
+            raise ToolError(f"Session {name!r} has no worktrees here: its directory {wd} doesn't exist.")
+        cfg = self.config
+        repos = [r for r in cfg.repos() if os.path.isdir(cfg.repo_path(r))]
+        out = []
+        for repo in repos:
+            path = os.path.join(wd, repo)
+            if not os.path.exists(os.path.join(path, '.git')):
+                raise ToolError(f"Session {name!r} has no worktree of {repo}: {path} doesn't exist.")
+            out.append(self._worktree(cfg, repo, path, max_commits, max_files))
+        return {'name': name, 'working_directory': wd, 'repos': out}
+
+    @staticmethod
+    def _worktree(cfg, repo, path, max_commits, max_files):
+        from .gitutil import main_branch
+        main = main_branch(cfg, repo)
+        branch = (_gitout(path, 'rev-parse', '--abbrev-ref', 'HEAD') or '').strip() or None
+        head = (_gitout(path, 'rev-parse', '--verify', '-q', 'HEAD') or '').strip() or None
+        main_commit = (_gitout(path, 'rev-parse', '--verify', '-q', f'refs/heads/{main}^{{commit}}')
+                       or '').strip() or None
+        commits, ahead, behind, diffstat = [], None, None, None
+        if head and main_commit:
+            counts = (_gitout(path, 'rev-list', '--left-right', '--count', f'{main_commit}...{head}')
+                      or '').split()
+            if len(counts) == 2 and all(c.isdigit() for c in counts):
+                behind, ahead = int(counts[0]), int(counts[1])
+            log = _gitout(path, 'log', f'--max-count={max_commits}', '--format=%H%x1f%ct%x1f%s',
+                          f'{main_commit}..{head}') or ''
+            for line in log.splitlines():
+                sha, ct, subject = (line.split('\x1f', 2) + ['', ''])[:3]
+                commits.append({'sha': sha, 'subject': subject, 'time': int(ct) if ct.isdigit() else None})
+            base = (_gitout(path, 'merge-base', main_commit, head) or '').strip()
+            if base:
+                diffstat = _diffstat(_gitout(path, 'diff', '--no-ext-diff', '--no-color', '--numstat',
+                                             base, head) or '', max_files)
+        status = _gitout(path, 'status', '--porcelain') or ''
+        files = [line for line in status.split('\n') if line.strip()]
+        return {'repo': repo, 'path': path, 'branch': branch, 'head': head, 'main_branch': main,
+                'main_commit': main_commit, 'commits': commits, 'ahead': ahead,
+                'commits_truncated': ahead is not None and ahead > len(commits), 'behind': behind,
+                'files': files[:max_files], 'files_total': len(files),
+                'files_truncated': len(files) > max_files, 'diffstat': diffstat}
 
     def metrics(self, a):
         """Tasks and cost per cycle, hour, day or month (M53).
@@ -676,8 +794,22 @@ OUT = {
                         ('rows',)),
     'audits.get': _obj({'id': I, 'period': S, 'summary': S, 'created_at': S}, ('id',)),
     'sessions.get': _obj({'name': S, 'session': _obj(SESSION_ROW, ('name', 'status'), null=True),
-                          'usage': _arr(USAGE_ROW), 'task': _obj(TASK_SHORT_P, null=True)},
+                          'usage': _arr(USAGE_ROW), 'task': _obj(TASK_SHORT_P, null=True),
+                          'commits': _arr(_obj({'repo': S, 'sha': S, 'subject': S, 'time': I0},
+                                               ('repo', 'sha', 'subject', 'time')))},
                          ('name', 'session', 'usage', 'task')),
+    'sessions.worktrees': _obj({'name': S, 'working_directory': S, 'repos': _arr(_obj({
+        'repo': S, 'path': S, 'branch': S0, 'head': S0, 'main_branch': S, 'main_commit': S0,
+        'commits': _arr(_obj({'sha': S, 'subject': S, 'time': I0}, ('sha', 'subject', 'time'))),
+        'ahead': I0, 'commits_truncated': B, 'behind': I0,
+        'files': _arr(S), 'files_total': I, 'files_truncated': B,
+        'diffstat': _obj({'files': I, 'insertions': I, 'deletions': I, 'truncated': B,
+                          'rows': _arr(_obj({'path': S, 'insertions': I0, 'deletions': I0},
+                                            ('path', 'insertions', 'deletions')))},
+                         ('files', 'insertions', 'deletions', 'rows', 'truncated'), null=True),
+    }, ('repo', 'path', 'branch', 'head', 'main_branch', 'main_commit', 'commits', 'ahead',
+        'commits_truncated', 'behind', 'files', 'files_total', 'files_truncated', 'diffstat')))},
+        ('name', 'working_directory', 'repos')),
     'sessions.log': _obj({'exists': B, 'truncated': B, 'events': _arr(_obj(
         {'k': _t('string'), 't': S, 'cost': ANY, 'ms': ANY, 'turns': ANY}, ('k', 't')))}, ('exists', 'events')),
     'sessions.timeline': _obj({'from': N, 'to': N, 'start': N, 'total': I, 'rows': _arr(_obj(
@@ -722,6 +854,8 @@ IN = {
     'audits.list': _in({'limit': {'type': 'integer'}}),
     'audits.get': _in({'id': ID_I}, ('id',)),
     'sessions.get': _in({'name': ID_S}, ('name',)),
+    'sessions.worktrees': _in({'name': ID_S, 'max_commits': {'type': 'integer'},
+                               'max_files': {'type': 'integer'}}, ('name',)),
     'sessions.log': _in({'name': ID_S, 'tail_bytes': {'type': 'integer'}}, ('name',)),
     'sessions.timeline': _in({'from': {'type': 'number'}, 'to': {'type': 'number'},
                               'limit': {'type': 'integer'}}),
@@ -747,7 +881,15 @@ DESCRIPTIONS = {
     'audits.list': 'The latest audits, newest first, with the start of each summary. Default limit=20.',
     'audits.get': 'One audit with its full summary.',
     'sessions.get': 'One session: its loop.db record (with alive: true, false or null when unknown), its '
-                    'usage records and its task. Includes sessions known only from usage.jsonl.',
+                    'usage records and its task. Includes sessions known only from usage.jsonl. For an '
+                    'operator session removed from loop.db, also commits: the commits on each repo\'s main '
+                    'branch whose Loop-Session trailer names it.',
+    'sessions.worktrees': "A session's worktree of each repo: path, branch, the main branch and its commit, "
+                          'the commits on the branch not on main (newest first, at most max_commits, '
+                          'default 50; ahead counts them all), how many commits on main the branch lacks '
+                          '(behind), uncommitted files as `git status --porcelain` lists them (at most '
+                          'max_files, default 200) and a diffstat of the committed changes since the merge '
+                          'base. Read-only.',
     'sessions.log': "The end of a session's agent.log, parsed into events (text, say, tool, result). "
                     'Default tail_bytes=65536 (max 2000000).',
     'sessions.timeline': 'Session spans overlapping from..to (epoch seconds; default: everything up to now), '
@@ -810,6 +952,8 @@ def _handlers(d):
         'audits.list': lambda a: {'rows': d.audits_list(a.get('limit') or LIST_CAP)},
         'audits.get': lambda a: _found(d.audit(a['id']), 'audit', a['id']),
         'sessions.get': lambda a: _found(d.session(a['name']), 'session', a['name']),
+        'sessions.worktrees': lambda a: d.worktrees(a['name'], min(MAX_COMMITS, a.get('max_commits', 50)),
+                                                    min(MAX_FILES, a.get('max_files', 200))),
         'sessions.log': lambda a: d.agent_log(a['name'], tail=min(MAX_TAIL, max(1, a.get('tail_bytes') or 65536))),
         'sessions.timeline': lambda a: d.timeline(a),
         'metrics.buckets': lambda a: d.metrics(a),
@@ -819,9 +963,9 @@ def _handlers(d):
     }
 
 
-# tools/list order: the spec's table (§2 Tools), without the PH5/PH6 tools.
+# tools/list order: the spec's table (§2 Tools), without the tools not built yet (terminal_read).
 ORDER = ('loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
-         'audits.list', 'audits.get', 'sessions.get', 'sessions.log', 'sessions.timeline', 'metrics.buckets',
+         'audits.list', 'audits.get', 'sessions.get', 'sessions.worktrees', 'sessions.log', 'sessions.timeline', 'metrics.buckets',
          'docs.get', 'repos.status', 'status.report')
 
 

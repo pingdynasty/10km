@@ -25,6 +25,7 @@ sys.path.insert(0, TESTS)
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 sys.path.insert(0, os.path.dirname(TESTS))
 from mtvfixtures import make_loop  # noqa: E402
+import sessionfixtures  # noqa: E402
 from tenkm import loopdata  # noqa: E402
 from tenkm.loopdata import LoopData, LoopUnavailable, Usage, read_tools  # noqa: E402
 from tenkm.mcptools import ToolError  # noqa: E402
@@ -120,8 +121,11 @@ def to_mtv01(tool, out):
 
     - M41's wrappers, for tools whose 0.1 value isn't an object;
     - M73's `imported` on cycles.list rows and cycles.get, checked against 0.1's page rule
-      (AssertionError if wrong or missing) and removed.
+      (AssertionError if wrong or missing) and removed;
+    - M85's `commits` on sessions.get (removed operator sessions), removed.
     """
+    if tool == 'sessions.get':
+        return {k: v for k, v in out.items() if k != 'commits'}
     if tool == 'cycles.list':
         return {**out, 'rows': [_drop_imported(tool, r) for r in out['rows']]}
     if tool == 'cycles.get':
@@ -252,8 +256,8 @@ class TestGolden(Base):
     def test_golden_tools_cover_spec_reads(self):
         for kind in ('basic', 'full'):
             stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, kind))}
-            # status.report has no mtv 0.1 source; tested below.
-            self.assertEqual(stems | {'status.report'}, set(loopdata.ORDER), kind)
+            # status.report and sessions.worktrees have no mtv 0.1 source; tested below.
+            self.assertEqual(stems | {'status.report', 'sessions.worktrees'}, set(loopdata.ORDER), kind)
 
     def test_full_fixture_has_repos_and_docs(self):
         """M54, M55: the 'full' goldens hold real repos.status and docs.get content, so the
@@ -282,7 +286,7 @@ class TestToolDefinitions(Base):
         tools = read_tools(data)
         self.assertEqual([t['name'] for t in tools], [
             'loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
-            'audits.list', 'audits.get', 'sessions.get', 'sessions.log', 'sessions.timeline',
+            'audits.list', 'audits.get', 'sessions.get', 'sessions.worktrees', 'sessions.log', 'sessions.timeline',
             'metrics.buckets', 'docs.get', 'repos.status', 'status.report'])
         for t in tools:
             self.assertEqual(set(t), {'name', 'description', 'inputSchema', 'outputSchema', 'handler', 'write'})
@@ -388,6 +392,155 @@ class TestPayloadBudget(Base):
                     except ToolError:
                         continue
                     self.assertLess(len(json.dumps(out).encode()), BUDGET)
+
+
+class SessionsBase(Base):
+    """tests/sessionfixtures.py's loop: session worktrees and trailer commits."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = os.path.join(self.tmp, 'sessions')
+        sessionfixtures.make_loop(self.root)
+        self.data = LoopData(self.root)
+
+    def rev(self, repo, ref):
+        return subprocess.run(['git', '-C', os.path.join(self.root, 'central', repo), 'rev-parse', ref],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+
+class TestSessionWorktrees(SessionsBase):
+    """M84: sessions.worktrees, per repo, on a session with commits, uncommitted files
+    and a moved main."""
+
+    def test_commits_files_and_moved_main(self):
+        out = self.call(self.data, 'sessions.worktrees', name=sessionfixtures.ACTIVE)
+        self.assertEqual(validate(out, self.tools(self.data)['sessions.worktrees']['outputSchema']), [])
+        wd = os.path.join(self.root, sessionfixtures.ACTIVE)
+        self.assertEqual((out['name'], out['working_directory']), (sessionfixtures.ACTIVE, wd))
+        loop, proj = out['repos']
+        self.assertEqual([loop['repo'], proj['repo']], ['loop', 'proj'])   # cfg.repos() order
+        self.assertEqual(proj['path'], os.path.join(wd, 'proj'))
+        self.assertEqual(proj['branch'], sessionfixtures.ACTIVE)
+        self.assertEqual(proj['main_branch'], 'trunk')                    # tenkm.mainBranch
+        self.assertEqual(proj['main_commit'], self.rev('proj', 'trunk'))  # moved after branching
+        self.assertEqual(proj['head'], self.rev('proj', sessionfixtures.ACTIVE))
+        self.assertEqual([c['subject'] for c in proj['commits']], ['Parser: split on spaces', 'Add the parser'])
+        self.assertEqual(proj['commits'][0]['sha'], proj['head'])
+        self.assertEqual(proj['commits'][1]['time'], 1795341600)          # 2026-11-22T10:00:00Z
+        self.assertEqual((proj['ahead'], proj['behind'], proj['commits_truncated']), (2, 1, False))
+        self.assertEqual(proj['files'], [' M parser.py', 'A  staged.py', '?? notes.txt'])  # porcelain, as is
+        self.assertEqual((proj['files_total'], proj['files_truncated']), (3, False))
+        self.assertEqual(proj['diffstat'], {
+            'files': 2, 'insertions': 4, 'deletions': 0, 'truncated': False,
+            'rows': [{'path': 'README.md', 'insertions': 2, 'deletions': 0},
+                     {'path': 'parser.py', 'insertions': 2, 'deletions': 0}]})   # committed, since merge base
+        self.assertEqual(loop['main_branch'], 'main')                     # no tenkm.mainBranch: HEAD
+        self.assertEqual((loop['ahead'], loop['behind'], loop['commits'], loop['files']), (0, 0, [], []))
+        self.assertEqual(loop['diffstat']['files'], 0)
+
+    def test_any_session_with_worktrees(self):
+        out = self.call(self.data, 'sessions.worktrees', name=sessionfixtures.WORKER)
+        loop, proj = out['repos']
+        self.assertEqual(([c['subject'] for c in loop['commits']], loop['ahead'], loop['behind']),
+                         (['Plan: more'], 1, 0))
+        self.assertEqual((proj['ahead'], proj['behind']), (0, 0))
+
+    def test_limits(self):
+        name = sessionfixtures.ACTIVE
+        proj = self.call(self.data, 'sessions.worktrees', name=name, max_commits=1, max_files=1)['repos'][1]
+        self.assertEqual(([c['subject'] for c in proj['commits']], proj['ahead'], proj['commits_truncated']),
+                         (['Parser: split on spaces'], 2, True))
+        self.assertEqual((proj['files'], proj['files_total'], proj['files_truncated']), ([' M parser.py'], 3, True))
+        self.assertEqual((len(proj['diffstat']['rows']), proj['diffstat']['files'], proj['diffstat']['truncated']),
+                         (1, 2, True))
+        proj = self.call(self.data, 'sessions.worktrees', name=name, max_commits=0, max_files=0)['repos'][1]
+        self.assertEqual((proj['commits'], proj['files'], proj['ahead'], proj['files_total']), ([], [], 2, 3))
+        with mock.patch.object(self.data, 'worktrees', wraps=self.data.worktrees) as w:
+            self.call(self.data, 'sessions.worktrees', name=name)
+            self.call(self.data, 'sessions.worktrees', name=name, max_commits=10 ** 9, max_files=10 ** 9)
+        self.assertEqual([c.args[1:] for c in w.call_args_list],
+                         [(50, 200), (loopdata.MAX_COMMITS, loopdata.MAX_FILES)])   # M42 defaults, caps
+        for args, word in (({'max_commits': -1}, 'max_commits'), ({'max_files': 'x'}, 'max_files'), ({}, 'name')):
+            with self.subTest(args=args), self.assertRaises(ToolError) as cm:
+                self.call(self.data, 'sessions.worktrees', **({'name': name} if args else {}), **args)
+            self.assertIn(word, str(cm.exception))
+
+    def test_unknown_session_or_missing_worktree_is_an_error(self):
+        """M46: unknown (or removed) sessions, and a missing worktree or directory, are tool errors."""
+        for name, words in (('nope', ['nope']), (sessionfixtures.REMOVED, [sessionfixtures.REMOVED]),
+                            (sessionfixtures.BROKEN, ['proj', "doesn't exist"])):
+            with self.subTest(name=name), self.assertRaises(ToolError) as cm:
+                self.call(self.data, 'sessions.worktrees', name=name)
+            for word in words:
+                self.assertIn(word, str(cm.exception))
+        shutil.rmtree(os.path.join(self.root, sessionfixtures.WORKER))
+        with self.assertRaises(ToolError) as cm:
+            self.call(self.data, 'sessions.worktrees', name=sessionfixtures.WORKER)
+        self.assertIn('directory', str(cm.exception))
+        with self.assertRaises(LoopUnavailable):
+            self.call(LoopData(os.path.join(self.tmp, 'never-run')), 'sessions.worktrees', name='x')
+
+    def test_defaults_under_16k(self):
+        """M57: sessions.worktrees and sessions.get (with commits) at their defaults."""
+        for tool, name in (('sessions.worktrees', sessionfixtures.ACTIVE), ('sessions.get', sessionfixtures.REMOVED)):
+            with self.subTest(tool=tool):
+                self.assertLess(len(json.dumps(self.call(self.data, tool, name=name)).encode()), BUDGET)
+
+    def test_reads_only(self):
+        """M84: read-only git: no ref, index or worktree file changes, even after files are touched."""
+        def snapshot():
+            out = {}
+            for top in (os.path.join(self.root, 'central'), os.path.join(self.root, sessionfixtures.ACTIVE)):
+                for d, _, files in os.walk(top):
+                    for f in files:
+                        st = os.stat(os.path.join(d, f))
+                        out[os.path.join(d, f)] = (st.st_size, st.st_mtime_ns)
+            return out
+        # A stale index: git status would rewrite it, unless told not to take optional locks.
+        readme = os.path.join(self.root, sessionfixtures.ACTIVE, 'proj', 'README.md')
+        os.utime(readme, (time.time() + 5, time.time() + 5))
+        before = snapshot()
+        self.call(self.data, 'sessions.worktrees', name=sessionfixtures.ACTIVE)
+        self.assertEqual(snapshot(), before)
+
+
+class TestOperatorCommits(SessionsBase):
+    """M85: sessions.get's `commits` for an operator session removed from loop.db."""
+
+    def test_removed_operator_session_has_its_trailer_commits(self):
+        out = self.call(self.data, 'sessions.get', name=sessionfixtures.REMOVED)
+        self.assertEqual(validate(out, self.tools(self.data)['sessions.get']['outputSchema']), [])
+        self.assertIsNone(out['session'])
+        self.assertEqual(len(out['usage']), 1)
+        self.assertEqual([(c['repo'], c['subject']) for c in out['commits']],
+                         [('loop', f'Plan, by {sessionfixtures.REMOVED}'), ('proj', 'Add b'), ('proj', 'Add a')])
+        self.assertEqual(out['commits'][0], {'repo': 'loop', 'sha': self.rev('loop', 'main'),
+                                             'subject': f'Plan, by {sessionfixtures.REMOVED}',
+                                             'time': 1795248000})   # 2026-11-21T08:00:00Z
+        # As `10km metrics` counts them.
+        from tenkm import metrics
+        counts, _ = metrics.commits_by_session(self.data.config)
+        self.assertEqual(counts[sessionfixtures.REMOVED], {'loop': 1, 'proj': 2})
+
+    def test_known_only_from_trailers(self):
+        out = self.call(self.data, 'sessions.get', name=sessionfixtures.TRAILERS)
+        self.assertEqual((out['session'], out['usage'], out['task']), (None, [], None))
+        self.assertEqual([c['subject'] for c in out['commits']], ['Add b'])
+
+    def test_no_commits_while_in_loop_db_or_for_other_roles(self):
+        out = self.call(self.data, 'sessions.get', name=sessionfixtures.ACTIVE)
+        self.assertEqual(out['session']['role'], 'operator')
+        self.assertNotIn('commits', out)
+        self.assertNotIn('commits', self.call(self.data, 'sessions.get', name=sessionfixtures.WORKER))
+        _, basic = self.loop('basic')
+        self.assertNotIn('commits', self.call(basic, 'sessions.get', name='cycle1-planner-aaaa'))  # removed worker
+        for name in ('operator-nobody-0000', 'cycle0-worker1-zzzz'):    # no record, usage or task
+            with self.subTest(name=name), self.assertRaises(ToolError):
+                self.call(self.data, 'sessions.get', name=name)
+
+    def test_to_mtv01_drops_commits(self):
+        out = self.call(self.data, 'sessions.get', name=sessionfixtures.REMOVED)
+        self.assertEqual(set(to_mtv01('sessions.get', out)), {'session', 'usage', 'task', 'name'})
 
 
 class TestReposAndDocs(Base):
@@ -725,7 +878,7 @@ class TestDataRules(Base):
                 continue
             args = {'cycles.get': {'id': 1}, 'audits.get': {'id': 1}, 'tasks.get': {'id': 'x'},
                     'issues.get': {'id': 'x'}, 'sessions.get': {'name': 'x'}, 'sessions.log': {'name': 'x'},
-                    'docs.get': {'name': 'PLAN'}}.get(t['name'], {})
+                    'sessions.worktrees': {'name': 'x'}, 'docs.get': {'name': 'PLAN'}}.get(t['name'], {})
             with self.subTest(tool=t['name']):
                 try:
                     out = t['handler'](args)
