@@ -1,0 +1,732 @@
+"""Tests for tenkm.loopdata: the read-only data layer and tool definitions behind
+the MCP read tools (docs/requirements-mcp.md M17, M35, M36, M41-M57, M68-M76).
+
+The fixture loops are mtv's (tests/mtvfixtures.py) and the reference outputs are
+mtv 0.1's golden files (tests/golden_mtv/), compared under the same frozen time,
+time zone and normalisation as mtv's tests/golden/generate.py.
+
+Run: python3 -m unittest tests.test_loopdata
+"""
+import json
+import os
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+TESTS = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, TESTS)
+import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
+sys.path.insert(0, os.path.dirname(TESTS))
+from mtvfixtures import make_loop  # noqa: E402
+from tenkm import loopdata  # noqa: E402
+from tenkm.loopdata import LoopData, LoopUnavailable, Usage, read_tools  # noqa: E402
+from tenkm.mcptools import ToolError  # noqa: E402
+
+GOLDEN = os.path.join(TESTS, 'golden_mtv')
+FIXTURES = ('fresh', 'basic', 'mixed')
+# As mtv's tests/golden/generate.py: FROZEN_NOW, FROZEN_TZ and normalise().
+FROZEN_NOW = 1795392000.0                 # 2026-11-23T00:00:00Z
+FROZEN_TZ = 'EST5EDT,M3.2.0,M11.1.0'
+ROOT_MARK, BOOL_MARK, NOW_MARK = '<ROOT>', '<bool>', '<now>'
+BUDGET = 16 * 1024                        # M57
+ALLOWED_KEYWORDS = {'type', 'properties', 'required', 'items', 'enum'}   # M17
+TYPES = {'string', 'integer', 'number', 'boolean', 'object', 'array', 'null'}
+
+
+def normalise(tool, value, root):
+    """mtv's tests/golden/generate.py normalise(), unchanged."""
+    roots = sorted({os.path.abspath(root), os.path.realpath(root)}, key=len, reverse=True)
+
+    def walk(v):
+        if isinstance(v, dict):
+            out = {}
+            for k, x in v.items():
+                out[k] = BOOL_MARK if k == 'alive' and isinstance(x, bool) else walk(x)
+            return out
+        if isinstance(v, (list, tuple)):
+            return [walk(x) for x in v]
+        if isinstance(v, str):
+            for r in roots:
+                v = v.replace(r, ROOT_MARK)
+            return v
+        return v
+
+    v = walk(value)
+    if tool == 'sessions.timeline' and isinstance(v, dict):
+        if v.get('start') == v.get('to'):
+            v['start'] = NOW_MARK
+        v['to'] = NOW_MARK
+        for row in v.get('rows') or []:
+            if row.get('active'):
+                row['e'] = NOW_MARK
+    return v
+
+
+def dumps(value):
+    return json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False) + '\n'
+
+
+def validate(value, schema, path='$'):
+    """A small JSON Schema validator for what the schemas use (M17); returns error strings."""
+    errs = []
+    if 'type' in schema:
+        types = schema['type'] if isinstance(schema['type'], list) else [schema['type']]
+        if not any(loopdata._type_ok(value, t) for t in types):
+            return [f'{path}: {value!r:.60} is not {types}']
+    if 'enum' in schema and value not in schema['enum']:
+        errs.append(f'{path}: {value!r} not in {schema["enum"]}')
+    if isinstance(value, dict):
+        for k in schema.get('required', ()):
+            if k not in value:
+                errs.append(f'{path}: missing {k}')
+        for k, sub in schema.get('properties', {}).items():
+            if k in value:
+                errs += validate(value[k], sub, f'{path}.{k}')
+    if isinstance(value, list) and 'items' in schema:
+        for i, x in enumerate(value):
+            errs += validate(x, schema['items'], f'{path}[{i}]')
+    return errs
+
+
+def unwrap(tool, out):
+    """structuredContent back to mtv 0.1's value, for tools whose 0.1 value isn't an object."""
+    if tool == 'loop.schema':
+        return [out['user_version'], out['supported'], out['missing']]
+    if tool == 'audits.list':
+        return out['rows']
+    if tool == 'docs.get':
+        return out['text']
+    if tool == 'repos.status':
+        return out['repos']
+    return out
+
+
+def golden_call(stem):
+    """(tool, arguments) for a golden file's stem: the call mtv's generate.py recorded."""
+    for tool in sorted(loopdata.ORDER, key=len, reverse=True):
+        if stem == tool:
+            return tool, {}
+        if stem.startswith(tool + '-'):
+            arg = stem[len(tool) + 1:]
+            key = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'audits.get': 'id',
+                   'sessions.get': 'name', 'sessions.log': 'name', 'metrics.buckets': 'by',
+                   'docs.get': 'name'}[tool]
+            if tool in ('cycles.get', 'audits.get'):
+                arg = int(arg)
+            return tool, {key: arg}
+    raise AssertionError(f'no tool for golden file {stem}')
+
+
+def sample_calls(data):
+    """(tool, arguments) for every record of a loop, plus non-default parameters."""
+    yield 'loop.live', {}
+    yield 'loop.schema', {}
+    yield 'cycles.list', {}
+    yield 'cycles.list', {'q': 'work', 'limit': 2}
+    for r in data.q('select id from cycles'):
+        yield 'cycles.get', {'id': r['id']}
+    for r in data.q('select id from tasks'):
+        yield 'tasks.get', {'id': r['id']}
+    yield 'issues.list', {}
+    yield 'issues.list', {'type': 'escalation', 'status': 'open', 'q': 'licen'}
+    for r in data.q('select id from issues'):
+        yield 'issues.get', {'id': r['id']}
+    yield 'audits.list', {}
+    for r in data.q('select id from audits'):
+        yield 'audits.get', {'id': r['id']}
+    data.usage.refresh()
+    names = {r['name'] for r in data.q('select name from sessions')} | set(data.usage.by_session)
+    for n in sorted(names):
+        yield 'sessions.get', {'name': n}
+        yield 'sessions.log', {'name': n}
+    yield 'sessions.log', {'name': 'missing'}
+    yield 'sessions.timeline', {}
+    yield 'sessions.timeline', {'from': 0, 'to': FROZEN_NOW, 'limit': 1}
+    for by in loopdata.BUCKETS:
+        yield 'metrics.buckets', {'by': by}
+        yield 'metrics.buckets', {'by': by, 'from': 0, 'to': FROZEN_NOW}
+    for n in loopdata.DOCS:
+        yield 'docs.get', {'name': n}
+    yield 'repos.status', {}
+
+
+def git(cwd, *a):
+    subprocess.run(['git', *a], cwd=cwd, check=True, capture_output=True,
+                   env=dict(os.environ, **testenv.GIT_ID, **testenv.HOST_GIT_OFF))
+
+
+def make_repos_loop(root):
+    """The 'basic' loop plus central/ repos and plan docs (repos.status, docs.get: M54, M55).
+
+    central/loop has GOALS.md and PLAN.md (no LEARNINGS.md), one uncommitted file,
+    and is one commit ahead of and one behind its upstream; central/proj is clean.
+    """
+    make_loop(root, 'basic')
+    c = os.path.join(root, 'central')
+    up = os.path.join(root, 'upstream.git')
+    os.makedirs(c)
+    git(root, 'init', '-q', '--bare', '-b', 'main', up)
+    lp = os.path.join(c, 'loop')
+    git(c, 'clone', '-q', up, lp)
+    git(lp, 'checkout', '-q', '-b', 'main')
+    for n, text in (('GOALS', '# Goals\n\n- **G1** ship it\n'), ('PLAN', '# Plan\n\nPH1: build.\n')):
+        with open(os.path.join(lp, n + '.md'), 'w') as f:
+            f.write(text)
+    git(lp, 'add', '.')
+    git(lp, 'commit', '-q', '-m', 'Plan files')
+    git(lp, 'push', '-q', '-u', 'origin', 'main')
+    other = os.path.join(root, 'other')
+    git(root, 'clone', '-q', up, other)
+    git(other, 'commit', '-q', '--allow-empty', '-m', 'Upstream change')
+    git(other, 'push', '-q', 'origin', 'main')
+    git(lp, 'fetch', '-q')
+    git(lp, 'commit', '-q', '--allow-empty', '-m', 'Local change')
+    with open(os.path.join(lp, 'scratch.txt'), 'w') as f:
+        f.write('x\n')
+    pp = os.path.join(c, 'proj')
+    os.makedirs(pp)
+    git(pp, 'init', '-q', '-b', 'feature/x')
+    git(pp, 'commit', '-q', '--allow-empty', '-m', 'Start')
+    os.makedirs(os.path.join(c, 'not-a-repo'))
+    return root
+
+
+def setUpModule():
+    global _OLD_TZ
+    _OLD_TZ = os.environ.get('TZ')
+    os.environ['TZ'] = FROZEN_TZ
+    time.tzset()
+
+
+def tearDownModule():
+    if _OLD_TZ is None:
+        os.environ.pop('TZ', None)
+    else:
+        os.environ['TZ'] = _OLD_TZ
+    time.tzset()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='loopdata-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        p = mock.patch('time.time', return_value=FROZEN_NOW)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def loop(self, kind):
+        root = os.path.join(self.tmp, kind)
+        if kind == 'repos':
+            make_repos_loop(root)
+        else:
+            make_loop(root, kind)
+        return root, LoopData(root)
+
+    @staticmethod
+    def tools(data):
+        return {t['name']: t for t in read_tools(data)}
+
+    def call(self, data, tool, **args):
+        return self.tools(data)[tool]['handler'](args)
+
+
+class TestGolden(Base):
+    """M41: every read tool on every fixture loop equals mtv 0.1's golden file."""
+
+    def test_every_golden_file(self):
+        for kind in FIXTURES:
+            root, data = self.loop(kind)
+            tools = self.tools(data)
+            d = os.path.join(GOLDEN, kind)
+            stems = sorted(f[:-5] for f in os.listdir(d) if f.endswith('.json'))
+            self.assertGreater(len(stems), 15)
+            for stem in stems:
+                with self.subTest(fixture=kind, file=stem):
+                    tool, args = golden_call(stem)
+                    with open(os.path.join(d, stem + '.json'), encoding='utf-8') as f:
+                        want = f.read()
+                    if want == 'null\n':        # M46: unknown id is a tool error
+                        with self.assertRaises(ToolError):
+                            tools[tool]['handler'](args)
+                        continue
+                    got = unwrap(tool, tools[tool]['handler'](args))
+                    self.assertEqual(dumps(normalise(tool, got, root)), want)
+
+    def test_golden_tools_cover_spec_reads(self):
+        stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, 'basic'))}
+        # status.report has no mtv 0.1 source; tested below.
+        self.assertEqual(stems | {'status.report'}, set(loopdata.ORDER))
+
+
+class TestToolDefinitions(Base):
+    def test_order_and_fields(self):
+        _, data = self.loop('fresh')
+        tools = read_tools(data)
+        self.assertEqual([t['name'] for t in tools], [
+            'loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
+            'audits.list', 'audits.get', 'sessions.get', 'sessions.log', 'sessions.timeline',
+            'metrics.buckets', 'docs.get', 'repos.status', 'status.report'])
+        for t in tools:
+            self.assertEqual(set(t), {'name', 'description', 'inputSchema', 'outputSchema', 'handler', 'write'})
+            self.assertIs(t['write'], False)
+            self.assertTrue(t['description'])
+            self.assertEqual(t['inputSchema']['type'], 'object')
+            self.assertEqual(t['outputSchema']['type'], 'object')   # structuredContent is an object
+
+    def test_schemas_use_allowed_keywords_only(self):
+        """M17: type, properties, required, items, enum and nullable types, nothing else."""
+        def walk(s, path):
+            self.assertIsInstance(s, dict, path)
+            self.assertLessEqual(set(s), ALLOWED_KEYWORDS, path)
+            if 'type' in s:
+                types = s['type'] if isinstance(s['type'], list) else [s['type']]
+                self.assertLessEqual(set(types), TYPES, path)
+                if len(types) > 1:
+                    self.assertEqual(len(types), 2, path)
+                    self.assertIn('null', types, path)
+            for k, sub in s.get('properties', {}).items():
+                walk(sub, f'{path}.{k}')
+            if 'items' in s:
+                walk(s['items'], path + '[]')
+            for k in s.get('required', ()):
+                self.assertIn(k, s['properties'], path)
+            if 'enum' in s:
+                self.assertIsInstance(s['enum'], list)
+        _, data = self.loop('fresh')
+        for t in read_tools(data):
+            walk(t['inputSchema'], t['name'] + ':in')
+            walk(t['outputSchema'], t['name'] + ':out')
+
+    def test_defaults(self):
+        """M42: the spec's defaults (cycles/issues limit 20, tail_bytes 65536, timeline limit 500)."""
+        root, data = self.loop('mixed')
+        self.assertEqual(len(self.call(data, 'cycles.list')['rows']), 12)
+        self.assertEqual(len(self.call(data, 'cycles.list', limit=5)['rows']), 5)
+        page = self.call(data, 'cycles.list', offset=10, limit=5)
+        self.assertEqual((page['total'], page['offset'], [r['id'] for r in page['rows']]), (12, 10, [2, 1]))
+        with mock.patch.object(data, 'agent_log', wraps=data.agent_log) as al:
+            self.call(data, 'sessions.log', name='x')
+            self.call(data, 'sessions.log', name='x', tail_bytes=10)
+        self.assertEqual([c.kwargs['tail'] for c in al.call_args_list], [65536, 10])
+        self.assertEqual(self.call(data, 'audits.list'), {'rows': []})
+
+    def test_bad_arguments_are_tool_errors(self):
+        """M19: arguments failing the inputSchema give a ToolError naming the argument."""
+        _, data = self.loop('basic')
+        for tool, args, word in (('cycles.get', {}, 'id'), ('cycles.get', {'id': '1'}, 'id'),
+                                 ('tasks.get', {'id': 3}, 'id'), ('cycles.list', {'limit': 'x'}, 'limit'),
+                                 ('cycles.list', {'offset': -1}, 'offset'),
+                                 ('metrics.buckets', {'by': 'week'}, 'by'), ('docs.get', {'name': 'README'}, 'name'),
+                                 ('issues.list', {'status': 'closed'}, 'status'),
+                                 ('sessions.log', {'name': 'x', 'tail_bytes': True}, 'tail_bytes')):
+            with self.subTest(tool=tool, args=args):
+                with self.assertRaises(ToolError) as cm:
+                    self.call(data, tool, **args)
+                self.assertIn(word, str(cm.exception))
+        with self.assertRaises(ToolError):
+            self.tools(data)['loop.live']['handler'](['not', 'an', 'object'])
+
+    def test_unknown_ids(self):
+        """M46: an unknown id is a tool error naming it."""
+        _, data = self.loop('basic')
+        for tool, key, v in (('cycles.get', 'id', 999), ('tasks.get', 'id', 'nope'), ('issues.get', 'id', 'nope'),
+                             ('audits.get', 'id', 999), ('sessions.get', 'name', 'nope')):
+            with self.assertRaises(ToolError) as cm:
+                self.call(data, tool, **{key: v})
+            self.assertIn(str(v), str(cm.exception))
+
+
+class TestOutputSchemas(Base):
+    """M16: every read tool's result conforms to its outputSchema, on every fixture."""
+
+    def test_results_conform(self):
+        for kind in FIXTURES + ('repos',):
+            _, data = self.loop(kind)
+            tools = self.tools(data)
+            for tool, args in sample_calls(data):
+                with self.subTest(fixture=kind, tool=tool, args=args):
+                    out = tools[tool]['handler'](args)
+                    self.assertEqual(validate(out, tools[tool]['outputSchema']), [])
+                    json.dumps(out)
+
+
+class TestPayloadBudget(Base):
+    def test_defaults_under_16k(self):
+        """M57: each read tool at default parameters returns under 16 KB of JSON on every fixture."""
+        for kind in FIXTURES + ('repos',):
+            _, data = self.loop(kind)
+            tools = self.tools(data)
+            data.usage.refresh()
+            args = {'cycles.get': {'id': 12 if kind == 'mixed' else 1}, 'tasks.get': {'id': 'r-12'},
+                    'issues.get': {'id': 'e1-0000'}, 'audits.get': {'id': 1},
+                    'sessions.get': {'name': 'cycle3-worker1-cccc'}, 'sessions.log': {'name': 'cycle3-worker1-cccc'},
+                    'docs.get': {'name': 'GOALS'}}
+            for name, t in tools.items():
+                if name == 'status.report':
+                    continue        # 10km status's text; its size is the status report's
+                with self.subTest(fixture=kind, tool=name):
+                    try:
+                        out = t['handler'](args.get(name, {}))
+                    except ToolError:
+                        continue
+                    self.assertLess(len(json.dumps(out).encode()), BUDGET)
+
+
+class TestReposAndDocs(Base):
+    def test_repos_status(self):
+        """M55: each central repo's branch, last commit, dirty files, ahead and behind."""
+        root, data = self.loop('repos')
+        repos = self.call(data, 'repos.status')['repos']
+        self.assertEqual([r['name'] for r in repos], ['loop', 'proj'])
+        lp, pp = repos
+        self.assertEqual((lp['branch'], lp['message'], lp['dirty'], lp['ahead'], lp['behind']),
+                         ('main', 'Local change', 1, 1, 1))
+        self.assertIsInstance(lp['when'], int)
+        self.assertTrue(lp['commit'])
+        self.assertEqual((pp['branch'], pp['message'], pp['dirty'], pp['ahead'], pp['behind']),
+                         ('feature/x', 'Start', 0, 0, 0))
+        self.assertEqual(self.call(data, 'loop.live')['repos'], repos)
+
+    def test_repos_cached(self):
+        root, data = self.loop('repos')
+        first = data.repos()
+        git(os.path.join(root, 'central', 'proj'), 'commit', '-q', '--allow-empty', '-m', 'Later')
+        self.assertEqual(data.repos(), first)
+        self.assertEqual(data.repos(max_age=0)[1]['message'], 'Later')
+
+    def test_docs_get(self):
+        """M54: the document from central/loop; '' when it is missing."""
+        root, data = self.loop('repos')
+        self.assertEqual(self.call(data, 'docs.get', name='GOALS'),
+                         {'name': 'GOALS', 'text': '# Goals\n\n- **G1** ship it\n'})
+        self.assertEqual(self.call(data, 'docs.get', name='PLAN')['text'], '# Plan\n\nPH1: build.\n')
+        self.assertEqual(self.call(data, 'docs.get', name='LEARNINGS')['text'], '')
+
+
+class TestStatusReport(Base):
+    def stub(self, body):
+        p = os.path.join(self.tmp, 'stub-10km')
+        with open(p, 'w') as f:
+            f.write(body)
+        return p
+
+    def test_runs_10km_status(self):
+        """M56: {code, stdout, stderr, secs} of `10km status`, with LOOP_ROOT the loop's root."""
+        root, _ = self.loop('basic')
+        stub = self.stub('import os, sys\nprint(sys.argv[1:], os.environ["LOOP_ROOT"])\n'
+                         'print("warn", file=sys.stderr)\nsys.exit(3)\n')
+        out = self.call(LoopData(root, tenkm=stub), 'status.report')
+        self.assertEqual((out['code'], out['stdout'], out['stderr']), (3, f"['status'] {root}\n", 'warn\n'))
+        self.assertIsInstance(out['secs'], float)
+        self.assertEqual(validate(out, loopdata.OUT['status.report']), [])
+
+    def test_timeout(self):
+        """M56: killed after the time-out (120 s by default)."""
+        self.assertEqual(loopdata.STATUS_TIMEOUT, 120)
+        root, _ = self.loop('basic')
+        stub = self.stub('import time\ntime.sleep(60)\n')
+        t0 = time.monotonic()
+        with self.assertRaises(ToolError) as cm:
+            LoopData(root, tenkm=stub, status_timeout=0.5).status_report()
+        self.assertIn('timed out', str(cm.exception))
+        self.assertLess(time.monotonic() - t0, 30)
+
+    def test_real_10km_status(self):
+        """The default command is this checkout's bin/10km; it gives a result, whatever its code."""
+        root, data = self.loop('basic')
+        self.assertEqual(data.tenkm, os.path.join(testenv.CODE, 'bin', '10km'))
+        out = self.call(data, 'status.report')
+        self.assertEqual(validate(out, loopdata.OUT['status.report']), [])
+
+
+class TestReadOnly(Base):
+    def test_never_opens_writable(self):
+        """M35: every connection is a read-only URI; the database and its files are unchanged."""
+        root, data = self.loop('basic')
+        dot = os.path.join(root, '.10km')
+
+        def snapshot():
+            out = {}
+            for n in os.listdir(dot):
+                if n.endswith('-shm'):
+                    continue        # SQLite's shared-memory index, created by any WAL reader
+                with open(os.path.join(dot, n), 'rb') as f:
+                    out[n] = f.read()
+            if out.get('loop.db-wal') == b'':
+                del out['loop.db-wal']      # an empty WAL, which a WAL reader may create
+            return out
+        before = snapshot()
+        real = sqlite3.connect
+        opened = []
+
+        def connect(*a, **k):
+            opened.append((a, k))
+            return real(*a, **k)
+        with mock.patch('sqlite3.connect', connect):
+            tools = self.tools(data)
+            for tool, args in sample_calls(data):
+                tools[tool]['handler'](args)
+        self.assertGreater(len(opened), 20)
+        for a, k in opened:
+            self.assertTrue(k.get('uri'))
+            self.assertRegex(a[0], r'^file:.*\?mode=ro$')
+        self.assertEqual(snapshot(), before)
+
+    def test_writes_refused(self):
+        """M35: a read-only connection can't write, even if the code tried."""
+        _, data = self.loop('basic')
+        con = data.connect()
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                con.execute("update loop set stopped = 1")
+        finally:
+            con.close()
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root can always create files')
+    def test_shm_error_names_the_file(self):
+        """M36: WAL database, no -shm file and a read-only directory: the error names the -shm file."""
+        root, data = self.loop('basic')
+        dot = os.path.join(root, '.10km')
+        for n in ('loop.db-shm', 'loop.db-wal'):
+            self.assertFalse(os.path.exists(os.path.join(dot, n)))
+        os.chmod(dot, stat.S_IRUSR | stat.S_IXUSR)
+        self.addCleanup(os.chmod, dot, stat.S_IRWXU)
+        with self.assertRaises(LoopUnavailable) as cm:
+            self.call(data, 'loop.live')
+        msg = str(cm.exception)
+        self.assertIn(os.path.join(dot, 'loop.db-shm'), msg)
+        self.assertIn('WAL', msg)
+        self.assertIn('not writable', msg)
+        self.assertIsInstance(cm.exception, ToolError)    # M20: an isError result
+
+
+class TestDataRules(Base):
+    def write(self, path, text, mode='a'):
+        with open(path, mode) as f:
+            f.write(text)
+
+    def test_usage_incremental(self):
+        """M68: read from a remembered offset; a partial last line waits; shrink or replace restarts."""
+        p = os.path.join(self.tmp, 'usage.jsonl')
+        self.write(p, '{"session": "a"}\n{"session": "b"}\n{"session": "c"', 'w')
+        u = Usage(p)
+        u.refresh()
+        self.assertEqual([r['session'] for r in u.rows], ['a', 'b'])
+        pos = u.pos
+        self.assertEqual(pos, len('{"session": "a"}\n{"session": "b"}\n'))
+        u.refresh()
+        self.assertEqual(len(u.rows), 2)
+        self.write(p, '}\nnot json\n[1]\n')
+        with mock.patch('builtins.open', wraps=open) as op:
+            u.refresh()
+        self.assertEqual([r['session'] for r in u.rows], ['a', 'b', 'c'])
+        self.assertEqual(op.call_count, 1)
+        self.assertEqual(u.by_session['c'][0]['session'], 'c')
+        self.write(p, '{"session": "z"}\n', 'w')            # truncated: read again from the start
+        u.refresh()
+        self.assertEqual([r['session'] for r in u.rows], ['z'])
+        q = p + '.new'                                       # replaced (new inode), even if longer
+        self.write(q, '{"session": "n1"}\n{"session": "n2"}\n', 'w')
+        os.replace(q, p)
+        u.refresh()
+        self.assertEqual([r['session'] for r in u.rows], ['n1', 'n2'])
+        fresh = Usage(p)                                     # a new server reads from the start
+        fresh.refresh()
+        self.assertEqual(len(fresh.rows), 2)
+
+    def test_usage_offset_in_loop(self):
+        """M68: the LoopData keeps the offset across tool calls; fixtures end in a partial line."""
+        root, data = self.loop('basic')
+        self.assertEqual(self.call(data, 'loop.live')['counts']['usage_sessions'], 9)
+        self.write(os.path.join(root, '.10km', 'usage.jsonl'),
+                   ': 1}\n{"cycle": 3, "role": "worker", "session": "late", "total_cost_usd": 1.0, '
+                   '"recorded_at": "2026-11-21T00:00:00Z"}\n')
+        live = self.call(data, 'loop.live')
+        self.assertEqual(live['counts']['usage_sessions'], 11)
+        self.assertEqual(self.call(data, 'sessions.get', name='late')['usage'][0]['total_cost_usd'], 1.0)
+
+    def test_credits_apart_from_dollars(self):
+        """M69: Kiro credits and Claude dollars never added together."""
+        _, data = self.loop('mixed')
+        c = self.call(data, 'loop.live')['counts']
+        self.assertEqual((c['cost'], c['credits']), (1.88, 35.5))
+        m = self.call(data, 'metrics.buckets', by='cycle')
+        self.assertEqual((m['total'], m['credits']), (1.88, 35.5))
+        self.assertIn(['worker', 0, 35.5], m['roles'])
+        rows = {r['id']: r for r in self.call(data, 'cycles.list')['rows']}
+        self.assertEqual((rows[11]['cost'], rows[11]['credits']), (1.58, 35.5))
+        u = self.call(data, 'sessions.get', name='cycle11-worker1-k')['usage'][0]
+        self.assertEqual((u['total_cost_usd'], u['credits']), (None, 35.5))
+
+    def test_harness_unknown(self):
+        """M70: a harness that isn't a plain name is 'unknown'."""
+        _, data = self.loop('mixed')
+        self.assertEqual(self.call(data, 'sessions.get', name='cycle11-curator-k')['usage'][0]['harness'], 'unknown')
+        self.assertEqual(self.call(data, 'sessions.get', name='cycle11-worker1-k')['usage'][0]['harness'], 'kiro-cli')
+        spans = {r['n']: r for r in self.call(data, 'sessions.timeline')['rows']}
+        self.assertEqual(spans['cycle11-curator-k']['harness'], 'unknown')
+
+    def test_sessions_from_usage(self):
+        """M71: sessions removed from loop.db still appear, from usage.jsonl."""
+        _, data = self.loop('mixed')
+        s = self.call(data, 'sessions.get', name='auditor1-x')
+        self.assertIsNone(s['session'])
+        self.assertEqual(len(s['usage']), 1)
+        self.assertIn('auditor1-x', {r['n'] for r in self.call(data, 'sessions.timeline')['rows']})
+
+    def test_alive_unknown_without_folder(self):
+        """M72: alive is null when the working directory doesn't exist here; true/false otherwise."""
+        _, data = self.loop('mixed')
+        self.assertIsNone(self.call(data, 'sessions.get', name='cycle12-worker1-k')['session']['alive'])
+        self.assertIsNone(self.call(data, 'loop.live')['sessions'][0]['alive'])
+        root, data = self.loop('basic')
+        s = self.call(data, 'sessions.get', name='cycle3-worker1-cccc')['session']
+        self.assertIsInstance(s['alive'], bool)
+        self.assertIs(loopdata.alive(f'process:{os.getpid()}:x', root), True)
+        self.assertIsNone(loopdata.alive(f'process:{os.getpid()}:x', os.path.join(root, 'gone')))
+        self.assertIsNone(loopdata.alive('container:abc', root))
+
+    def test_imported_cycles(self):
+        """M73: imported cycles (no planner session) are told apart: no planner, no usage, no timings.
+
+        mtv 0.1 derives the flag in the page; its golden output has no `imported` field,
+        so the tools don't add one yet (see the task report).
+        """
+        _, data = self.loop('mixed')
+        c = self.call(data, 'cycles.get', id=3)
+        self.assertIsNone(c['planner_session'])
+        self.assertTrue(c['headline'].startswith('Imported from project history'))
+        self.assertEqual(c['usage'], [])
+        self.assertEqual(self.call(data, 'cycles.get', id=11)['planner_session'], 'cycle11-planner-k')
+
+    def test_local_days_utc_hours(self):
+        """M74: days and months are local calendar dates (DST included); hours are UTC-aligned."""
+        root, data = self.loop('fresh')
+        self.write(os.path.join(root, '.10km', 'usage.jsonl'),
+                   '\n{"cycle": 1, "role": "worker", "session": "s", "total_cost_usd": 1, '
+                   '"recorded_at": "2026-11-01T04:30:00Z"}\n'      # 00:30 EDT, Nov 1 (DST ends 06:00Z)
+                   '{"cycle": 1, "role": "worker", "session": "s", "total_cost_usd": 2, '
+                   '"recorded_at": "2026-11-02T04:30:00Z"}\n')     # 23:30 EST, Nov 1
+        day = self.call(data, 'metrics.buckets', by='day')
+        self.assertEqual(day['keys'], [int(time.mktime((2026, 11, 1, 0, 0, 0, 0, 0, -1)))])
+        self.assertEqual(day['keys'][0], 1793505600)           # 2026-11-01T04:00:00Z, local midnight
+        self.assertEqual(day['buckets'][0]['cost'], 3)
+        month = self.call(data, 'metrics.buckets', by='month')
+        self.assertEqual(month['keys'], [1793505600])
+        hour = self.call(data, 'metrics.buckets', by='hour', **{'from': 0})
+        self.assertEqual(hour['keys'][0], 1793505600)          # 04:30Z floored to the UTC hour
+        self.assertEqual(len(hour['keys']), 25)
+        self.assertTrue(all(k % 3600 == 0 for k in hour['keys']))
+
+    def test_metrics_hour_default_last_7_days(self):
+        """M53: by=hour defaults to the last 7 days; from/to select a range; others default to all."""
+        root, data = self.loop('fresh')
+        self.write(os.path.join(root, '.10km', 'usage.jsonl'),
+                   '\n{"cycle": 1, "role": "worker", "session": "old", "total_cost_usd": 1, '
+                   '"recorded_at": "2026-11-01T00:00:00Z"}\n'
+                   '{"cycle": 2, "role": "worker", "session": "new", "total_cost_usd": 2, '
+                   '"recorded_at": "2026-11-22T10:00:00Z"}\n')
+        hour = self.call(data, 'metrics.buckets', by='hour')
+        self.assertEqual((hour['keys'], hour['total'], hour['sessions']), ([1795341600], 2, 1))
+        self.assertEqual(len(self.call(data, 'metrics.buckets', by='hour', **{'from': 0})['keys']), 515)
+        self.assertEqual(self.call(data, 'metrics.buckets', by='cycle')['keys'], [1, 2])
+        self.assertEqual(self.call(data, 'metrics.buckets', by='day')['total'], 3)
+        r = self.call(data, 'metrics.buckets', by='cycle', to=1794000000)
+        self.assertEqual((r['keys'], r['total']), ([1], 1))
+
+    def test_timeline_range_and_limit(self):
+        """M52: spans overlapping from..to, at most limit (the latest-starting), total counts all."""
+        _, data = self.loop('basic')
+        full = self.call(data, 'sessions.timeline')
+        self.assertEqual(full['total'], 9)
+        one = self.call(data, 'sessions.timeline', limit=2)
+        self.assertEqual((one['total'], [r['n'] for r in one['rows']]), (9, [r['n'] for r in full['rows'][-2:]]))
+        late = self.call(data, 'sessions.timeline', **{'from': 1795132800})     # 2026-11-20T00:00Z
+        self.assertEqual({r['n'] for r in late['rows']},
+                         {'cycle3-planner-aaaa', 'cycle3-worker1-cccc', 'cycle3-worker2-cccc'})
+
+    def test_agent_log_formats(self):
+        """M75: Claude stream-json, single-result JSON, Kiro output and plain text lines."""
+        root, data = self.loop('fresh')
+        d = os.path.join(root, 's1')
+        os.makedirs(d)
+        lines = [
+            json.dumps({'type': 'assistant', 'message': {'content': [
+                {'type': 'text', 'text': 'Hello.'}, {'type': 'tool_use', 'name': 'Read',
+                                                     'input': {'file_path': '/x'}}]}}),
+            json.dumps({'type': 'result', 'result': 'Done.', 'total_cost_usd': 0.5, 'duration_ms': 9,
+                        'num_turns': 2}),
+            json.dumps({'result': 'Single.', 'session_id': 'abc', 'total_cost_usd': 0.1}),
+            '\x1b[38;5;8m> Kiro says hi\x1b[0m', '', '   ', json.dumps([1, 2]), json.dumps({'type': 'user'}),
+            json.dumps({'type': 'assistant', 'message': {'content': ['odd', {'type': 'tool_use', 'input': 'x'}]}}),
+        ]
+        self.write(os.path.join(d, 'agent.log'), '\n'.join(lines) + '\n', 'w')
+        out = self.call(data, 'sessions.log', name='s1')
+        self.assertEqual(out['events'], [
+            {'k': 'say', 't': 'Hello.'}, {'k': 'tool', 't': 'Read /x'},
+            {'k': 'result', 't': 'Done.', 'cost': 0.5, 'ms': 9, 'turns': 2},
+            {'k': 'result', 't': 'Single.', 'cost': 0.1, 'ms': None, 'turns': None},
+            {'k': 'text', 't': '\x1b[38;5;8m> Kiro says hi\x1b[0m'}, {'k': 'tool', 't': 'None '}])
+        self.assertFalse(out['truncated'])
+        tail = self.call(data, 'sessions.log', name='s1', tail_bytes=40)
+        self.assertTrue(tail['truncated'])
+        self.assertLess(len(tail['events']), len(out['events']))
+        self.assertEqual(self.call(data, 'sessions.log', name='../etc'), {'exists': False, 'events': []})
+
+    def test_kiro_fixture_logs(self):
+        """M75: the Kiro stream fixtures in tests/fixtures/ parse without error, as text lines."""
+        root, data = self.loop('fresh')
+        for n in ('kiro-v2-stream.jsonl', 'kiro-v3-stream.jsonl'):
+            d = os.path.join(root, n.split('.')[0])
+            os.makedirs(d)
+            shutil.copy(os.path.join(TESTS, 'fixtures', n), os.path.join(d, 'agent.log'))
+            out = self.call(data, 'sessions.log', name=n.split('.')[0])
+            self.assertTrue(out['exists'])
+            self.assertEqual(validate(out, loopdata.OUT['sessions.log']), [])
+
+    def test_never_run_loop(self):
+        """M76: no database: tools give a plain error or empty data, never a crash."""
+        root = os.path.join(self.tmp, 'empty')
+        os.makedirs(root)
+        data = LoopData(root)
+        for t in read_tools(data):
+            if t['name'] == 'status.report':
+                continue
+            args = {'cycles.get': {'id': 1}, 'audits.get': {'id': 1}, 'tasks.get': {'id': 'x'},
+                    'issues.get': {'id': 'x'}, 'sessions.get': {'name': 'x'}, 'sessions.log': {'name': 'x'},
+                    'docs.get': {'name': 'PLAN'}}.get(t['name'], {})
+            with self.subTest(tool=t['name']):
+                try:
+                    out = t['handler'](args)
+                except ToolError as e:
+                    self.assertIn('No loop database', str(e))
+                    continue
+                self.assertEqual(validate(out, t['outputSchema']), [])
+        self.assertEqual(self.call(data, 'repos.status'), {'repos': []})
+
+    def test_bad_database(self):
+        """M20: a file that isn't a loop database is a plain tool error."""
+        root = os.path.join(self.tmp, 'bad')
+        os.makedirs(os.path.join(root, '.10km'))
+        sqlite3.connect(os.path.join(root, '.10km', 'loop.db')).close()
+        with self.assertRaises(ToolError) as cm:
+            self.call(LoopData(root), 'loop.live')
+        self.assertIn('no loop table', str(cm.exception))
+
+    def test_dispatch_json_robust(self):
+        """loop.live's dispatch: {} when dispatch.json is malformed or not an object."""
+        root, data = self.loop('fresh')
+        p = os.path.join(root, '.10km', 'dispatch.json')
+        for text in ('{oops', '[1, 2]'):
+            self.write(p, text, 'w')
+            self.assertEqual(self.call(data, 'loop.live')['dispatch'], {})
+
+
+if __name__ == '__main__':
+    unittest.main()

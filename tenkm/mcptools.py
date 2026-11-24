@@ -1,0 +1,1 @@
+class ToolError(Exception): pass
