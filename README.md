@@ -107,6 +107,7 @@ does it in one shot, and leaves starting to you.
                                 create a session (prints JSON)
 10km session done <name>        mark a session done
 10km doctor                     check that the loop is healthy
+10km mcp [--read-only]          serve the loop over MCP on stdin and stdout
 10km msm ...                    the state machine
 ```
 
@@ -117,6 +118,8 @@ msm loop resume             # continue a stopped loop
 
 Configuration, escalations, backlog items, operator sessions, metrics and
 recovering from a stop are in [docs/usage.md](docs/usage.md).
+For mtv's console or any MCP client, `10km mcp` is described in
+[docs/usage.md's Over MCP section](docs/usage.md#over-mcp).
 
 The requirements are in [docs/requirements.md](docs/requirements.md); testing and
 contributing in [docs/contributing.md](docs/contributing.md).

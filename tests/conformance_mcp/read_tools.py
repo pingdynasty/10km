@@ -10,6 +10,7 @@ LIMITS = R + "test_limits_are_honoured_through_the_server"
 MAP = {
     "M41": [GOLDEN, D + "TestGolden.test_golden_tools_cover_spec_reads", WIRE],
     "M42": [D + "TestToolDefinitions.test_defaults", LIMITS],
+    "M112": [D + "TestToolDefinitions.test_caps", D + "TestSessionWorktrees.test_limits"],
     "M43": [GOLDEN, WIRE],
     "M44": [GOLDEN, WIRE],
     "M45": [GOLDEN, D + "TestToolDefinitions.test_defaults", LIMITS],
