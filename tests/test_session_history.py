@@ -136,6 +136,13 @@ class TestAgentLog(HistoryCase):
         sessions.close(self.cfg, name)
         self.assertEqual(self.row(name)["agent_log"], "...\nabcdefghij")
 
+    def test_the_default_cap_is_16_kb(self):  # R354
+        self.cfg = self.reload(HISTORY_LOGS="on")
+        name = self.done_operator()
+        self.log(name, "a" * 10000 + "b" * 16384)
+        sessions.close(self.cfg, name)
+        self.assertEqual(self.row(name)["agent_log"], "...\n" + "b" * 16384)
+
     def test_no_log_doesnt_stop_the_closing(self):  # R354
         self.cfg = self.reload(HISTORY_LOGS="on")
         name = self.done_operator()

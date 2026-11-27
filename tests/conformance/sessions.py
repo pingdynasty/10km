@@ -68,6 +68,7 @@ MAP = {
              "tests/test_loop.py:TestDispatch.test_times_out_and_kills_agent"],
     "R354": [H + "TestAgentLog.test_off_by_default_and_kept_when_on",
              H + "TestAgentLog.test_a_long_log_keeps_its_end_after_a_marker",
+             H + "TestAgentLog.test_the_default_cap_is_16_kb",
              H + "TestAgentLog.test_no_log_doesnt_stop_the_closing"],
     "R355": [H + "TestCancel.test_cancel_closes_as_cancelled_and_only_operator_sessions",
              "tests/test_opsessions.py:TestExitCode.test_cancelled_session"],

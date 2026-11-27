@@ -140,7 +140,7 @@ def kept_log(cfg, session):
     when it can't be read; that never stops the closing."""
     if (cfg.get("HISTORY_LOGS") or "off").strip().lower() != "on":
         return None
-    limit = max(0, cfg.int("HISTORY_LOG_MAX", 1_000_000))
+    limit = max(0, cfg.int("HISTORY_LOG_MAX", 16384))
     directory = session["working_directory"] or os.path.join(cfg.root, session["name"])
     try:
         with open(os.path.join(directory, "agent.log"), "rb") as f:
