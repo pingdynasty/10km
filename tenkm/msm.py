@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 EINVAL, EPERM, ENOENT = 1, 2, 3
 
 ROLES = ("planner", "worker", "curator", "auditor", "operator")
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE loop (
@@ -41,11 +41,15 @@ CREATE TABLE sessions (
   name TEXT PRIMARY KEY,
   role TEXT NOT NULL CHECK (role IN ('planner','worker','curator','auditor','operator')),
   cycle INTEGER,
-  status TEXT NOT NULL CHECK (status IN ('active','done','expired')),
+  status TEXT NOT NULL CHECK (status IN ('active','done','expired','cancelled')),
   handle TEXT,
   working_directory TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL);
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  closed INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL,
+  credits REAL,
+  agent_log TEXT);
 CREATE TABLE cycles (
   id INTEGER PRIMARY KEY,
   status TEXT NOT NULL CHECK (status IN ('open','closed')),
@@ -139,6 +143,8 @@ def to_dict(row):
     d = {k: row[k] for k in row.keys() if k not in HIDDEN}
     if "stopped" in d:
         d["stopped"] = bool(d["stopped"])
+    if "closed" in d:
+        d["closed"] = bool(d["closed"])
     if "period" in d and isinstance(d["period"], str):
         d["period"] = json.loads(d["period"])
     if "current_cycle" in d:
@@ -176,7 +182,7 @@ class MSM:
         if self.caller is None:
             return
         s = self.caller_session()
-        if s is None or s["status"] == "expired":
+        if s is None or s["closed"] or s["status"] in ("expired", "cancelled"):
             raise MSMError(EPERM, f"session {self.caller} is no longer active; stop")
 
     def is_agent(self):
@@ -310,9 +316,9 @@ class MSM:
         return self.one("SELECT 1 FROM sessions WHERE role = ? AND status = 'active'", role)
 
     def pending_contributions(self):
-        """Inactive operator or Auditor sessions (R91)."""
+        """Inactive operator or Auditor sessions (R91); closed ones aren't (R120)."""
         return self.one("SELECT 1 FROM sessions WHERE role IN ('operator', 'auditor') "
-                        "AND status != 'active'")
+                        "AND status != 'active' AND closed = 0")
 
     def session_create(self, role, username=None, root=None):
         self.check_caller()
@@ -347,10 +353,10 @@ class MSM:
                 raise MSMError(EPERM, "no waiting task")
             cycle = current
             n = self.one("SELECT COUNT(*) FROM sessions WHERE role = 'worker' AND cycle = ?",
-                         cycle)[0]
+                         cycle)[0]  # closed ones included (R123)
             base = f"cycle{cycle}-worker{n + 1}"
         elif role == "auditor":
-            if stopped or self.one("SELECT 1 FROM sessions WHERE role = 'auditor'"):
+            if stopped or self.one("SELECT 1 FROM sessions WHERE role = 'auditor' AND closed = 0"):
                 raise MSMError(EPERM, "auditor needs not stopped, no auditor session")
             base = f"auditor{loop['last_audit'] + 1}"
         else:
@@ -362,8 +368,9 @@ class MSM:
             name = f"{base}-{suffix()}"
         t = now()
         root = root or os.environ.get("LOOP_ROOT", "/loop")
-        self.db.execute("INSERT INTO sessions VALUES (?, ?, ?, 'active', NULL, ?, ?, ?)",
-                        (name, role, cycle, os.path.join(root, name), t, t))
+        self.db.execute("INSERT INTO sessions (name, role, cycle, status, handle, "
+                        "working_directory, started_at) VALUES (?, ?, ?, 'active', NULL, ?, ?)",
+                        (name, role, cycle, os.path.join(root, name), t))
         if task is not None:
             self.db.execute("UPDATE tasks SET session = ?, started_at = ?, status = 'active' "
                             "WHERE id = ?", (name, t, task["id"]))
@@ -379,10 +386,10 @@ class MSM:
         s = self.get_row("session", name)
         if s["status"] == status:
             return to_dict(s)
-        if s["status"] != "active":
-            raise MSMError(EPERM, f"session {name} is {s['status']}")
+        if s["status"] != "active" or s["closed"]:
+            raise MSMError(EPERM, f"session {name} is {'closed' if s['closed'] else s['status']}")
         t = now()
-        self.update_row("session", name, {"status": status, "updated_at": t})
+        self.update_row("session", name, {"status": status, "ended_at": t})
         role = s["role"]
         self.log(f"session {status}", name=name, role=role, cycle=s["cycle"])
         if role == "worker":
@@ -412,21 +419,65 @@ class MSM:
         self.get_row("session", name)
         status = data.pop("status", None)
         if data:
-            data["updated_at"] = now()
             self.update_row("session", name, data)
         if status is not None:
             return self.session_status(name, status)
         return to_dict(self.get_row("session", name))
 
-    def session_remove(self, name):
+    def session_keep(self, name, cost_usd=None, credits=None, agent_log=None):
+        """Before closing (H1, H2): record a session's costs and, if given, its agent
+        log, while its files still exist. A kept log is never replaced by none, so a
+        rerun after a crash (the files gone) keeps it."""
         self.check_caller()
         s = self.get_row("session", name)
+        if s["closed"]:
+            return
+        fields = {"cost_usd": cost_usd, "credits": credits}
+        if agent_log is not None:
+            fields["agent_log"] = agent_log
+        self.update_row("session", name, fields)
+
+    def session_close(self, name, cancelled=False):
+        """Close a session (H1): its record stays, as history. An active session
+        becomes expired, or cancelled (H6); a Worker's active task returns to waiting
+        (R68). Closing a closed session changes nothing (H2). sessions.close keeps its
+        costs and log first and removes its files before this."""
+        self.check_caller()
+        s = self.get_row("session", name)
+        if s["closed"]:
+            return to_dict(s)
+        fields = {"closed": 1}
+        if cancelled:
+            if s["role"] != "operator":
+                raise MSMError(EPERM, "only operator sessions can be cancelled")
+            fields.update(status="cancelled", ended_at=now())   # R353: when it was cancelled
+        elif s["status"] == "active":
+            fields.update(status="expired", ended_at=now())
         if self.db.execute("UPDATE tasks SET status = 'waiting', session = NULL, started_at = NULL "
                            "WHERE session = ? AND status = 'active'", (name,)).rowcount:
             self.log("task returned", worker=name)
+        self.update_row("session", name, fields)
+        self.log("session close", name=name, role=s["role"], cycle=s["cycle"],
+                 status=fields.get("status", s["status"]))
+        return to_dict(self.get_row("session", name))
+
+    def session_remove(self, name):
+        """Delete a closed session's record (H10): the operator's, in person or through
+        an operator session (R94, R107)."""
+        self.check_caller()
+        if self.caller is not None and self.caller_session()["role"] != "operator":
+            raise MSMError(EPERM, "only the operator can remove a session's record")
+        s = self.get_row("session", name)
+        if not s["closed"]:
+            raise MSMError(EPERM, f"session {name} is open: close it first")
         self.db.execute("DELETE FROM sessions WHERE name = ?", (name,))
         self.log("session remove", name=name, role=s["role"], cycle=s["cycle"])
         return {"removed": name}
+
+    def session_discard(self, name):
+        """Delete the record of a session whose creation failed (R131): it never ran,
+        so it leaves no history."""
+        self.db.execute("DELETE FROM sessions WHERE name = ?", (name,))
 
     # --- tasks -------------------------------------------------------------
     def task_update(self, task, data):
@@ -618,9 +669,12 @@ class MSM:
         sql = f"SELECT * FROM {spec['table']}"
         if where:
             sql += " WHERE " + " AND ".join(where)
-        order = {"tasks": "cycle, seq", "sessions": "created_at"}.get(spec["table"], spec["key"])
+        order = {"tasks": "cycle, seq", "sessions": "started_at"}.get(spec["table"], spec["key"])
         sql += f" ORDER BY {order}"
-        return [to_dict(r) for r in self.db.execute(sql, args)]
+        rows = [to_dict(r) for r in self.db.execute(sql, args)]
+        for r in rows:  # a kept agent log (H5) is read with `session get`, not listed
+            r.pop("agent_log", None)
+        return rows
 
 
 def db_path():
@@ -629,24 +683,15 @@ def db_path():
     return os.path.join(root, os.environ.get("MSM_DB") or os.path.join(".10km", "loop.db"))
 
 
-def migrate(db):
-    """Upgrade an existing database to SCHEMA_VERSION. Safe to repeat."""
+def check_version(db):
+    """H9: refuse a database an older 10km created. There is no migration."""
     if not db.execute("SELECT name FROM sqlite_master WHERE name = 'loop'").fetchone():
         return
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version >= SCHEMA_VERSION:
-        return
-    session_cols = {r[1] for r in db.execute("PRAGMA table_info(sessions)")}
-    if "pid" in session_cols:
-        db.execute("ALTER TABLE sessions RENAME COLUMN pid TO handle")
-        # Old values are bare pids; without a start time the launcher can't tell
-        # whether they are alive, so only the time-out applies to them.
-        db.execute("UPDATE sessions SET handle = 'process:' || handle || ':' "
-                   "WHERE handle IS NOT NULL")
-    loop_cols = {r[1] for r in db.execute("PRAGMA table_info(loop)")}
-    if "empty_cycles" not in loop_cols:
-        db.execute("ALTER TABLE loop ADD COLUMN empty_cycles INTEGER NOT NULL DEFAULT 0")
-    db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    if version < SCHEMA_VERSION:
+        raise MSMError(EPERM, f"the database is version {version}, from an older 10km; this "
+                              f"10km needs version {SCHEMA_VERSION}. Use the 10km it was "
+                              "created with.")
 
 
 def connect(path=None, create=False):
@@ -676,7 +721,7 @@ def transaction(path=None, create=False, caller=None):
     m = None
     try:
         db.execute("BEGIN IMMEDIATE")
-        migrate(db)
+        check_version(db)
         m = MSM(db, caller if caller is not None else os.environ.get("LOOP_SESSION"))
         try:
             yield m

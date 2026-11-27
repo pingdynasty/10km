@@ -148,7 +148,8 @@ class ScenarioCase(ScriptCase):
         return bool(task and task["session"] and task["branch"] == task["session"])
 
     def sessions(self, role=None):
-        return [s for s in self.read("session") if role is None or s["role"] == role]
+        """The open sessions (closed ones are history, H7)."""
+        return [s for s in self.read("session", {"closed": False}) if role is None or s["role"] == role]
 
     def active(self, role=None):
         return [s for s in self.sessions(role) if s["status"] == "active"]

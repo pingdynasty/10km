@@ -129,7 +129,7 @@ class TestReadTools(ReadCase):
     def test_session_worktrees_and_commits_through_the_server(self):  # M84 M85 M110 M111
         c = self.start("sessions")
         names = [t["name"] for t in c.result("tools/list")["tools"]]
-        self.assertEqual(names.index("sessions.worktrees"), names.index("sessions.get") + 1)
+        self.assertEqual(names.index("sessions.worktrees"), names.index("sessions.search") + 1)
         result = c.tool("sessions.worktrees", {"name": sessionfixtures.ACTIVE, "max_commits": 1})
         proj = result["structuredContent"]["repos"][1]
         self.assertEqual((proj["repo"], proj["main_branch"], proj["ahead"], proj["behind"],
@@ -152,7 +152,7 @@ class TestReadTools(ReadCase):
         self.assertIn("agent exited 3", oneshot["content"][0]["text"])
         cancelled = c.tool("sessions.get", {"name": sessionfixtures.CANCELLED})["structuredContent"]
         self.assertEqual((cancelled["cancelled"], cancelled["exit_code"], cancelled["branches"][0]["subject"]),
-                         (True, 143, "Add d"))
+                         (True, None, "Add d"))   # M110: null once closed
 
     def test_unknown_ids_are_tool_errors(self):  # M46
         c = self.start("basic")

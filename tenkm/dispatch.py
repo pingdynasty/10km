@@ -59,7 +59,7 @@ class Pass:
         for s in active:
             if s["role"] == "operator":
                 continue
-            age = (self.now - parse_time(s["created_at"])).total_seconds()
+            age = (self.now - parse_time(s["started_at"])).total_seconds()
             handle = s.get("handle")
             launcher = launchers.for_handle(handle) if handle else None
             if age > self.cfg.timeout(s["role"]):
@@ -100,7 +100,7 @@ class Pass:
         log(f"escalated {s['name']}: agent may still be running")
 
     def expire(self, name, why):
-        """Mark a session expired, unless it finished or was removed meanwhile."""
+        """Mark a session expired, unless it finished or was closed meanwhile."""
         with msm.transaction(self.cfg.db) as m:
             row = m.one("SELECT status FROM sessions WHERE name = ?", name)
             if row is None or row["status"] != "active":
@@ -114,7 +114,7 @@ class Pass:
         operator session whose launched agent has exited (M77). Never raises."""
         try:
             with msm.transaction(self.cfg.db) as m:
-                done = [s for s in m.list("session")
+                done = [s for s in m.list("session", '{"closed": false}')
                         if (s["role"] == "operator" and s.get("handle"))
                         or (s["status"] != "active" and s["role"] != "operator")]
             seen = usage.recorded(self.cfg)
@@ -170,7 +170,7 @@ class Pass:
                 f.write(self.prompt(role, session))
         except (OSError, ValueError) as e:
             log(f"launch {role} failed: prompt not written: {e}")
-            sessions.remove(self.cfg, name)
+            sessions.close(self.cfg, name)
             return False
         first_message = (f"You are the 10km {role} session {name}. Your worktrees are in "
                          f"{directory}. Read your instructions in {prompt_file} and follow them.")
@@ -184,7 +184,7 @@ class Pass:
                                           os.path.join(directory, "agent.log"))
         except Exception as e:  # a launcher failure must not stop the pass
             log(f"launch {role} failed: {e}")
-            sessions.remove(self.cfg, name)
+            sessions.close(self.cfg, name)
             return False
         with msm.transaction(self.cfg.db) as m:
             m.session_update(name, {"handle": handle})

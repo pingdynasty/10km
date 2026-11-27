@@ -397,8 +397,8 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
         ("sessions.cancel", _obj({"name": S}, ("name",)),
          session_command("sessions.cancel", "cancel"),
          "Cancel an operator session: runs `10km session cancel <name>`, which stops its "
-         "agent and removes its worktrees, directory and record, so the Curator never sees it "
-         "and its work won't be merged. Its branches are kept (stdout names each with its "
+         "agent and closes the session as cancelled: its worktrees and directory are removed, "
+         "so the Curator never sees it and its work won't be merged; its record stays. Its branches are kept (stdout names each with its "
          "last commit). Uncommitted changes are lost. This can't be undone."),
         ("sessions.done", _obj({"name": S}, ("name",)), session_command("sessions.done", "done"),
          "Mark a session done: runs `10km session done <name>`, handing its committed work to "

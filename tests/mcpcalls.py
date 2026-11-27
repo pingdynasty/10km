@@ -23,7 +23,7 @@ import sessionfixtures
 
 READ_TOOLS = (
     "loop.live", "loop.changes", "loop.schema", "cycles.list", "cycles.get", "tasks.get",
-    "issues.list", "issues.get", "audits.list", "audits.get", "sessions.get", "sessions.worktrees",
+    "issues.list", "issues.get", "audits.list", "audits.get", "sessions.get", "sessions.search", "sessions.worktrees",
     "sessions.log", "sessions.terminal_read",
     "sessions.timeline", "metrics.buckets", "docs.get", "repos.status", "status.report",
     "metrics.report",
@@ -39,6 +39,7 @@ MTV_LIMITS = (
                      "offset": 0, "limit": 50}),
     ("audits.list", {"limit": 500}),
     ("sessions.timeline", {"from": 0, "limit": 3000}),
+    ("sessions.search", {"offset": 0, "limit": 50}),   # mtv 0.2's Sessions page
     ("metrics.buckets", {"by": "cycle"}),
     ("metrics.buckets", {"by": "hour"}),
     ("metrics.buckets", {"by": "day", "from": 0}),

@@ -13,6 +13,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402,F401  (test config, no caller env: tests/testenv.py)
+from tenkm import msm  # noqa: E402
 
 MSM = os.path.join(os.path.dirname(__file__), "..", "bin", "msm")
 
@@ -67,9 +68,9 @@ class MsmCase(unittest.TestCase):
         self.ok("session", "done", cur)
         return c
 
-    def backdate(self, table, where=""):
+    def backdate(self, table, where="", column="updated_at"):
         db = sqlite3.connect(self.db)
-        db.execute(f"UPDATE {table} SET updated_at = '2000-01-01T00:00:00Z' {where}")
+        db.execute(f"UPDATE {table} SET {column} = '2000-01-01T00:00:00Z' {where}")
         db.commit()
         db.close()
 
@@ -227,13 +228,12 @@ class TestLoopRecord(MsmCase):
                          {k: before[k] for k in ("phase", "stopped", "current_cycle",
                                                  "last_audit")})
 
-    def test_status_changes_update_updated_at(self):  # R77
+    def test_status_changes_set_updated_at_and_ended_at(self):  # R77 R353
         name = self.ok("session", "create", "operator", "mars")["name"]
         self.backdate("loop")
-        self.backdate("sessions")
         self.assertNotEqual(self.ok("loop", "start")["updated_at"], "2000-01-01T00:00:00Z")
-        self.assertNotEqual(self.ok("session", "done", name)["updated_at"],
-                            "2000-01-01T00:00:00Z")
+        self.assertIsNone(self.ok("session", "get", name)["ended_at"])          # H4
+        self.assertIsNotNone(self.ok("session", "done", name)["ended_at"])
 
 
 class TestSessions(MsmCase):
@@ -288,12 +288,14 @@ class TestWorkerSideEffects(MsmCase):
             self.assertEqual(t["status"], status)
             self.assertIsNotNone(t["done_at"])
 
-    def test_removing_an_active_worker_returns_its_task(self):  # R68
+    def test_closing_an_active_worker_returns_its_task(self):  # R68 H1
         w = self.ok("session", "create", "worker")["name"]
-        self.ok("session", "remove", w)
+        with msm.transaction(self.db, caller="") as m:
+            m.session_close(w)
         t = [t for t in self.ok("task", "list") if t["shortname"] == "a"][0]
         self.assertEqual((t["status"], t["session"], t["started_at"]), ("waiting", None, None))
-        self.fails(3, "session", "get", w)
+        s = self.ok("session", "get", w)
+        self.assertEqual((s["status"], s["closed"]), ("expired", True))
 
 
 class TestCycles(MsmCase):
@@ -432,7 +434,8 @@ class TestResults(MsmCase):
             "loop": (self.loop(), "current_cycle last_audit empty_cycles phase stopped reason "
                                   "updated_at"),
             "session": (self.ok("session", "get", planner),
-                        "name role status handle working_directory created_at updated_at"),
+                        "name role cycle status handle working_directory started_at ended_at closed "
+                        "cost_usd credits agent_log"),
             "cycle": (cycle, "id status planner_session planned_at headline report "
                              "curator_session curated_at"),
             "task": (cycle["tasks"][0], "id cycle shortname instructions branch session report "

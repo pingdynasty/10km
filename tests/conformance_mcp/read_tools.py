@@ -10,7 +10,8 @@ LIMITS = R + "test_limits_are_honoured_through_the_server"
 MAP = {
     "M41": [GOLDEN, D + "TestGolden.test_golden_tools_cover_spec_reads", WIRE],
     "M42": [D + "TestToolDefinitions.test_defaults", LIMITS],
-    "M112": [D + "TestToolDefinitions.test_caps", D + "TestSessionWorktrees.test_limits"],
+    "M112": [D + "TestToolDefinitions.test_caps", D + "TestSessionWorktrees.test_limits",
+             D + "TestSessionSearch.test_paging"],
     "M43": [GOLDEN, WIRE],
     "M44": [GOLDEN, WIRE],
     "M45": [GOLDEN, D + "TestToolDefinitions.test_defaults", LIMITS],
@@ -35,5 +36,10 @@ MAP = {
 }
 MAP["M50"] = [GOLDEN, D + "TestDataRules.test_sessions_from_usage",
               D + "TestOperatorCommits.test_removed_operator_session_has_its_trailer_commits",
-              "tests/test_opsessions.py:TestKind.test_kind_only_for_operator_sessions"]
+              D + "TestSessionOutcome.test_cancelled_session"]
+MAP["M113"] = [D + "TestSessionSearch.test_open_and_closed_newest_first_with_totals",
+               D + "TestSessionSearch.test_filters", D + "TestSessionSearch.test_paging",
+               "tests/test_mcp_read.py:TestReadTools.test_every_read_tool_conforms_on_every_fixture"]
+MAP["M43"] = MAP["M43"] + [D + "TestSessionSearch.test_open_sessions_only_in_loop_live"]
+MAP["M51"] = MAP["M51"] + [D + "TestSessionSearch.test_a_closed_sessions_kept_log"]
 PENDING = set()

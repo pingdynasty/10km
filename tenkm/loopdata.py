@@ -41,18 +41,20 @@ MAX_FILES = 5000              # largest sessions.worktrees max_files
 MAX_TERMINAL = 1 << 20        # largest sessions.terminal_read max_bytes (1 MB: the console's replay)
 TERMINAL_DEFAULT = 8192       # M97: sessions.terminal_read's default max_bytes (about 11 KB of base64, M57)
 OPERATOR_PREFIX = 'operator-'  # msm's operator session names: operator-<user>-<suffix>
-# loop.db PRAGMA user_version values understood (mtv 0.1's SCHEMA_VERSIONS).
-SCHEMA_VERSIONS = (1, 2)
+# loop.db PRAGMA user_version values understood: closed sessions (H9).
+SCHEMA_VERSIONS = (3,)
+# A session's fields in tool output: its loop.db row without agent_log (H1).
+SESSION_COLS = ('name, role, cycle, status, handle, working_directory, started_at, ended_at, closed, '
+                'cost_usd, credits')
+MAX_SEARCH = 1000             # largest sessions.search limit (M112)
+SEARCH_DEFAULT = 50
 DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
 # M73: mtv 0.1's page rule (static/index.html), /^Imported from project history/i; JS's
 # non-unicode /i never matches non-ASCII to ASCII, hence re.A.
 IMPORTED_HEADLINE = re.compile(r'Imported from project history', re.I | re.A)
 BUCKETS = ('cycle', 'hour', 'day', 'month')
 KINDS = ('one_shot', 'interactive')   # M85: operator session kinds
-MAX_RECORD = 64 * 1024        # largest agent.json, terminal.json or cancelled record read (M110, M111)
-MAX_FIELD = 1000              # longest string kept from a cancelled record (M111)
-MAX_BRANCHES = 100            # most branches kept from a cancelled record (M111)
-SESSION_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
+MAX_RECORD = 64 * 1024        # largest agent.json or terminal.json read (M110)
 TENKM = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bin', '10km')
 
 
@@ -130,10 +132,6 @@ def _int(v):
     return v if isinstance(v, int) and not isinstance(v, bool) else None
 
 
-def _str(v, limit=MAX_FIELD):
-    return v[:limit] if isinstance(v, str) else None
-
-
 def exit_code(s):
     """M110: an operator session's agent's last exit code, from its directory: terminal.json's
     code for an interactive session, agent.json's for a one-shot one; None while the agent
@@ -145,17 +143,9 @@ def exit_code(s):
     return _int(_json_file(os.path.join(wd, status)).get('code')) if status else None
 
 
-def with_kind(got, recorded=None):
-    """M85: sessions.get adds `kind` to an operator session: one_shot (or, later,
-    interactive) as its directory records it while it exists, else as its usage line
-    recorded it, else null (a session started without --detach). Other roles: unchanged."""
-    s = got['session']
-    role = s['role'] if s else next((u['role'] for u in got['usage'] if u['role']), None)
-    if role != 'operator':
-        return got
-    kind = read_kind(s['working_directory']) if s and s.get('working_directory') else None
-    got['kind'] = kind or recorded
-    return got
+def _user(name):
+    """The user of an operator session, from its msm name operator-<user>-<suffix>."""
+    return name[len(OPERATOR_PREFIX):].rsplit('-', 1)[0] if name.startswith(OPERATOR_PREFIX) else None
 
 
 class Usage:
@@ -271,8 +261,9 @@ class LoopData:
         self.cfg = None  # tenkm Config (operator sessions' repos and main branches); see config
 
     # ------------------------------------------------------------ database
-    def connect(self):
-        """A read-only connection to loop.db (M35), or LoopUnavailable saying why (M36, M76)."""
+    def connect(self, any_version=False):
+        """A read-only connection to loop.db (M35), or LoopUnavailable saying why (M36, M76),
+        including for a database of another schema version (H9; loop.schema reads any)."""
         if not os.path.exists(self.db):
             raise LoopUnavailable(f'No loop database at {self.db}: has this loop run?')
         con = None
@@ -294,6 +285,13 @@ class LoopData:
                 raise LoopUnavailable(f'{self.db} has no loop table: is this a 10km loop?')
             raise LoopUnavailable(f"Can't read loop.db: {e}")
         con.row_factory = sqlite3.Row
+        if not any_version:
+            v = con.execute('pragma user_version').fetchone()[0]
+            if v not in SCHEMA_VERSIONS:
+                con.close()
+                raise LoopUnavailable(f'{self.db} is schema version {v}; this 10km reads version '
+                                      f'{SCHEMA_VERSIONS[-1]}. Read the loop with the 10km and mtv it '
+                                      'was created with.')
         return con
 
     def q(self, sql, a=()):
@@ -311,7 +309,7 @@ class LoopData:
 
     def schema(self):
         """(user_version, supported, missing columns per table), as mtv 0.1 (M44)."""
-        con = self.connect()
+        con = self.connect(any_version=True)
         try:
             v = con.execute('pragma user_version').fetchone()[0]
             want = {
@@ -358,22 +356,31 @@ class LoopData:
             return out
 
     # ------------------------------------------------------------ views
+    @staticmethod
+    def _row(s):
+        """A session row as tools return it: closed as a boolean, alive for active ones."""
+        if s is None:
+            return None
+        s['closed'] = bool(s.get('closed'))
+        s['alive'] = alive(s.get('handle'), s.get('working_directory')) if s['status'] == 'active' else None
+        return s
+
     def _sessions(self):
-        rows = self.q('select * from sessions')
-        for s in rows:
-            s['alive'] = alive(s.get('handle'), s.get('working_directory')) if s['status'] == 'active' else None
-        return rows
+        """The open sessions (H7): closed ones are history, read with sessions.search."""
+        return [self._row(s) for s in self.q(f'select {SESSION_COLS} from sessions where closed = 0 '
+                                             'order by started_at')]
 
     def last_session_at(self, sessions):
         """When a session last ended, from loop.db and usage.jsonl (None if never)."""
-        ends = [r['t'] for r in self.usage.rows if r['t']] + [ts(s['updated_at']) for s in sessions]
+        last = (self.q1('select max(ended_at) t from sessions') or {}).get('t')
+        ends = [r['t'] for r in self.usage.rows if r['t']] + [ts(last)]
         ends = [e for e in ends if e]
         return max(ends) if ends else None
 
     def first_session_at(self, sessions):
         """When the loop's first session started, from usage.jsonl and loop.db (None if none)."""
-        starts = [r['t'] - (r['duration_ms'] or 0) / 1000 for r in self.usage.rows if r['t']]
-        starts += [ts(s['created_at']) for s in sessions if s.get('created_at')]
+        first = (self.q1('select min(started_at) t from sessions') or {}).get('t')
+        starts = [r['t'] - (r['duration_ms'] or 0) / 1000 for r in self.usage.rows if r['t']] + [ts(first)]
         starts = [t for t in starts if t]
         return min(starts) if starts else None
 
@@ -509,46 +516,84 @@ class LoopData:
         return self.q1('select * from audits where id = ?', (id_,))
 
     def session(self, name):
-        """One session, from loop.db, usage.jsonl and tasks (M50, M71); None if unknown."""
+        """One session, open or closed, from loop.db, with its usage records and task
+        (M50); None if unknown."""
         self.usage.refresh()
-        s = self.q1('select * from sessions where name = ?', (name,))
-        if s and s['status'] == 'active':
-            s['alive'] = alive(s.get('handle'), s.get('working_directory'))
+        s = self._row(self.q1(f'select {SESSION_COLS} from sessions where name = ?', (name,)))
         us = self.usage.by_session.get(name, [])
         t = self.q1(f'select {TASK_SHORT} from tasks where session = ?', (name,))
-        if not s and not us and not t and not name.startswith(OPERATOR_PREFIX):
-            return None
-        out = self.operator_fields({'session': s, 'usage': us, 'task': t, 'name': name})
-        if out is None:
-            return None
-        cancel = out.pop('_cancelled', None)
-        out = with_kind(out, self.usage.kinds.get(name) or (cancel or {}).get('kind'))
-        if cancel is not None and 'kind' not in out:   # cancelled without a usage line (no agent)
-            out['kind'] = cancel['kind']
-        if 'kind' in out:   # an operator session (M85): M110's exit_code, M111's cancelled
-            out['exit_code'] = exit_code(s) if cancel is None else cancel['exit_code']
-            out['cancelled'] = cancel is not None
-            if cancel is not None:
-                out.update((k, cancel[k]) for k in ('cancelled_at', 'user', 'branches'))
+        out = {'session': s, 'usage': us, 'task': t, 'name': name}
+        if s is None:
+            # M71: a session whose record the operator removed (H10) still appears from
+            # usage.jsonl, its task and, for an operator session, its trailers (M85).
+            operator = name.startswith(OPERATOR_PREFIX) or any(u.get('role') == 'operator' for u in us)
+            commits = self.trailer_commits(name) if operator else []
+            if not us and not t and not commits:
+                return None
+            if operator:
+                out.update(kind=self.usage.kinds.get(name), exit_code=None, cancelled=False, commits=commits)
+            return out
+        if s['role'] != 'operator':
+            return out
+        # M85: kind as its directory records it while open, else as its usage line did.
+        kind = read_kind(s['working_directory']) if not s['closed'] and s.get('working_directory') else None
+        out['kind'] = kind or self.usage.kinds.get(name)
+        out['exit_code'] = None if s['closed'] else exit_code(s)       # M110
+        out['cancelled'] = s['status'] == 'cancelled'                  # H6
+        if s['closed']:
+            out['commits'] = self.trailer_commits(name)
+        if out['cancelled']:
+            out.update(cancelled_at=s['ended_at'], user=_user(name), branches=self.kept_branches(name))
         return out
 
-    def cancelled(self, name):
-        """M111: the record `10km session cancel` left of a cancelled session, checked
-        (it is the loop's, untrusted): {kind, exit_code, cancelled_at, user, branches}, or None."""
-        if not SESSION_NAME.fullmatch(name or ''):
-            return None
-        r = _json_file(os.path.join(self.dot, 'cancelled', name + '.json'))
-        if r.get('name') != name or not isinstance(r.get('cancelled_at'), str):
-            return None
-        branches = []
-        for b in r.get('branches') if isinstance(r.get('branches'), list) else ():
-            if isinstance(b, dict) and isinstance(b.get('repo'), str) and isinstance(b.get('branch'), str):
-                branches.append({'repo': _str(b['repo']), 'branch': _str(b['branch']),
-                                 'sha': _str(b.get('sha')) or None, 'subject': _str(b.get('subject')),
-                                 'time': _int(b.get('time'))})
-        return {'kind': r.get('kind') if r.get('kind') in KINDS else None, 'exit_code': _int(r.get('exit_code')),
-                'cancelled_at': _str(r['cancelled_at'], 64), 'user': _str(r.get('user')),
-                'branches': branches[:MAX_BRANCHES]}
+    def kept_branches(self, name):
+        """A cancelled session's branches, kept in the central repos (M81):
+        [{repo, branch, sha, subject, time}] for each repo where the branch exists."""
+        out = []
+        cfg = self.config
+        for repo in cfg.repos():
+            path = cfg.repo_path(repo)
+            line = (_gitout(path, 'log', '-1', '--format=%H%x1f%ct%x1f%s', f'refs/heads/{name}', '--')
+                    or '').strip() if os.path.isdir(path) else ''
+            if line:
+                sha, ct, subject = (line.split('\x1f', 2) + ['', ''])[:3]
+                out.append({'repo': repo, 'branch': name, 'sha': sha, 'subject': subject,
+                            'time': int(ct) if ct.isdigit() else None})
+        return out
+
+    def search(self, a):
+        """sessions.search (H7): open and closed sessions, newest first, filtered by
+        role, cycle, status, closed, started_at in [from, to] (epoch seconds) and q
+        (substring of the name); one page, with cost and credits summed over every
+        matching session, kept apart (M69)."""
+        where, args = [], []
+        for k in ('role', 'status'):
+            if a.get(k) not in (None, 'all'):
+                where.append(f'{k} = ?')
+                args.append(a[k])
+        if a.get('cycle') is not None:
+            where.append('cycle = ?')
+            args.append(a['cycle'])
+        if a.get('closed') is not None:
+            where.append('closed = ?')
+            args.append(1 if a['closed'] else 0)
+        if a.get('q'):
+            where.append("instr(lower(name), lower(?)) > 0")
+            args.append(a['q'])
+        w = (' where ' + ' and '.join(where)) if where else ''
+        rows = self.q(f'select {SESSION_COLS} from sessions{w} order by started_at desc, name', args)
+        fr, to = a.get('from'), a.get('to')
+        if fr is not None or to is not None:
+            rows = [r for r in rows if (t := ts(r['started_at'])) is not None
+                    and (fr is None or t >= fr) and (to is None or t <= to)]
+        off = max(0, a.get('offset') or 0)
+        limit = min(MAX_SEARCH, max(1, SEARCH_DEFAULT if a.get('limit') is None else a['limit']))
+        costs = [r['cost_usd'] for r in rows if r['cost_usd'] is not None]
+        credits = [r['credits'] for r in rows if r['credits'] is not None]
+        return {'total': len(rows), 'offset': off,
+                'rows': [self._row(r) for r in rows[off:off + limit]],
+                'totals': {'cost_usd': round(sum(costs), 4) if costs else None,
+                           'credits': round(sum(credits), 2) if credits else None}}
 
     # ------------------------------------------------------------ operator sessions
     @property
@@ -558,26 +603,6 @@ class LoopData:
             from .config import Config
             self.cfg = Config(LOOP_ROOT=self.root)
         return self.cfg
-
-    def operator_fields(self, out):
-        """sessions.get's additions for operator sessions (M85), on session()'s result:
-        `commits` once the session has been removed from loop.db. A removed session
-        is an operator session when its usage records say so, or by its msm name
-        (operator-<user>-<suffix>); one known only from its trailers is found too.
-        None when nothing knows the session."""
-        s, name = out['session'], out['name']
-        if s is not None:
-            return out
-        if not (any(u.get('role') == 'operator' for u in out['usage']) or name.startswith(OPERATOR_PREFIX)):
-            return out
-        commits = self.trailer_commits(name)
-        cancel = self.cancelled(name)   # M111
-        if not commits and not out['usage'] and not out['task'] and cancel is None:
-            return None
-        out['commits'] = commits
-        if cancel is not None:
-            out['_cancelled'] = cancel
-        return out
 
     def trailer_commits(self, name):
         """M85: the commits on each repo's main branch whose Loop-Session trailer names
@@ -745,9 +770,9 @@ class LoopData:
             st = r['t'] - (r['duration_ms'] or 0) / 1000
             e['s'] = st if e['s'] is None else min(e['s'], st)
             e['e'] = r['t'] if e['e'] is None else max(e['e'], r['t'])
-        for x in self.q('select name, role, cycle, status, created_at, updated_at from sessions'):
+        for x in self.q('select name, role, cycle, status, started_at, ended_at from sessions'):
             e = span(x['name'], x['role'], x['cycle'], None)
-            c, u = ts(x['created_at']), ts(x['updated_at'])
+            c, u = ts(x['started_at']), ts(x['ended_at'])
             if c:
                 e['s'] = c if e['s'] is None else min(e['s'], c)
             if x['status'] == 'active':
@@ -812,18 +837,28 @@ class LoopData:
                 'alive': live, 'code': code}
 
     def agent_log(self, name, tail=65536):
-        """The end of a session's agent.log, parsed (M51, M75): at most `tail` bytes read."""
+        """The end of a session's agent.log, parsed (M51, M75): at most `tail` bytes read.
+        Once the session is closed, the log its record kept (H5), if any."""
         if not re.fullmatch(r'[A-Za-z0-9._-]+', name or ''):
             return {'exists': False, 'events': []}
         p = os.path.join(self.root, name, 'agent.log')
-        if not os.path.exists(p):
-            return {'exists': False, 'events': []}
-        size = os.path.getsize(p)
-        with open(p, 'rb') as f:
+        if os.path.exists(p):
+            size = os.path.getsize(p)
+            with open(p, 'rb') as f:
+                if size > tail:
+                    f.seek(size - tail)
+                    f.readline()
+                raw = f.read().decode('utf-8', 'replace')
+        else:
+            kept = (self.q1('select agent_log from sessions where name = ? and closed = 1', (name,))
+                    or {}).get('agent_log')
+            if kept is None:
+                return {'exists': False, 'events': []}
+            data = kept.encode('utf-8')
+            size = len(data)
+            raw = data[-tail:].decode('utf-8', 'replace')
             if size > tail:
-                f.seek(size - tail)
-                f.readline()
-            raw = f.read().decode('utf-8', 'replace')
+                raw = raw.split('\n', 1)[1] if '\n' in raw else ''
         out = []
         for line in raw.splitlines()[-2000:]:
             try:
@@ -902,7 +937,7 @@ def _arr(items):
 LOOP_ROW = _obj({'id': I, 'current_cycle': I, 'last_audit': I, 'empty_cycles': I, 'phase': S,
                  'stopped': I, 'reason': S0, 'updated_at': S})
 SESSION_ROW = {'name': S, 'role': S, 'cycle': I0, 'status': S, 'handle': S0, 'working_directory': S0,
-               'created_at': S, 'updated_at': S, 'alive': B0}
+               'started_at': S, 'ended_at': S0, 'closed': B, 'cost_usd': N0, 'credits': N0, 'alive': B0}
 CYCLE_SHORT_P = {'id': I, 'status': S, 'planner_session': S0, 'planned_at': S, 'headline': S0,
                  'curator_session': S0, 'curated_at': S0}
 TASK_SHORT_P = {'id': S, 'seq': I, 'cycle': I, 'shortname': S, 'branch': S, 'session': S0, 'status': S,
@@ -952,10 +987,13 @@ OUT = {
                           'kind': {'type': ['string', 'null'], 'enum': [*KINDS, None]},
                           'commits': _arr(_obj({'repo': S, 'sha': S, 'subject': S, 'time': I0},
                                                ('repo', 'sha', 'subject', 'time'))),
-                          'exit_code': I0, 'cancelled': B, 'cancelled_at': S, 'user': S0,
+                          'exit_code': I0, 'cancelled': B, 'cancelled_at': S0, 'user': S0,
                           'branches': _arr(_obj({'repo': S, 'branch': S, 'sha': S0, 'subject': S0,
                                                  'time': I0}, ('repo', 'branch', 'sha', 'subject', 'time')))},
                          ('name', 'session', 'usage', 'task')),
+    'sessions.search': _obj({'total': I, 'offset': I, 'rows': _arr(_obj(SESSION_ROW, ('name', 'status', 'closed'))),
+                             'totals': _obj({'cost_usd': N0, 'credits': N0}, ('cost_usd', 'credits'))},
+                            ('total', 'offset', 'rows', 'totals')),
     'sessions.worktrees': _obj({'name': S, 'working_directory': S, 'repos': _arr(_obj({
         'repo': S, 'path': S, 'branch': S0, 'head': S0, 'main_branch': S, 'main_commit': S0,
         'commits': _arr(_obj({'sha': S, 'subject': S, 'time': I0}, ('sha', 'subject', 'time'))),
@@ -1015,6 +1053,13 @@ IN = {
     'audits.list': _in({'limit': {'type': 'integer'}}),
     'audits.get': _in({'id': ID_I}, ('id',)),
     'sessions.get': _in({'name': ID_S}, ('name',)),
+    'sessions.search': _in({'role': {'type': 'string', 'enum': ['planner', 'worker', 'curator', 'auditor',
+                                                                 'operator', 'all']},
+                            'cycle': {'type': 'integer'},
+                            'status': {'type': 'string', 'enum': ['active', 'done', 'expired', 'cancelled',
+                                                                   'all']},
+                            'closed': {'type': 'boolean'}, 'from': {'type': 'number'},
+                            'to': {'type': 'number'}, 'q': S, **PAGE_P}),
     'sessions.worktrees': _in({'name': ID_S, 'max_commits': {'type': 'integer'},
                                'max_files': {'type': 'integer'}}, ('name',)),
     'sessions.log': _in({'name': ID_S, 'tail_bytes': {'type': 'integer'}}, ('name',)),
@@ -1044,22 +1089,28 @@ DESCRIPTIONS = {
     'issues.get': 'One issue (escalation or backlog item) with its description and resolution.',
     'audits.list': 'The latest audits, newest first, with the start of each summary. Default limit=20.',
     'audits.get': 'One audit with its full summary.',
-    'sessions.get': 'One session: its loop.db record (with alive: true, false or null when unknown), its '
-                    'usage records and its task. Includes sessions known only from usage.jsonl. An '
-                    'operator session also has kind: one_shot, interactive, or null (no agent run '
-                    'through the launcher); exit_code: its agent\'s last exit code (null while it runs, '
-                    'before it has run, or when unknown); cancelled: true if it was ended with '
-                    '`10km session cancel`, then with cancelled_at, user and branches (each repo\'s kept '
-                    'branch and its last commit: the unmerged work); once removed from loop.db, also '
-                    'commits: the commits on each repo\'s main branch whose Loop-Session trailer names it.',
+    'sessions.get': 'One session, open or closed: its loop.db record (with alive: true, false or null when '
+                    'unknown; closed: true once it is history, with its cost_usd and credits), its usage '
+                    'records and its task. An operator session also has kind: one_shot, interactive, or '
+                    'null (no agent run through the launcher); exit_code: its agent\'s last exit code (null '
+                    'while it runs, before it has run, once closed, or when unknown); cancelled: true if '
+                    'it was ended with `10km session cancel` (status cancelled), then with cancelled_at, '
+                    'user and branches (each repo\'s kept branch and its last commit: the unmerged work); '
+                    'once closed, also commits: the commits on each repo\'s main branch whose '
+                    'Loop-Session trailer names it.',
+    'sessions.search': 'Sessions, open and closed (the loop\'s history), newest first, filtered by role, '
+                       'cycle, status, closed, from/to (epoch seconds of started_at) and q (case-insensitive '
+                       'substring of the name); one page (defaults: offset=0, limit=50, max 1000), with '
+                       'totals: cost_usd and credits summed over every matching session, kept apart.',
     'sessions.worktrees': "A session's worktree of each repo: path, branch, the main branch and its commit, "
                           'the commits on the branch not on main (newest first, at most max_commits, '
                           'default 50; ahead counts them all), how many commits on main the branch lacks '
                           '(behind), uncommitted files as `git status --porcelain` lists them (at most '
                           'max_files, default 200) and a diffstat of the committed changes since the merge '
                           'base. Read-only.',
-    'sessions.log': "The end of a session's agent.log, parsed into events (text, say, tool, result). "
-                    'Default tail_bytes=65536 (max 2000000).',
+    'sessions.log': "The end of a session's agent.log, parsed into events (text, say, tool, result); once "
+                    'closed, the log its record kept (HISTORY_LOGS=on), if any. Default tail_bytes=65536 '
+                    '(max 2000000).',
     'sessions.terminal_read': "An interactive operator session's terminal output (terminal.log, raw bytes as "
                               'the agent wrote them): at most max_bytes (default 8192, max 1048576) from '
                               'offset (default 0), base64 in data, exactly the bytes after offset; offset: '
@@ -1127,6 +1178,7 @@ def _handlers(d):
         'audits.list': lambda a: {'rows': d.audits_list(a.get('limit') or LIST_CAP)},
         'audits.get': lambda a: _found(d.audit(a['id']), 'audit', a['id']),
         'sessions.get': lambda a: _found(d.session(a['name']), 'session', a['name']),
+        'sessions.search': lambda a: d.search(a),
         'sessions.worktrees': lambda a: d.worktrees(a['name'], min(MAX_COMMITS, a.get('max_commits', 50)),
                                                     min(MAX_FILES, a.get('max_files', 200))),
         'sessions.log': lambda a: d.agent_log(a['name'], tail=min(MAX_TAIL, max(1, a.get('tail_bytes') or 65536))),
@@ -1143,7 +1195,7 @@ def _handlers(d):
 
 # tools/list order: the spec's table (§2 Tools), sessions.terminal_read (§4) after sessions.log.
 ORDER = ('loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
-         'audits.list', 'audits.get', 'sessions.get', 'sessions.worktrees', 'sessions.log',
+         'audits.list', 'audits.get', 'sessions.get', 'sessions.search', 'sessions.worktrees', 'sessions.log',
          'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets',
          'docs.get', 'repos.status', 'status.report', 'metrics.report')
 

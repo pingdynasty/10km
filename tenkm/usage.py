@@ -216,6 +216,29 @@ def record(cfg, session, now=None):
     return rec
 
 
+def costs(cfg, name):
+    """H1: (cost_usd, credits) of a session: the sums of its usage records'
+    total_cost_usd and credits, kept apart (M69); each None when no record has it."""
+    cost = credits = None
+    try:
+        with open(cfg.usage_log) as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict) or rec.get("session") != name:
+                    continue
+                c, k = rec.get("total_cost_usd"), rec.get("credits")
+                if isinstance(c, (int, float)) and not isinstance(c, bool):
+                    cost = (cost or 0) + c
+                if isinstance(k, (int, float)) and not isinstance(k, bool):
+                    credits = (credits or 0) + k
+    except OSError:
+        pass
+    return cost, credits
+
+
 def safe_record(cfg, session, log=None):
     """`record`, but never raises: usage must not stop a pass or a removal."""
     try:

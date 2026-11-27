@@ -520,7 +520,8 @@ def _cycle_summary(d):
 
 def _session_summary(d):
     s = d["session"]
-    where = f"{s['role']}, {s['status']}" if s else "not in loop.db"
+    where = (f"{s['role']}, {s['status']}" + (", closed" if s.get("closed") else "")
+             if s else "record removed")
     return (f"sessions.get: {d['name']} ({where}), {_n(len(d['usage']), 'usage record')}"
             + (f", {_n(len(d['commits']), 'commit')} on main" if "commits" in d else "")
             + (", cancelled" if d.get("cancelled") else "")
@@ -555,6 +556,10 @@ READ_SUMMARIES = {
     "audits.list": lambda d: f"audits.list: {_n(len(d['rows']), 'audit')}",
     "audits.get": lambda d: f"audits.get: audit {d['id']} of {d.get('created_at')}",
     "sessions.get": _session_summary,
+    "sessions.search": lambda d: (f"sessions.search: {_n(len(d['rows']), 'session')} of {d['total']}"
+                                  + (f", ${d['totals']['cost_usd']}" if d['totals']['cost_usd'] is not None else "")
+                                  + (f", {d['totals']['credits']} credits" if d['totals']['credits'] is not None
+                                     else "")),
     "sessions.worktrees": _worktrees_summary,
     "sessions.log": _log_summary,
     "sessions.terminal_read": lambda d: (

@@ -46,13 +46,13 @@ class TestAuditorLaunch(LoopCase):
             curators = [s for s in m.list("session") if s["role"] == "curator"]
         self.assertEqual(auditors, [first])  # the done, uncurated audit blocks a new one
         self.assertEqual(len(curators), 1)   # and a Curator is launched to take it in
-        sessions.remove(self.cfg, first)     # what curation does with it
+        sessions.close(self.cfg, first)      # what curation does with it
         with self.m() as m:
             for c in curators:
-                m.session_remove(c["name"])
+                m.session_close(c["name"])
         dispatch.run_pass(self.due())
         with self.m() as m:
-            auditors = [s["name"] for s in m.list("session") if s["role"] == "auditor"]
+            auditors = [s["name"] for s in m.list("session", '{"closed": false}') if s["role"] == "auditor"]
         self.assertEqual(len(auditors), 1)
         self.assertNotEqual(auditors, [first])
 

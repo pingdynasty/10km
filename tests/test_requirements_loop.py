@@ -37,16 +37,15 @@ class TestStatus(LoopCase):
         op = self.start_loop()
         with self.m() as m:
             planner = "cycle1-planner-48y3tkot"
-            m.db.execute("INSERT INTO sessions (name, role, cycle, status, handle, created_at, "
-                         "updated_at) VALUES (?, 'planner', 1, 'active', ?, ?, ?)",
-                         (planner, "process:20940:Sun Nov 15 19:47:11 2026",
-                          "2026-11-15T18:47:00Z", "2026-11-15T18:47:00Z"))
+            m.db.execute("INSERT INTO sessions (name, role, cycle, status, handle, started_at) "
+                         "VALUES (?, 'planner', 1, 'active', ?, ?)",
+                         (planner, "process:20940:Sun Nov 15 19:47:11 2026", "2026-11-15T18:47:00Z"))
             m.cycle_create({"headline": "PH1: DEL2 and DEL3",
                             "tasks": [{"shortname": "msm-fixes", "instructions": "x",
                                        "branch": planner}]})
             audit = m.create("audit", {"period": {"from": 1, "to": 1}, "summary": "s"})
             m.db.execute("UPDATE cycles SET planned_at = '2026-11-15T18:35:00Z'")
-            m.db.execute("UPDATE sessions SET updated_at = '2026-11-14T22:05:00Z' "
+            m.db.execute("UPDATE sessions SET ended_at = '2026-11-14T22:05:00Z' "
                          "WHERE name = ?", (op,))
             m.db.execute("UPDATE audits SET created_at = '2025-11-14T22:05:00Z' WHERE id = ?",
                          (audit["id"],))

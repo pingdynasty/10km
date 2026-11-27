@@ -128,6 +128,22 @@ def _drop_kind(got):
     return got
 
 
+def _session_to_mtv01(r):
+    """H4: a session row back to 0.1's: started_at and ended_at were created_at and
+    updated_at (an active session's updated_at was its created_at); closed, cost_usd
+    and credits are new."""
+    if r is None:
+        return None
+    r = dict(r)
+    r['created_at'] = r.pop('started_at')
+    ended = r.pop('ended_at')
+    r['updated_at'] = ended if ended is not None else r['created_at']
+    for k in ('closed', 'cost_usd', 'credits'):
+        r.pop(k, None)
+    order = ('name', 'role', 'cycle', 'status', 'handle', 'working_directory', 'created_at', 'updated_at', 'alive')
+    return {k: r[k] for k in order if k in r}
+
+
 def to_mtv01(tool, out):
     """A read tool's structuredContent back to mtv 0.1's value: the one place that undoes
     10km's stated differences from 0.1 (M41), for the golden comparison and PH4's parity test.
@@ -139,9 +155,13 @@ def to_mtv01(tool, out):
       operator sessions, one of its values) and removed;
     - M85's `commits` on sessions.get (removed operator sessions), removed;
     - M110's `exit_code` and M111's `cancelled` (with cancelled_at, user, branches) on
-      operator sessions' sessions.get, present exactly with `kind`, removed.
+      operator sessions' sessions.get, present exactly with `kind`, removed;
+    - H4's session fields (loop.live's sessions, sessions.get's session) back to 0.1's.
     """
+    if tool == 'loop.live':
+        return {**out, 'sessions': [_session_to_mtv01(r) for r in out['sessions']]}
     if tool == 'sessions.get':
+        out = {**out, 'session': _session_to_mtv01(out['session'])}
         outcome = ('exit_code', 'cancelled')
         if any((k in out) != ('kind' in out) for k in outcome):
             raise AssertionError(f'sessions.get {out["name"]}: exit_code and cancelled go with kind (M110, M111)')
@@ -151,8 +171,8 @@ def to_mtv01(tool, out):
         return {**out, 'rows': [_drop_imported(tool, r) for r in out['rows']]}
     if tool == 'cycles.get':
         return _drop_imported(tool, out)
-    if tool == 'loop.schema':
-        return [out['user_version'], out['supported'], out['missing']]
+    if tool == 'loop.schema':     # H9: schema 3 is 0.1's 2 with closed sessions
+        return [2 if out['user_version'] == 3 else out['user_version'], out['supported'], out['missing']]
     if tool == 'audits.list':
         return out['rows']
     if tool == 'docs.get':
@@ -277,9 +297,9 @@ class TestGolden(Base):
     def test_golden_tools_cover_spec_reads(self):
         for kind in ('basic', 'full'):
             stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, kind))}
-            # status.report, metrics.report, sessions.worktrees and sessions.terminal_read have
-            # no mtv 0.1 source; tested below and in tests/test_terminal.py.
-            self.assertEqual(stems | {'status.report', 'metrics.report', 'sessions.worktrees',
+            # status.report, metrics.report, sessions.search, sessions.worktrees and
+            # sessions.terminal_read have no mtv 0.1 source; tested below and in tests/test_terminal.py.
+            self.assertEqual(stems | {'status.report', 'metrics.report', 'sessions.search', 'sessions.worktrees',
                                       'sessions.terminal_read'},
                              set(loopdata.ORDER), kind)
 
@@ -310,7 +330,7 @@ class TestToolDefinitions(Base):
         tools = read_tools(data)
         self.assertEqual([t['name'] for t in tools], [
             'loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
-            'audits.list', 'audits.get', 'sessions.get', 'sessions.worktrees', 'sessions.log',
+            'audits.list', 'audits.get', 'sessions.get', 'sessions.search', 'sessions.worktrees', 'sessions.log',
             'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status',
             'status.report', 'metrics.report'])
         for t in tools:
@@ -460,6 +480,78 @@ class SessionsBase(Base):
                               capture_output=True, text=True, check=True).stdout.strip()
 
 
+class TestSessionSearch(SessionsBase):
+    """M113: sessions.search over open and closed sessions (sessionfixtures' loop: four
+    open sessions and CANCELLED, closed, $0.25)."""
+
+    def search(self, **a):
+        out = self.call(self.data, 'sessions.search', **a)
+        self.assertEqual(validate(out, self.tools(self.data)['sessions.search']['outputSchema']), [])
+        return out
+
+    def test_open_and_closed_newest_first_with_totals(self):  # M113 M69
+        out = self.search()
+        names = [r['name'] for r in out['rows']]
+        self.assertEqual(out['total'], 5)
+        self.assertEqual(names[0], sessionfixtures.CANCELLED)           # started latest
+        self.assertEqual(out['totals'], {'cost_usd': 0.25, 'credits': None})
+        self.assertNotIn('agent_log', out['rows'][0])
+        self.assertIs(out['rows'][0]['closed'], True)
+
+    def test_filters(self):  # M113
+        self.assertEqual([r['name'] for r in self.search(closed=True)['rows']], [sessionfixtures.CANCELLED])
+        self.assertEqual(self.search(closed=False)['total'], 4)
+        self.assertEqual([r['name'] for r in self.search(role='worker')['rows']], [sessionfixtures.WORKER])
+        self.assertEqual(self.search(status='cancelled')['total'], 1)
+        self.assertEqual(self.search(status='all', role='all')['total'], 5)
+        self.assertEqual(self.search(cycle=1)['total'], 1)
+        self.assertEqual([r['name'] for r in self.search(q='GUS')['rows']], [sessionfixtures.CANCELLED])
+        self.assertEqual(self.search(q="x' or '1'='1")['total'], 0)
+        start = loopdata.ts('2026-11-22T10:00:00Z')
+        self.assertEqual([r['name'] for r in self.search(**{'from': start})['rows']], [sessionfixtures.CANCELLED])
+        self.assertEqual(self.search(to=start - 1)['total'], 4)
+        self.assertEqual(self.search(closed=False)['totals'], {'cost_usd': None, 'credits': None})
+
+    def test_paging(self):  # M113 M112
+        page = self.search(offset=1, limit=2)
+        self.assertEqual((page['total'], page['offset'], len(page['rows'])), (5, 1, 2))
+        self.assertEqual(page['totals']['cost_usd'], 0.25)              # over every match, not the page
+        self.assertEqual(len(self.search(limit=10 ** 6)['rows']), 5)    # capped at 1000, not refused
+        self.assertEqual(len(self.search(limit=0)['rows']), 1)
+        with self.assertRaises(loopdata.ToolError):                     # negative: refused (M19)
+            self.search(offset=-1)
+
+    def test_a_closed_sessions_kept_log(self):  # M51 R354
+        con = sqlite3.connect(os.path.join(self.root, '.10km', 'loop.db'))
+        log = '...\n' + '\n'.join(json.dumps({'type': 'assistant', 'message': {'content': [
+            {'type': 'text', 'text': f'line {i}'}]}}) for i in range(5)) + '\nplain end\n'
+        con.execute('update sessions set agent_log = ? where name = ?', (log, sessionfixtures.CANCELLED))
+        con.commit()
+        con.close()
+        out = self.call(self.data, 'sessions.log', name=sessionfixtures.CANCELLED)
+        self.assertEqual(out['exists'], True)
+        self.assertEqual([e['t'] for e in out['events']], ['...'] + [f'line {i}' for i in range(5)] + ['plain end'])
+        tail = self.call(self.data, 'sessions.log', name=sessionfixtures.CANCELLED, tail_bytes=20)
+        self.assertIs(tail['truncated'], True)
+        self.assertEqual([e['t'] for e in tail['events']], ['plain end'])   # cut at a line start
+        self.assertEqual(self.call(self.data, 'sessions.log', name=sessionfixtures.REMOVED)['exists'], False)
+
+    def test_an_older_database_is_refused(self):  # R359 M44
+        con = sqlite3.connect(os.path.join(self.root, '.10km', 'loop.db'))
+        con.execute('pragma user_version = 2')
+        con.commit()
+        con.close()
+        with self.assertRaises(loopdata.LoopUnavailable) as e:
+            self.call(self.data, 'loop.live')
+        self.assertIn('schema version 2', str(e.exception))
+        self.assertEqual(self.call(self.data, 'loop.schema')['supported'], False)
+
+    def test_open_sessions_only_in_loop_live(self):  # M43
+        names = {s['name'] for s in self.call(self.data, 'loop.live')['sessions']}
+        self.assertEqual(len(names), 4)
+        self.assertNotIn(sessionfixtures.CANCELLED, names)
+
+
 class TestSessionWorktrees(SessionsBase):
     """M84: sessions.worktrees, per repo, on a session with commits, uncommitted files
     and a moved main."""
@@ -557,7 +649,7 @@ class TestSessionWorktrees(SessionsBase):
 
 
 class TestOperatorCommits(SessionsBase):
-    """M85: sessions.get's `commits` for an operator session removed from loop.db."""
+    """M85: sessions.get's `commits` for an operator session whose record was removed (M71)."""
 
     def test_removed_operator_session_has_its_trailer_commits(self):
         out = self.call(self.data, 'sessions.get', name=sessionfixtures.REMOVED)
@@ -619,11 +711,12 @@ class TestSessionOutcome(SessionsBase):
         os.symlink(os.path.join(self.root, sessionfixtures.BROKEN, 'terminal.json'), status)
         self.assertIsNone(self.get(sessionfixtures.ONESHOT)['exit_code'])        # not followed
 
-    def test_cancelled_session(self):  # M111
+    def test_cancelled_session(self):  # H6, M81: a closed, cancelled operator session
         out = self.get(sessionfixtures.CANCELLED)
-        self.assertIsNone(out['session'])
+        self.assertEqual((out['session']['status'], out['session']['closed'], out['session']['cost_usd']),
+                         ('cancelled', True, 0.25))
         self.assertEqual((out['cancelled'], out['cancelled_at'], out['user'], out['kind'], out['exit_code']),
-                         (True, '2026-11-22T10:30:00Z', 'gus', 'one_shot', 143))
+                         (True, '2026-11-22T10:30:00Z', 'gus', 'one_shot', None))
         sha = self.rev('proj', sessionfixtures.CANCELLED)
         self.assertEqual(out['branches'], [{'repo': 'proj', 'branch': sessionfixtures.CANCELLED, 'sha': sha,
                                             'subject': 'Add d', 'time': out['branches'][0]['time']}])
@@ -636,32 +729,11 @@ class TestSessionOutcome(SessionsBase):
                 self.assertNotIn('branches', out)
         self.assertNotIn('cancelled', self.get(sessionfixtures.WORKER))
 
-    def test_cancelled_without_a_usage_line(self):  # M111: a session whose agent never ran
+    def test_cancelled_without_a_usage_line(self):  # H6: a session whose agent never ran
         os.remove(os.path.join(self.root, '.10km', 'usage.jsonl'))
         out = self.get(sessionfixtures.CANCELLED)
-        self.assertEqual((out['cancelled'], out['kind'], out['usage']), (True, 'one_shot', []))
+        self.assertEqual((out['cancelled'], out['kind'], out['usage']), (True, None, []))
         self.assertEqual(set(to_mtv01('sessions.get', out)), {'session', 'usage', 'task', 'name'})
-
-    def test_bad_records_are_ignored(self):  # M111: the record is untrusted loop data
-        path = os.path.join(self.root, '.10km', 'cancelled', sessionfixtures.CANCELLED + '.json')
-        with open(path) as f:
-            good = json.load(f)
-        for bad in ({**good, 'name': 'operator-x-0000'}, {**good, 'cancelled_at': 5}, [good], 'x' * 70000):
-            with self.subTest(record=str(bad)[:40]):
-                with open(path, 'w') as f:
-                    f.write(json.dumps(bad))
-                self.assertIs(self.get(sessionfixtures.CANCELLED)['cancelled'], False)
-        branches = [{'repo': 'proj', 'branch': 'b', 'sha': 5, 'subject': 's' * 5000, 'time': 'x'}, 'junk',
-                    {'repo': 1, 'branch': 'b'}] + [{'repo': 'r', 'branch': 'b'}] * 500
-        with open(path, 'w') as f:
-            json.dump({**good, 'user': ['gus'], 'kind': 'weird', 'exit_code': True, 'branches': branches}, f)
-        out = self.get(sessionfixtures.CANCELLED)
-        self.assertEqual(out['branches'][0], {'repo': 'proj', 'branch': 'b', 'sha': None,
-                                              'subject': 's' * loopdata.MAX_FIELD, 'time': None})
-        self.assertEqual((len(out['branches']), out['user'], out['kind'], out['exit_code']),
-                         (loopdata.MAX_BRANCHES, None, 'one_shot', None))
-        self.assertLess(len(json.dumps(out).encode()), BUDGET)    # M57 even so
-        self.assertIsNone(self.data.cancelled('../' + sessionfixtures.CANCELLED))
 
     def test_to_mtv01_drops_them(self):  # mtv 0.1 parity (M41)
         for name in (sessionfixtures.CANCELLED, sessionfixtures.ONESHOT):

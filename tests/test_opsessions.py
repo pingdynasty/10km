@@ -284,21 +284,19 @@ class TestExitCode(OneShotCase):
         self.assertIs(self.alive(stubborn), False)
         self.assertEqual(self.code(stubborn), 128 + 9)
 
-    def test_cancelled_session(self):  # M111 M110
+    def test_cancelled_session(self):  # H6 M81
         name = self.started("work", FAKE_OPERATOR="hang")
         self.assertTrue(wait_for(lambda: self.committed(name) == ["Operator change"]))
         heads = {repo: self.loop.git(self.loop.repo(repo), "log", "-1", "--format=%H %s", name).split(" ", 1)
                  for repo in ("loop", "project")}
         self.loop.ok("10km", "session", "cancel", name)
-        with open(os.path.join(self.loop.root, ".10km", "cancelled", name + ".json")) as f:
-            record = json.load(f)
-        self.assertEqual((record["name"], record["user"], record["kind"], record["exit_code"]),
-                         (name, "ann", "one_shot", 143))
         got = self.data().session(name)
-        self.assertIsNone(got["session"])
+        row = got["session"]
+        self.assertEqual((row["status"], row["closed"]), ("cancelled", True))
+        self.assertIsNotNone(row["ended_at"])
         self.assertEqual((got["cancelled"], got["user"], got["kind"], got["exit_code"]),
-                         (True, "ann", "one_shot", 143))
-        self.assertEqual(got["cancelled_at"], record["cancelled_at"])
+                         (True, "ann", "one_shot", None))
+        self.assertEqual(got["cancelled_at"], row["ended_at"])
         self.assertEqual(sorted((b["repo"], b["branch"], b["sha"], b["subject"]) for b in got["branches"]),
                          [(repo, name, *heads[repo]) for repo in ("loop", "project")])
         self.assertTrue(all(isinstance(b["time"], int) for b in got["branches"]))
@@ -306,28 +304,6 @@ class TestExitCode(OneShotCase):
         # Any other operator session is not cancelled.
         other = self.loop.session("operator", "bo")["name"]
         self.assertIs(self.data().session(other)["cancelled"], False)
-
-
-class TestKind(unittest.TestCase):
-    """M85's kind in sessions.get, from the session directory or its usage line."""
-
-    def test_kind_only_for_operator_sessions(self):  # M85
-        tmp = tempfile.mkdtemp(prefix="10km-kind-")
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        os.makedirs(os.path.join(tmp, "op"))
-        with open(os.path.join(tmp, "op", "session.json"), "w") as f:
-            json.dump({"kind": "one_shot"}, f)
-        op = {"role": "operator", "working_directory": os.path.join(tmp, "op")}
-        plain = {"role": "operator", "working_directory": os.path.join(tmp, "none")}
-        worker = {"role": "worker", "working_directory": os.path.join(tmp, "op")}
-        kind = loopdata.with_kind
-        self.assertEqual(kind({"session": op, "usage": []})["kind"], "one_shot")
-        self.assertIsNone(kind({"session": plain, "usage": []})["kind"])
-        self.assertNotIn("kind", kind({"session": worker, "usage": []}))
-        gone = {"session": None, "usage": [{"role": "operator"}]}
-        self.assertEqual(kind(dict(gone), "one_shot")["kind"], "one_shot")
-        self.assertIsNone(kind(dict(gone))["kind"])
-        self.assertNotIn("kind", kind({"session": None, "usage": [{"role": "worker"}]}, "x"))
 
 
 class TestPresetPermissions(unittest.TestCase):
