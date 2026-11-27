@@ -9,6 +9,7 @@ definitions for `10km mcp`.
 Standard library only (M108).
 """
 import base64
+import math
 import json
 import os
 import re
@@ -46,7 +47,7 @@ SCHEMA_VERSIONS = (3,)
 SESSION_COLS = ('name, role, cycle, status, handle, working_directory, kind, started_at, ended_at, closed, '
                 'cost_usd, credits')
 MAX_SEARCH = 1000             # largest sessions.search limit (M112)
-SEARCH_DEFAULT = 50
+SEARCH_DEFAULT = 20           # M42, M57: a page of rows with usage stays under 16 KB
 DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
 # M73: mtv 0.1's page rule (static/index.html), /^Imported from project history/i; JS's
 # non-unicode /i never matches non-ASCII to ASCII, hence re.A.
@@ -540,6 +541,20 @@ class LoopData:
             out.update(cancelled_at=s['ended_at'], user=_user(name), branches=self.kept_branches(name))
         return out
 
+    USAGE_SUMS = ('duration_ms', 'num_turns', 'input_tokens', 'output_tokens')
+
+    def usage_sums(self, name):
+        """M113: a session's runs and, summed over them, agent time (duration_ms), turns and
+        input and output tokens from usage.jsonl; a figure no run reports is null."""
+        out = {'runs': 0, **{k: None for k in self.USAGE_SUMS}}
+        for u in self.usage.by_session.get(name, ()):
+            out['runs'] += 1
+            for k in self.USAGE_SUMS:
+                v = u.get(k)
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                    out[k] = (out[k] or 0) + v
+        return out
+
     def kept_branches(self, name):
         """A cancelled session's branches, kept in the central repos (M81):
         [{repo, branch, sha, subject, time}] for each repo where the branch exists."""
@@ -584,8 +599,9 @@ class LoopData:
         limit = min(MAX_SEARCH, max(1, SEARCH_DEFAULT if a.get('limit') is None else a['limit']))
         costs = [r['cost_usd'] for r in rows if r['cost_usd'] is not None]
         credits = [r['credits'] for r in rows if r['credits'] is not None]
+        self.usage.refresh()
         return {'total': len(rows), 'offset': off,
-                'rows': [self._row(r) for r in rows[off:off + limit]],
+                'rows': [dict(self._row(r), usage=self.usage_sums(r['name'])) for r in rows[off:off + limit]],
                 'totals': {'cost_usd': round(sum(costs), 4) if costs else None,
                            'credits': round(sum(credits), 2) if credits else None}}
 
@@ -884,7 +900,7 @@ class LoopData:
     def run_10km(self, args):
         """`10km <args>` for this loop through the write tools' runner (its own process
         group, killed after the time-out; output in temporary files): {code, stdout,
-        stderr, secs}, or ToolError when it couldn't run or timed out (M56, M109)."""
+        stderr, secs}, or ToolError when it couldn't run or timed out (M56)."""
         what = ' '.join(['10km', *args])
         result, timed_out = run_script(self.tenkm, args, dict(os.environ, LOOP_ROOT=self.root),
                                        self.status_timeout, label=what)
@@ -898,11 +914,6 @@ class LoopData:
         """`10km status` for this loop: {code, stdout, stderr, secs}, killed after the time-out (M56)."""
         return self.run_10km(['status'])
 
-    def metrics_report(self, cycle=None):
-        """`10km metrics [--cycle <cycle>]` for this loop, as status_report (M109)."""
-        if cycle is not None and cycle < 1:
-            raise ToolError("metrics.report: argument 'cycle' must be a positive integer")
-        return self.run_10km(['metrics'] + (['--cycle', str(cycle)] if cycle is not None else []))
 
 
 # ---------------------------------------------------------------- tool definitions
@@ -986,7 +997,11 @@ OUT = {
                           'branches': _arr(_obj({'repo': S, 'branch': S, 'sha': S0, 'subject': S0,
                                                  'time': I0}, ('repo', 'branch', 'sha', 'subject', 'time')))},
                          ('name', 'session', 'usage', 'task')),
-    'sessions.search': _obj({'total': I, 'offset': I, 'rows': _arr(_obj(SESSION_ROW, ('name', 'status', 'closed'))),
+    'sessions.search': _obj({'total': I, 'offset': I, 'rows': _arr(_obj(
+        {**SESSION_ROW, 'usage': _obj({'runs': I, 'duration_ms': N0, 'num_turns': N0, 'input_tokens': N0,
+                                       'output_tokens': N0}, ('runs', 'duration_ms', 'num_turns', 'input_tokens',
+                                                              'output_tokens'))},
+        ('name', 'status', 'closed', 'usage'))),
                              'totals': _obj({'cost_usd': N0, 'credits': N0}, ('cost_usd', 'credits'))},
                             ('total', 'offset', 'rows', 'totals')),
     'sessions.worktrees': _obj({'name': S, 'working_directory': S, 'repos': _arr(_obj({
@@ -1017,7 +1032,6 @@ OUT = {
     'docs.get': _obj({'name': {'type': 'string', 'enum': list(DOCS)}, 'text': S}, ('name', 'text')),
     'repos.status': _obj({'repos': _arr(REPO_ROW)}, ('repos',)),
     'status.report': CODE_RESULT,
-    'metrics.report': CODE_RESULT,
 }
 OUT['sessions.log']['properties']['events']['items']['properties']['k'] = {
     'type': 'string', 'enum': ['text', 'say', 'tool', 'result']}
@@ -1067,7 +1081,6 @@ IN = {
     'docs.get': _in({'name': {'type': 'string', 'enum': list(DOCS)}}, ('name',)),
     'repos.status': _in(),
     'status.report': _in(),
-    'metrics.report': _in({'cycle': {'type': 'integer'}}),
 }
 
 DESCRIPTIONS = {
@@ -1095,7 +1108,8 @@ DESCRIPTIONS = {
                     'Loop-Session trailer names it.',
     'sessions.search': 'Sessions, open and closed (the loop\'s history), newest first, filtered by role, '
                        'cycle, status, closed, from/to (epoch seconds of started_at) and q (case-insensitive '
-                       'substring of the name); one page (defaults: offset=0, limit=50, max 1000), with '
+                       'substring of the name); one page (defaults: offset=0, limit=20, max 1000), each row with '
+                       'its usage (runs, and summed agent time duration_ms, turns, input and output tokens), with '
                        'totals: cost_usd and credits summed over every matching session, kept apart.',
     'sessions.worktrees': "A session's worktree of each repo: path, branch, the main branch and its commit, "
                           'the commits on the branch not on main (newest first, at most max_commits, '
@@ -1121,8 +1135,6 @@ DESCRIPTIONS = {
                     'its upstream.',
     'status.report': 'The output of `10km status` for this loop: {code, stdout, stderr, secs}; '
                      'times out after 120 s.',
-    'metrics.report': 'The output of `10km metrics` for this loop (with --cycle <cycle> when given, a '
-                      'positive integer): {code, stdout, stderr, secs}; times out after 120 s.',
 }
 
 _JSON_TYPES = {'string': str, 'integer': int, 'number': (int, float), 'boolean': bool,
@@ -1184,7 +1196,6 @@ def _handlers(d):
         'docs.get': lambda a: {'name': a['name'], 'text': d.doc(a['name'])},
         'repos.status': lambda a: {'repos': d.repos()},
         'status.report': lambda a: d.status_report(),
-        'metrics.report': lambda a: d.metrics_report(a.get('cycle')),
     }
 
 
@@ -1192,7 +1203,7 @@ def _handlers(d):
 ORDER = ('loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
          'audits.list', 'audits.get', 'sessions.get', 'sessions.search', 'sessions.worktrees', 'sessions.log',
          'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets',
-         'docs.get', 'repos.status', 'status.report', 'metrics.report')
+         'docs.get', 'repos.status', 'status.report')
 
 
 def read_tools(data):

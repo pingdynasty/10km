@@ -92,8 +92,8 @@ def run_script(exe, args, env, timeout, cwd=None, label=None):
     """Runs the Python script `exe` with `args` as the write tools do (M33): in a
     session of its own, stdin closed, output in temporary files, its process group
     killed after `timeout` seconds. Returns ({code, stdout, stderr, secs}, timed_out);
-    code is None when it couldn't start or was killed. Also status.report's and
-    metrics.report's runner (M56, M109)."""
+    code is None when it couldn't start or was killed. Also status.report's
+    runner (M56)."""
     t0 = time.monotonic()
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:

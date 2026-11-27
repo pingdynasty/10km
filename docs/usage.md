@@ -296,7 +296,7 @@ context, and clients may pass larger limits):
 | `audits.list` | `limit=20` | `{rows}`: the latest audits |
 | `audits.get` | `id` | one audit |
 | `sessions.get` | `name` | one session: its record, usage and task; for an operator session, its `kind` (`one_shot`, `interactive`, or null without a detached agent), `exit_code` (the agent's last exit code; null while it runs, before it has run, or when unknown), `cancelled` (true after `session cancel`, with `cancelled_at`, `user` and `branches`: each repo's kept branch and its last commit) and, once closed, `commits`: those on each main branch whose `Loop-Session:` trailer names it |
-| `sessions.search` | `role?, cycle?, status?, closed?, from?, to?, q?, offset=0, limit=50` | sessions, open and closed, newest first, with their times and costs, and `totals` of cost and credits |
+| `sessions.search` | `role?, cycle?, status?, closed?, from?, to?, q?, offset=0, limit=20` | sessions, open and closed, newest first, with their times, costs and usage (runs, agent time, turns, tokens), and `totals` of cost and credits |
 | `sessions.worktrees` | `name, max_commits=50, max_files=200` | per repo, the session's worktree: path, branch, main branch and commit, commits not on main (`ahead`, `behind`), uncommitted files (`git status --porcelain`) and a diffstat since the merge base |
 | `sessions.log` | `name, tail_bytes=65536` | the end of its agent.log, as events |
 | `sessions.terminal_read` | `name, offset=0, max_bytes=8192` | `{data, offset, alive, code}`: an interactive session's terminal.log from `offset`, base64, exactly the bytes after it (at most `max_bytes`, up to 1 MB); `offset` to read from next; whether the agent runs; its exit code once it has exited |
@@ -305,7 +305,6 @@ context, and clients may pass larger limits):
 | `docs.get` | `name=GOALS\|PLAN\|LEARNINGS` | `{name, text}` from `central/loop` |
 | `repos.status` | | `{repos}`: each central repo's branch, last commit, uncommitted files, ahead/behind |
 | `status.report` | | `10km status`'s `{code, stdout, stderr, secs}` |
-| `metrics.report` | `cycle?` | `10km metrics [--cycle <cycle>]`'s `{code, stdout, stderr, secs}` |
 
 `q` is a case-insensitive substring match. An unknown id, or bad arguments (an
 argument a tool doesn't take included), give a result with `isError: true` and the

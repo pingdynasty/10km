@@ -1,5 +1,5 @@
 """Tests for tenkm.loopdata: the read-only data layer and tool definitions behind
-the MCP read tools (docs/requirements-mcp.md M17, M35, M36, M41-M57, M68-M76, M109).
+the MCP read tools (docs/requirements-mcp.md M17, M35, M36, M41-M57, M68-M76, M113).
 
 The fixture loops are mtv's (tests/mtvfixtures.py) and the reference outputs are
 mtv 0.1's golden files (tests/golden_mtv/), compared under the same frozen time,
@@ -297,9 +297,9 @@ class TestGolden(Base):
     def test_golden_tools_cover_spec_reads(self):
         for kind in ('basic', 'full'):
             stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, kind))}
-            # status.report, metrics.report, sessions.search, sessions.worktrees and
-            # sessions.terminal_read have no mtv 0.1 source; tested below and in tests/test_terminal.py.
-            self.assertEqual(stems | {'status.report', 'metrics.report', 'sessions.search', 'sessions.worktrees',
+            # status.report, sessions.search, sessions.worktrees and sessions.terminal_read
+            # have no mtv 0.1 source; tested below and in tests/test_terminal.py.
+            self.assertEqual(stems | {'status.report', 'sessions.search', 'sessions.worktrees',
                                       'sessions.terminal_read'},
                              set(loopdata.ORDER), kind)
 
@@ -332,7 +332,7 @@ class TestToolDefinitions(Base):
             'loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
             'audits.list', 'audits.get', 'sessions.get', 'sessions.search', 'sessions.worktrees', 'sessions.log',
             'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status',
-            'status.report', 'metrics.report'])
+            'status.report'])
         for t in tools:
             self.assertEqual(set(t), {'name', 'description', 'inputSchema', 'outputSchema', 'handler', 'write'})
             self.assertIs(t['write'], False)
@@ -445,8 +445,7 @@ class TestOutputSchemas(Base):
 
 class TestPayloadBudget(Base):
     def test_defaults_under_16k(self):
-        """M57: each read tool at default parameters returns under 16 KB of JSON on every fixture
-        (metrics.report included, M109)."""
+        """M57: each read tool at default parameters returns under 16 KB of JSON on every fixture."""
         for kind in FIXTURES:
             _, data = self.loop(kind)
             tools = self.tools(data)
@@ -545,6 +544,47 @@ class TestSessionSearch(SessionsBase):
             self.call(self.data, 'loop.live')
         self.assertIn('schema version 2', str(e.exception))
         self.assertEqual(self.call(self.data, 'loop.schema')['supported'], False)
+
+    def test_usage_sums_per_row(self):  # M113: runs and summed figures, no commit counts
+        rows = {r['name']: r for r in self.search(limit=100)['rows']}
+        self.assertEqual(rows[sessionfixtures.ACTIVE]['usage'],
+                         {'runs': 1, 'duration_ms': 60000, 'num_turns': None, 'input_tokens': None,
+                          'output_tokens': None})
+        self.assertEqual(rows[sessionfixtures.WORKER]['usage']['runs'], 0)
+        self.assertNotIn('commits', rows[sessionfixtures.CANCELLED])
+        with open(os.path.join(self.root, '.10km', 'usage.jsonl'), 'a') as f:
+            f.write(json.dumps({'session': sessionfixtures.ACTIVE, 'role': 'operator', 'duration_ms': 1000,
+                                'num_turns': 3, 'input_tokens': 10, 'output_tokens': 7,
+                                'recorded_at': '2026-11-22T11:00:00Z'}) + '\n')
+        u = {r['name']: r for r in self.search(limit=100)['rows']}[sessionfixtures.ACTIVE]['usage']
+        self.assertEqual(u, {'runs': 2, 'duration_ms': 61000, 'num_turns': 3, 'input_tokens': 10, 'output_tokens': 7})
+
+    def test_a_default_page_of_many_sessions_is_under_16k(self):  # M57 M113
+        con = sqlite3.connect(os.path.join(self.root, '.10km', 'loop.db'))
+        names = [f'cycle{200 + i}-worker{1 + i % 3}-{i:08d}' for i in range(60)]
+        con.executemany("insert into sessions (name, role, cycle, status, handle, working_directory, started_at, "
+                        "ended_at, closed, cost_usd) values (?, 'worker', ?, 'done', 'process:123456:Thu Nov 26 '"
+                        "'10:00:00 2026', ?, '2026-11-26T10:00:00Z', '2026-11-26T10:45:00Z', 1, 1.2345)",
+                        [(n, 200 + i, os.path.join(self.root, n)) for i, n in enumerate(names)])
+        con.commit()
+        con.close()
+        with open(os.path.join(self.root, '.10km', 'usage.jsonl'), 'a') as f:
+            for n in names:
+                f.write(json.dumps({'session': n, 'role': 'worker', 'duration_ms': 2_700_000, 'num_turns': 123,
+                                    'input_tokens': 1_234_567, 'output_tokens': 98_765,
+                                    'recorded_at': '2026-11-26T10:45:00Z'}) + '\n')
+        out = self.search()
+        self.assertEqual((len(out['rows']), out['total']), (20, 65))
+        self.assertLess(len(json.dumps(out).encode()), BUDGET)
+        self.assertEqual(out['rows'][0]['usage']['num_turns'], 123)
+
+    def test_non_finite_usage_is_skipped(self):  # M113
+        with open(os.path.join(self.root, '.10km', 'usage.jsonl'), 'a') as f:
+            f.write('{"session": "%s", "duration_ms": NaN, "num_turns": Infinity, "input_tokens": 5}\n'
+                    % sessionfixtures.ACTIVE)
+        u = {r['name']: r for r in self.search(limit=100)['rows']}[sessionfixtures.ACTIVE]['usage']
+        self.assertEqual((u['runs'], u['duration_ms'], u['num_turns'], u['input_tokens']), (2, 60000, None, 5))
+        json.dumps(u, allow_nan=False)
 
     def test_open_sessions_only_in_loop_live(self):  # M43
         names = {s['name'] for s in self.call(self.data, 'loop.live')['sessions']}
@@ -814,7 +854,7 @@ class TestStatusReport(Base):
         self.assertLess(time.monotonic() - t0, 30)
 
     def test_timeout_kills_the_process_group(self):
-        """M56, M109: at the time-out the command and what it started are killed, as writes (M33)."""
+        """M56: at the time-out the command and what it started are killed, as writes (M33)."""
         root, _ = self.loop('basic')
         pidfile = os.path.join(self.tmp, 'child.pid')
         stub = self.stub('import os, subprocess, sys, time\n'
@@ -824,7 +864,7 @@ class TestStatusReport(Base):
                          f'os.rename({pidfile + ".tmp"!r}, {pidfile!r})\n'
                          'time.sleep(60)\n')
         data = LoopData(root, tenkm=stub, status_timeout=2)
-        for call in (data.status_report, data.metrics_report):
+        for call in (data.status_report,):
             with self.subTest(call=call.__name__):
                 if os.path.exists(pidfile):
                     os.remove(pidfile)
@@ -843,33 +883,6 @@ class TestStatusReport(Base):
                 else:
                     os.kill(pid, 9)
                     self.fail('the command\'s child outlived the time-out')
-
-    def test_metrics_report(self):
-        """M109: {code, stdout, stderr, secs} of `10km metrics [--cycle <cycle>]`, LOOP_ROOT the loop's."""
-        self.assertEqual(loopdata.IN['metrics.report']['properties'], {'cycle': {'type': 'integer'}})
-        root, _ = self.loop('basic')
-        stub = self.stub('import os, sys\nprint(sys.argv[1:], os.environ["LOOP_ROOT"])\n'
-                         'print("warn", file=sys.stderr)\nsys.exit(2)\n')
-        data = LoopData(root, tenkm=stub)
-        out = self.call(data, 'metrics.report')
-        self.assertEqual((out['code'], out['stdout'], out['stderr']), (2, f"['metrics'] {root}\n", 'warn\n'))
-        self.assertEqual(validate(out, loopdata.OUT['metrics.report']), [])
-        out = self.call(data, 'metrics.report', cycle=3)
-        self.assertEqual(out['stdout'], f"['metrics', '--cycle', '3'] {root}\n")
-        for bad in (0, -1, 'x', 1.5, True):
-            with self.subTest(cycle=bad), self.assertRaises(ToolError) as cm:
-                self.call(data, 'metrics.report', cycle=bad)
-            self.assertIn("'cycle'", str(cm.exception))
-
-    def test_real_10km_metrics(self):
-        """M109: the real `10km metrics` on a fixture loop, with and without a cycle."""
-        root, data = self.loop('basic')
-        for args in ({}, {'cycle': 1}):
-            with self.subTest(args=args):
-                out = self.call(data, 'metrics.report', **args)
-                self.assertEqual(validate(out, loopdata.OUT['metrics.report']), [])
-                self.assertEqual(out['code'], 0, out['stderr'])
-                self.assertTrue(out['stdout'].strip())
 
     def test_real_10km_status(self):
         """The default command is this checkout's bin/10km; it gives a result, whatever its code."""

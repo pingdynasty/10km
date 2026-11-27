@@ -29,15 +29,13 @@ MAP = {
     "M56": [D + "TestStatusReport.test_runs_10km_status", D + "TestStatusReport.test_timeout",
             D + "TestStatusReport.test_real_10km_status",
             D + "TestStatusReport.test_timeout_kills_the_process_group"],
-    "M109": [D + "TestStatusReport.test_metrics_report", D + "TestStatusReport.test_real_10km_metrics",
-             D + "TestStatusReport.test_timeout_kills_the_process_group",
-             D + "TestPayloadBudget.test_defaults_under_16k", WIRE,
-             R + "test_read_only_lists_the_same_read_tools"],
 }
 MAP["M50"] = [GOLDEN, D + "TestDataRules.test_sessions_from_usage",
               D + "TestOperatorCommits.test_removed_operator_session_has_its_trailer_commits",
               D + "TestSessionOutcome.test_cancelled_session"]
 MAP["M113"] = [D + "TestSessionSearch.test_open_and_closed_newest_first_with_totals",
+               D + "TestSessionSearch.test_usage_sums_per_row", D + "TestSessionSearch.test_non_finite_usage_is_skipped",
+               D + "TestSessionSearch.test_a_default_page_of_many_sessions_is_under_16k",
                D + "TestSessionSearch.test_filters", D + "TestSessionSearch.test_paging",
                "tests/test_mcp_read.py:TestReadTools.test_every_read_tool_conforms_on_every_fixture"]
 MAP["M43"] = MAP["M43"] + [D + "TestSessionSearch.test_open_sessions_only_in_loop_live"]
