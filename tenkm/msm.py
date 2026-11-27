@@ -44,6 +44,7 @@ CREATE TABLE sessions (
   status TEXT NOT NULL CHECK (status IN ('active','done','expired','cancelled')),
   handle TEXT,
   working_directory TEXT,
+  kind TEXT CHECK (kind IN ('one_shot','interactive')),
   started_at TEXT NOT NULL,
   ended_at TEXT,
   closed INTEGER NOT NULL DEFAULT 0,
@@ -117,6 +118,7 @@ RESOURCES = {
 HIDDEN = {"seq"}
 USERNAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 UNRESOLVED = ("open", "answered")
+KINDS = ("one_shot", "interactive")  # operator sessions' kinds (R360)
 ISSUE_STATUSES = ("open", "answered", "resolved")
 ISSUE_TRANSITIONS = {("open", "answered"), ("open", "resolved"), ("answered", "resolved")}
 
@@ -320,12 +322,16 @@ class MSM:
         return self.one("SELECT 1 FROM sessions WHERE role IN ('operator', 'auditor') "
                         "AND status != 'active' AND closed = 0")
 
-    def session_create(self, role, username=None, root=None):
+    def session_create(self, role, username=None, root=None, kind=None):
+        """R44; kind (R360): how an operator session's agent is launched, set here and
+        never changed: one_shot, interactive, or None."""
         self.check_caller()
         if role not in ROLES:
             raise MSMError(EINVAL, f"unknown role {role}")
         if (username is not None) != (role == "operator"):
             raise MSMError(EINVAL, "a username is required for, and only for, operator sessions")
+        if kind is not None and (role != "operator" or kind not in KINDS):
+            raise MSMError(EINVAL, f"--kind is one of {', '.join(KINDS)}, for operator sessions only")
         loop = self.loop()
         stopped, phase, current = loop["stopped"], loop["phase"], loop["current_cycle"]
         cycle, task = None, None
@@ -369,12 +375,12 @@ class MSM:
         t = now()
         root = root or os.environ.get("LOOP_ROOT", "/loop")
         self.db.execute("INSERT INTO sessions (name, role, cycle, status, handle, "
-                        "working_directory, started_at) VALUES (?, ?, ?, 'active', NULL, ?, ?)",
-                        (name, role, cycle, os.path.join(root, name), t))
+                        "working_directory, kind, started_at) VALUES (?, ?, ?, 'active', NULL, ?, ?, ?)",
+                        (name, role, cycle, os.path.join(root, name), kind, t))
         if task is not None:
             self.db.execute("UPDATE tasks SET session = ?, started_at = ?, status = 'active' "
                             "WHERE id = ?", (name, t, task["id"]))
-        self.log("session create", name=name, role=role, cycle=cycle)
+        self.log("session create", name=name, role=role, cycle=cycle, **({"kind": kind} if kind else {}))
         if task is not None:
             self.log("task claim", task=task["id"], worker=name)
         return to_dict(self.get_row("session", name))
@@ -748,7 +754,7 @@ USAGE = """usage: msm <command>
   loop start|resume|get
   loop stop <reason>
   loop update <json>
-  session create <role> [username]
+  session create <role> [username] [--kind one_shot|interactive]
   session update <name> <json>
   session get <name>
   session list [filter]
@@ -799,8 +805,14 @@ def run(m, argv):
             return m.loop_update(parse_json(args[0]))
     if res == "session":
         if verb == "create":
+            kind = None
+            if "--kind" in args:
+                i = args.index("--kind")
+                if i + 1 >= len(args):
+                    raise MSMError(EINVAL, USAGE)
+                kind, args = args[i + 1], args[:i] + args[i + 2:]
             need(1, 2)
-            return m.session_create(*args)
+            return m.session_create(*args, kind=kind)
         if verb == "update":
             need(2)
             return m.session_update(args[0], parse_json(args[1]))

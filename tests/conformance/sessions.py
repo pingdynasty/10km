@@ -78,6 +78,10 @@ MAP = {
              "tests/test_curate_scripts.py:TestPrepare.test_removes_old_curators_and_closed_cycle_sessions"],
     "R358": ["tests/test_metrics.py:TestCollect.test_sessions_outcomes_commits_and_usage",
              "tests/test_metrics.py:TestCollect.test_removed_curator_gets_exact_times_from_the_log"],
+    "R360": [H + "TestKind.test_kind_is_set_at_create_for_operator_sessions_only",
+             "tests/test_opsessions.py:TestDetach.test_returns_at_once_with_handle_log_and_usage",
+             "tests/test_terminal.py:TestStartTerminal.test_starts_detached_on_a_terminal",
+             "tests/test_loopdata.py:TestSessionOutcome.test_cancelled_without_a_usage_line"],
     "R359": ["tests/test_loop.py:TestOlderDatabase.test_an_older_database_is_refused",
              "tests/test_loopdata.py:TestSessionSearch.test_an_older_database_is_refused"],
 }

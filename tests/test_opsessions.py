@@ -99,7 +99,9 @@ class TestDetach(OneShotCase):
         self.dispatch()  # records the exited agent's usage, once
         self.dispatch()
         [line] = self.usage()
-        self.assertEqual((line["session"], line["role"], line["kind"]), (name, "operator", "one_shot"))
+        self.assertEqual((line["session"], line["role"]), (name, "operator"))
+        self.assertNotIn("kind", line)                                    # R360: on the record
+        self.assertEqual(self.record(name)["kind"], "one_shot")
         self.assertEqual(line["total_cost_usd"], 0.25)  # from agent.log, as for any role
 
     def test_agent_environment_and_directory(self):  # M86 M77
@@ -262,7 +264,7 @@ class TestExitCode(OneShotCase):
         self.assertRegex(status["exited_at"], r"^\d{4}-\d\d-\d\dT")
         self.dispatch()   # the usage line is as before: agent.log ends with the harness's result
         [line] = self.usage()
-        self.assertEqual((line["session"], line["kind"], line["total_cost_usd"]), (name, "one_shot", 0.25))
+        self.assertEqual((line["session"], line["total_cost_usd"]), (name, 0.25))
         failed = self.started("fail", OPERATOR_AGENT="echo failing; exit 7")
         self.assertTrue(wait_for(lambda: self.alive(failed) is False))
         self.assertEqual(self.code(failed), 7)

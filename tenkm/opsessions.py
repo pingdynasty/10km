@@ -14,8 +14,7 @@ LAUNCHER, its handle on the session record, its output in <session dir>/agent.lo
 and a usage.jsonl line with role operator once it has exited (the Dispatcher's
 next pass, `session stop` or the session's removal records it). The Dispatcher
 never times out, stops or counts operator sessions (M78, tenkm/dispatch.py). The
-session's kind (M85) is in <session dir>/session.json while the session exists,
-and in its usage line after. The launcher runs tenkm/agentexit.py in the agent's
+session's kind (M85, R360) is on its record, set when it is created. The launcher runs tenkm/agentexit.py in the agent's
 place, which runs OPERATOR_AGENT and records its exit code in
 <session dir>/agent.json (M110).
 
@@ -89,12 +88,11 @@ def start_one_shot(cfg, user, message):
         raise OpError(msm.EINVAL, "no agent command for the operator: set OPERATOR_AGENT "
                                   "in host.env")
     try:
-        s = sessions.create(cfg, "operator", user)
+        s = sessions.create(cfg, "operator", user, kind=ONE_SHOT)
     except sessions.SessionError as e:
         raise OpError(e.code, e.message)
     name, directory = s["name"], s["working_directory"]
     try:
-        usage.write_kind(directory, ONE_SHOT)
         first = f"{intro(s)}\n\nThe operator's instructions: {message}"
         env = operator_env(cfg, name, first, one_shot=True)
         # M110: the wrapper runs OPERATOR_AGENT and records its exit code in agent.json.
@@ -305,12 +303,11 @@ def start_interactive(cfg, user, cols=DEFAULT_COLS, rows=DEFAULT_ROWS):
         raise OpError(msm.EINVAL, "no agent command for the operator: set OPERATOR_AGENT "
                                   "in host.env")
     try:
-        s = sessions.create(cfg, "operator", user)
+        s = sessions.create(cfg, "operator", user, kind=INTERACTIVE)
     except sessions.SessionError as e:
         raise OpError(e.code, e.message)
     name, directory = s["name"], s["working_directory"]
     try:
-        usage.write_kind(directory, INTERACTIVE)
         _launch_terminal(cfg, s, cols, rows)
     except Exception as e:
         sessions.close(cfg, name)
@@ -328,7 +325,7 @@ def restart_interactive(cfg, name):
     if s["status"] != "active":
         raise OpError(msm.EPERM, f"{name} is {s['status']}: only an active session's agent "
                                  "can be started again")
-    if usage.read_kind(directory) != INTERACTIVE:
+    if s.get("kind") != INTERACTIVE:
         raise OpError(msm.EPERM, f"{name} is not an interactive session (started with "
                                  "10km session start <username> --terminal)")
     handle = s.get("handle")

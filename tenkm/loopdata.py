@@ -21,7 +21,6 @@ from datetime import datetime
 
 from .mcptools import ToolError
 from .mcpwrite import run_script
-from .usage import read_kind
 
 ISSUE_SHORT = ('id, type, title, assigner_session, assigner_role, assignee_role, severity, status, '
                'created_at, answered_at, resolved_at')
@@ -44,7 +43,7 @@ OPERATOR_PREFIX = 'operator-'  # msm's operator session names: operator-<user>-<
 # loop.db PRAGMA user_version values understood: closed sessions (H9).
 SCHEMA_VERSIONS = (3,)
 # A session's fields in tool output: its loop.db row without agent_log (H1).
-SESSION_COLS = ('name, role, cycle, status, handle, working_directory, started_at, ended_at, closed, '
+SESSION_COLS = ('name, role, cycle, status, handle, working_directory, kind, started_at, ended_at, closed, '
                 'cost_usd, credits')
 MAX_SEARCH = 1000             # largest sessions.search limit (M112)
 SEARCH_DEFAULT = 50
@@ -139,7 +138,7 @@ def exit_code(s):
     wd = s.get('working_directory') if s else None
     if not wd:
         return None
-    status = {'interactive': 'terminal.json', 'one_shot': 'agent.json'}.get(read_kind(wd))
+    status = {'interactive': 'terminal.json', 'one_shot': 'agent.json'}.get(s.get('kind'))
     return _int(_json_file(os.path.join(wd, status)).get('code')) if status else None
 
 
@@ -160,7 +159,6 @@ class Usage:
         self.ino = None
         self.rows = []
         self.by_session = {}
-        self.kinds = {}      # M85: an operator session's kind, from its usage line
 
     def refresh(self):
         with self.lock:
@@ -169,7 +167,7 @@ class Usage:
             except OSError:
                 return
             if st.st_ino != self.ino or st.st_size < self.pos:   # M68: replaced or truncated
-                self.pos, self.ino, self.rows, self.by_session, self.kinds = 0, st.st_ino, [], {}, {}
+                self.pos, self.ino, self.rows, self.by_session = 0, st.st_ino, [], {}
             if st.st_size == self.pos:
                 return
             with open(self.path, 'rb') as f:
@@ -195,8 +193,6 @@ class Usage:
                 r['t'] = ts(r['recorded_at'])
                 self.rows.append(r)
                 self.by_session.setdefault(r['session'], []).append(r)
-                if u.get('kind') in KINDS:   # not a row field: rows keep mtv 0.1's shape (M41)
-                    self.kinds[r['session']] = u['kind']
 
     def total(self):
         return sum(r['total_cost_usd'] or 0 for r in self.rows)
@@ -531,13 +527,11 @@ class LoopData:
             if not us and not t and not commits:
                 return None
             if operator:
-                out.update(kind=self.usage.kinds.get(name), exit_code=None, cancelled=False, commits=commits)
+                out.update(kind=None, exit_code=None, cancelled=False, commits=commits)
             return out
         if s['role'] != 'operator':
             return out
-        # M85: kind as its directory records it while open, else as its usage line did.
-        kind = read_kind(s['working_directory']) if not s['closed'] and s.get('working_directory') else None
-        out['kind'] = kind or self.usage.kinds.get(name)
+        out['kind'] = s['kind']                                      # M85, R360: its record's
         out['exit_code'] = None if s['closed'] else exit_code(s)       # M110
         out['cancelled'] = s['status'] == 'cancelled'                  # H6
         if s['closed']:
@@ -937,6 +931,7 @@ def _arr(items):
 LOOP_ROW = _obj({'id': I, 'current_cycle': I, 'last_audit': I, 'empty_cycles': I, 'phase': S,
                  'stopped': I, 'reason': S0, 'updated_at': S})
 SESSION_ROW = {'name': S, 'role': S, 'cycle': I0, 'status': S, 'handle': S0, 'working_directory': S0,
+               'kind': {'type': ['string', 'null'], 'enum': [*KINDS, None]},
                'started_at': S, 'ended_at': S0, 'closed': B, 'cost_usd': N0, 'credits': N0, 'alive': B0}
 CYCLE_SHORT_P = {'id': I, 'status': S, 'planner_session': S0, 'planned_at': S, 'headline': S0,
                  'curator_session': S0, 'curated_at': S0}

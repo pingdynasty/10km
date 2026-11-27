@@ -81,7 +81,7 @@ msm loop stop <reason>  # R41
 msm loop get  # R42
 msm loop update <json>  # R43
 
-msm session create <role> [username] -> {session}  # R44
+msm session create <role> [username] [--kind one_shot|interactive] -> {session}  # R44
 msm session update <name> <json>     -> {session}  # R45
 msm session get <name>               -> {session}  # R46
 msm session list [filter]            -> [sessions]  # R47
@@ -155,6 +155,7 @@ Session { name: string,  # R96
           status: active|done|expired|cancelled,
           handle: string|null,
           working_directory: string,
+          kind: one_shot|interactive|null,
           started_at: time,
           ended_at: time|null,
           closed: boolean,
@@ -270,6 +271,7 @@ The script returns exit status:
 **R357** `msm session list` includes closed sessions, without their `agent_log`; its filter selects open ones with `{"closed": false}`. The Dispatcher, the Curator's scripts and the status report act on open sessions only.
 **R358** `10km metrics` reads past sessions from closed sessions; the usage log adds per-run figures.
 **R359** A database created by an older 10km (an older `user_version`) is refused by every command, with a message giving its version and saying to use the 10km it was created with. There is no migration.
+**R360** An operator session's `kind` says how its agent is launched: `one_shot` (`10km session start --detach`) or `interactive` (`--terminal`); null for one started in a shell or without an agent, and for other roles. It is given to `session create` and never changes.
 
 ## Dispatcher
 **R136** The Dispatcher is invoked periodically, e.g. by cron, at an interval set in the configuration.

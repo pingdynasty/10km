@@ -218,6 +218,30 @@ class TestRemove(HistoryCase):
         self.assertEqual(self.run_msm("session", "get", closed).returncode, msm.ENOENT)
 
 
+class TestKind(HistoryCase):
+    def run_msm(self, *args):
+        env = dict(os.environ, MSM_DB=self.cfg.db)
+        env.pop("LOOP_SESSION", None)
+        return subprocess.run([MSM, *args], env=env, capture_output=True, text=True)
+
+    def test_kind_is_set_at_create_for_operator_sessions_only(self):  # R360 R44
+        p = self.run_msm("session", "create", "operator", "ann", "--kind", "interactive")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        made = json.loads(p.stdout)
+        self.assertEqual(made["kind"], "interactive")
+        p = self.run_msm("session", "create", "--kind", "one_shot", "operator", "bo")   # anywhere in the line
+        self.assertEqual(json.loads(p.stdout)["kind"], "one_shot")
+        self.assertIsNone(json.loads(self.run_msm("session", "create", "operator", "cy").stdout)["kind"])
+        for bad in (("operator", "dee", "--kind", "manual"), ("auditor", "--kind", "one_shot"),
+                    ("operator", "eve", "--kind")):
+            with self.subTest(args=bad):
+                self.assertEqual(self.run_msm("session", "create", *bad).returncode, msm.EINVAL)
+        self.assertEqual(self.run_msm("session", "update", made["name"], '{"kind": "one_shot"}').returncode,
+                         msm.EINVAL)                        # never changes
+        sessions.close(self.cfg, made["name"])
+        self.assertEqual(self.row(made["name"])["kind"], "interactive")   # kept once closed
+
+
 class TestCancel(HistoryCase):
     def test_a_done_session_cancelled_ends_when_cancelled(self):  # R353 R355
         name = self.done_operator()

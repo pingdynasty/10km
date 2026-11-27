@@ -138,7 +138,7 @@ def _session_to_mtv01(r):
     r['created_at'] = r.pop('started_at')
     ended = r.pop('ended_at')
     r['updated_at'] = ended if ended is not None else r['created_at']
-    for k in ('closed', 'cost_usd', 'credits'):
+    for k in ('kind', 'closed', 'cost_usd', 'credits'):
         r.pop(k, None)
     order = ('name', 'role', 'cycle', 'status', 'handle', 'working_directory', 'created_at', 'updated_at', 'alive')
     return {k: r[k] for k in order if k in r}
@@ -729,10 +729,10 @@ class TestSessionOutcome(SessionsBase):
                 self.assertNotIn('branches', out)
         self.assertNotIn('cancelled', self.get(sessionfixtures.WORKER))
 
-    def test_cancelled_without_a_usage_line(self):  # H6: a session whose agent never ran
+    def test_cancelled_without_a_usage_line(self):  # R355 R360: its record keeps its kind
         os.remove(os.path.join(self.root, '.10km', 'usage.jsonl'))
         out = self.get(sessionfixtures.CANCELLED)
-        self.assertEqual((out['cancelled'], out['kind'], out['usage']), (True, None, []))
+        self.assertEqual((out['cancelled'], out['kind'], out['usage']), (True, 'one_shot', []))
         self.assertEqual(set(to_mtv01('sessions.get', out)), {'session', 'usage', 'task', 'name'})
 
     def test_to_mtv01_drops_them(self):  # mtv 0.1 parity (M41)

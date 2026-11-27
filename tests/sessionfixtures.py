@@ -76,9 +76,11 @@ def make_loop(root):
           "'2026-11-22T09:00:00Z')", (name, role, cycle, os.path.join(root, name)))
     con.commit()
     mtvfixtures.to_v3(con)
+    x("update sessions set kind = 'interactive' where name = ?", (BROKEN,))   # R360: as created
+    x("update sessions set kind = 'one_shot' where name = ?", (ONESHOT,))
     # As `10km session cancel` leaves it (H6): closed, cancelled, with its cost.
-    x("insert into sessions (name, role, cycle, status, handle, working_directory, started_at, ended_at, "
-      "closed, cost_usd) values (?, 'operator', null, 'cancelled', 'process:1:x', ?, '2026-11-22T10:00:00Z', "
+    x("insert into sessions (name, role, cycle, status, handle, working_directory, kind, started_at, ended_at, "
+      "closed, cost_usd) values (?, 'operator', null, 'cancelled', 'process:1:x', ?, 'one_shot', '2026-11-22T10:00:00Z', "
       "'2026-11-22T10:30:00Z', 1, 0.25)", (CANCELLED, os.path.join(root, CANCELLED)))
     con.commit()
     con.close()
@@ -86,7 +88,7 @@ def make_loop(root):
               'recorded_at': '2026-11-21T10:00:00Z', 'duration_ms': 60_000, 'total_cost_usd': 0.75},
              {'cycle': None, 'role': 'operator', 'session': ACTIVE, 'harness': 'claude',
               'recorded_at': '2026-11-22T10:00:00Z', 'duration_ms': 60_000, 'total_cost_usd': 0.5},
-             {'cycle': None, 'role': 'operator', 'session': CANCELLED, 'harness': 'claude', 'kind': 'one_shot',
+             {'cycle': None, 'role': 'operator', 'session': CANCELLED, 'harness': 'claude',
               'recorded_at': '2026-11-22T10:30:00Z', 'duration_ms': 30_000, 'total_cost_usd': 0.25}]
     with open(os.path.join(dot, 'usage.jsonl'), 'w') as f:
         for r in usage:
@@ -128,14 +130,12 @@ def make_loop(root):
 
     _worktree(root, BROKEN, 'loop', 'main')   # no proj worktree
     broken = os.path.join(root, BROKEN)
-    _write(os.path.join(broken, 'session.json'), json.dumps({'kind': 'interactive'}))
     _write(os.path.join(broken, 'terminal.json'), json.dumps({'cols': 80, 'rows': 24, 'code': 0}))
     with open(os.path.join(broken, 'terminal.log'), 'wb') as f:
         f.write(TERMINAL_LOG)
 
     oneshot = os.path.join(root, ONESHOT)
     os.makedirs(oneshot)
-    _write(os.path.join(oneshot, 'session.json'), json.dumps({'kind': 'one_shot'}))
     _write(os.path.join(oneshot, 'agent.json'), json.dumps(
         {'code': 3, 'started_at': '2026-11-22T09:00:00Z', 'exited_at': '2026-11-22T09:05:00Z'}))
 

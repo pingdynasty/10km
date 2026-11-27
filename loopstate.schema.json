@@ -111,6 +111,13 @@
             "null"
           ]
         },
+        "kind": {
+          "enum": [
+            "one_shot",
+            "interactive",
+            null
+          ]
+        },
         "started_at": {
           "type": [
             "string",
@@ -157,6 +164,7 @@
         "status",
         "handle",
         "working_directory",
+        "kind",
         "started_at",
         "ended_at",
         "closed",

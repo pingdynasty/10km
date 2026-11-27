@@ -16,7 +16,7 @@ ARGV = W + "TestArgv.test_each_tool_runs_its_command"
 MAP = {
     "M77": [DETACH, O + "TestDetach.test_agent_environment_and_directory",
             O + "TestStop.test_stops_the_agent_and_the_session_stays_active",
-            "tests/test_usage.py:UsageTest.test_records_operator_agents_with_their_kind"],
+            "tests/test_usage.py:UsageTest.test_records_operator_agents"],
     "M78": [O + "TestDispatcherLeavesItAlone.test_never_timed_out_stopped_or_counted",
             TC + "test_the_dispatcher_leaves_it_alone"],
     "M80": [O + "TestStop.test_stops_the_agent_and_the_session_stays_active",

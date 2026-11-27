@@ -28,18 +28,19 @@ import binascii
 import errno
 import json
 import os
+import pathlib
 import re
 import signal
+import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
 import time
 
-from . import mcp
+from . import mcp, msm
 from .config import BIN
 from .mcptools import ToolError
-from .usage import read_kind
 
 WRITE_TIMEOUT = 120          # M33
 OUTPUT_CAP = 64 * 1024       # the tail of stdout and of stderr kept in a result
@@ -167,7 +168,20 @@ def _terminal_dir(cfg, tool, name):
     if not SESSION_NAME.fullmatch(name) or name in (".", ".."):
         raise ToolError(f"{tool}: no session {name!r} in this loop")
     directory = os.path.join(cfg.root, name)
-    if read_kind(directory) != "interactive":
+    try:  # read-only, as the read tools read loop.db (M35)
+        db = sqlite3.connect(pathlib.Path(os.path.abspath(cfg.db)).as_uri() + "?mode=ro", uri=True, timeout=5)
+        try:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version != msm.SCHEMA_VERSION:   # R359
+                raise ToolError(f"{tool}: the loop database is schema version {version}; this 10km "
+                                f"reads version {msm.SCHEMA_VERSION}")
+            row = db.execute("SELECT kind, closed FROM sessions WHERE name = ?", (name,)).fetchone()
+            row = dict(zip(("kind", "closed"), row)) if row else None
+        finally:
+            db.close()
+    except sqlite3.Error as e:
+        raise ToolError(f"{tool}: can't read the session: {e}")
+    if row is None or row["kind"] != "interactive" or row["closed"]:
         raise ToolError(f"{tool}: {name} is not an interactive operator session of this loop")
     return directory
 

@@ -200,10 +200,10 @@ class TestStartTerminal(TerminalCase):
         self.assertTrue(wait_for(lambda: self.alive(name) is False))
         self.assertEqual(opsessions.terminal_status(self.dir(name))["code"], 3)
         self.assertEqual(self.record(name)["status"], "active")
-        self.dispatch()  # records the exited agent's usage, with its kind (M77)
+        self.dispatch()  # records the exited agent's usage (M77)
         [line] = self.usage()
-        self.assertEqual((line["session"], line["role"], line["kind"]),
-                         (name, "operator", "interactive"))
+        self.assertEqual((line["session"], line["role"]), (name, "operator"))
+        self.assertEqual(self.record(name)["kind"], "interactive")      # R360
 
     def test_default_size(self):  # M90
         name = self.started()

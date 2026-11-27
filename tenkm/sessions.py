@@ -34,15 +34,16 @@ def _add_worktree(cfg, repo, name, worktree, base):
         raise
 
 
-def create(cfg, role, username=None, setup=None):
+def create(cfg, role, username=None, setup=None, kind=None):
     """Create a session for a role (R128-R131). Returns its record; raises
     SessionError with the codes of R132-R135. Callers creating several sessions
-    share one setup dict; the first to need it fills it with repo_setup(cfg)."""
+    share one setup dict; the first to need it fills it with repo_setup(cfg). kind is
+    an operator session's (R360)."""
     setup = {} if setup is None else setup
     with lock(cfg, "session"):
         try:
             with msm.transaction(cfg.db) as m:
-                session = m.session_create(role, username, cfg.root)
+                session = m.session_create(role, username, cfg.root, kind)
         except msm.MSMError as e:
             raise SessionError(e.code, e.message)
         name, directory = session["name"], session["working_directory"]
