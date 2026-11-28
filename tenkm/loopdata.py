@@ -429,6 +429,7 @@ class LoopData:
                 'issues': sum(counts.values()), 'issue_status': counts,
                 'backlog_open': counts.get('backlog:open', 0),
                 'audits': (self.q1('select count(*) n from audits') or {}).get('n', 0),
+                'sessions': (self.q1('select count(*) n from sessions') or {}).get('n', 0),   # M43
                 'last_audit_at': (self.q1('select max(created_at) t from audits') or {}).get('t'),
                 'usage_sessions': len(U), 'cost': round(self.usage.total(), 4),
                 'credits': round(self.usage.credits(), 2),     # M69: never added to cost
@@ -967,7 +968,8 @@ OUT = {
         'escalations': _arr(_obj({**ISSUE_SHORT_P, 'description': S0}, ('id', 'type', 'status'))),
         'backlog': _arr(ISSUE_SHORT_O), 'audits': _arr(_obj({'id': I, 'created_at': S}, ('id',))),
         'counts': _obj({'cycles': I, 'tasks': I, 'task_status': _t('object'), 'issues': I,
-                        'issue_status': _t('object'), 'backlog_open': I, 'audits': I, 'last_audit_at': S0,
+                        'issue_status': _t('object'), 'backlog_open': I, 'audits': I, 'sessions': I,
+                        'last_audit_at': S0,
                         'usage_sessions': I, 'cost': N, 'credits': N, 'cycle_cost': N},
                        ('cycles', 'tasks', 'issues', 'audits', 'cost', 'credits')),
         'last_session_at': N0, 'first_at': N0, 'first_session_at': N0, 'repos': _arr(REPO_ROW),

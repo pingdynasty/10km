@@ -159,7 +159,8 @@ def to_mtv01(tool, out):
     - H4's session fields (loop.live's sessions, sessions.get's session) back to 0.1's.
     """
     if tool == 'loop.live':
-        return {**out, 'sessions': [_session_to_mtv01(r) for r in out['sessions']]}
+        counts = {k: v for k, v in out['counts'].items() if k != 'sessions'}       # M43's count is new
+        return {**out, 'counts': counts, 'sessions': [_session_to_mtv01(r) for r in out['sessions']]}
     if tool == 'sessions.get':
         out = {**out, 'session': _session_to_mtv01(out['session'])}
         outcome = ('exit_code', 'cancelled')
@@ -587,7 +588,10 @@ class TestSessionSearch(SessionsBase):
         json.dumps(u, allow_nan=False)
 
     def test_open_sessions_only_in_loop_live(self):  # M43
-        names = {s['name'] for s in self.call(self.data, 'loop.live')['sessions']}
+        live = self.call(self.data, 'loop.live')
+        names = {s['name'] for s in live['sessions']}
+        self.assertEqual(live['counts']['sessions'], self.search()['total'])      # open and closed: 5
+        self.assertEqual(live['counts']['sessions'], 5)
         self.assertEqual(len(names), 4)
         self.assertNotIn(sessionfixtures.CANCELLED, names)
 
