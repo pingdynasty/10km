@@ -213,8 +213,8 @@ class TestLoopControl(ScriptCase):
         self.addCleanup(self.kill_runner)
 
     def kill_runner(self):
-        pid = self.runner()
-        if pid:
+        pid = self.runner()  # from the run-loop lock this test's loop holds
+        if pid and pid > 1:
             os.kill(pid, signal.SIGKILL)
 
     def heartbeat(self):

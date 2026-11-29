@@ -294,7 +294,7 @@ Then, by phase:
 
 ### Session Time-out
 **R155** The Dispatcher times out sessions that have run longer than the configured limit. **R156** Operator sessions are never timed out.
-**R157** It asks the launcher to stop the agent (process launcher: SIGTERM, a short grace period, then SIGKILL) and sets the session status to expired. **R158** If the launcher cannot confirm the agent stopped, the Dispatcher also creates a non-blocking operator escalation naming the session.
+**R157** It asks the launcher to stop the agent (process launcher: SIGTERM, a short grace period, then SIGKILL, each only while the process group is verifiably the agent's: its leader has the handle's pid and start time, or, once the leader has exited, a member started no earlier; a handle whose pid isn't above 1 is never signalled) and sets the session status to expired. **R158** If the launcher cannot confirm the agent stopped, the Dispatcher also creates a non-blocking operator escalation naming the session.
 **R159** The Dispatcher may also expire sessions whose launcher reports them not running, after a start grace period. **R160** Sessions not launched by the Dispatcher have no handle.
 
 Notes:

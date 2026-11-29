@@ -108,6 +108,10 @@ class Host:
         pid, master = pty.fork()
         if pid == 0:  # the agent: its own session, the terminal as stdio
             try:
+                # the host ignores these; the agent gets the defaults back, so it ends
+                # when its terminal closes (SIGHUP) as a terminal program does
+                signal.signal(signal.SIGHUP, signal.SIG_DFL)
+                signal.signal(signal.SIGINT, signal.SIG_DFL)
                 set_size(0, self.cols, self.rows)
                 for fd in (self.log, self.inp, self._inw, self.ctl, self._ctlw):
                     os.close(fd)

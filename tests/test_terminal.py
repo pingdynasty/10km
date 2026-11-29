@@ -34,19 +34,6 @@ def _b64(data):
     return base64.b64encode(data).decode("ascii")
 
 
-def _kill_agent(directory):
-    """Kill an agent a test left behind (it runs in its own session, not the host's group)."""
-    status = opsessions.terminal_status(directory)
-    for key in ("agent_pid", "host_pid"):
-        pid = status.get(key)
-        if isinstance(pid, int):
-            for kill in (os.killpg, os.kill):
-                try:
-                    kill(pid, signal.SIGKILL)
-                except OSError:
-                    pass
-
-
 @unittest.skipUnless(shutil.which("bash"), "needs bash")
 class TestHost(unittest.TestCase):
     """The host on its own, in a temporary directory (M91-M93)."""
@@ -54,7 +41,6 @@ class TestHost(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="10km-termhost-")
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
-        self.addCleanup(_kill_agent, self.dir)
 
     def host(self, command=FAKE, cols=80, rows=24, grace=1):
         env = dict(testenv.clean_env(), TENKM_TERMINAL_AGENT=command)
@@ -63,9 +49,22 @@ class TestHost(unittest.TestCase):
         p = subprocess.Popen([sys.executable, "-I", HOST, self.dir, str(cols), str(rows),
                               str(grace)], env=env, stdin=subprocess.DEVNULL, stdout=out,
                              stderr=out, start_new_session=True)
-        self.addCleanup(lambda: p.poll() is None and p.kill())
+        self.addCleanup(self.end, p)  # the host it started; the host ends its agent
         self.assertTrue(wait_for(lambda: b"fake> " in self.log() or p.poll() is not None))
         return p
+
+    @staticmethod
+    def end(p):
+        """SIGTERM to the host this test started (its own child, by pid): the host stops
+        its agent, which runs in a session of its own. A host that won't go is killed;
+        its agent then sees its terminal close."""
+        if p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
 
     def log(self):
         try:
@@ -123,15 +122,7 @@ class TestHost(unittest.TestCase):
 
 
 def _exists(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    # A zombie (not yet reaped by init) counts as gone.
-    p = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
-    return bool(p.stdout.strip()) and not p.stdout.strip().startswith("Z")
+    return testenv.running(pid)
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
@@ -149,7 +140,8 @@ class TerminalCase(OneShotCase):
         name = p.stdout.strip()
         self.assertEqual(p.stdout, name + "\n")  # stdout: the session name only
         self.assertRegex(name, rf"^operator-ann-{SUFFIX}$")
-        self.addCleanup(_kill_agent, self.dir(name))
+        # the host, through its session's handle (verified); the host ends its agent
+        self.addCleanup(testenv.kill_handle, self.record(name)["handle"])
         self.assertTrue(wait_for(lambda: b"fake> " in self.log(name)), self.log(name))
         return name
 

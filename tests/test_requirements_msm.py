@@ -240,8 +240,8 @@ class TestSessions(MsmCase):
     def test_update_get_and_list_with_a_filter(self):  # R45 R46 R47 R57 R58 R60
         name = self.ok("session", "create", "operator", "mars")["name"]
         self.ok("session", "create", "operator", "venus")
-        s = self.ok("session", "update", name, '{"handle": "process:1:x"}')
-        self.assertEqual((s["name"], s["handle"]), (name, "process:1:x"))
+        s = self.ok("session", "update", name, '{"handle": "process:999999999:x"}')
+        self.assertEqual((s["name"], s["handle"]), (name, "process:999999999:x"))
         self.assertIsNone(self.ok("session", "update", name, '{"handle": null}')["handle"])
         self.assertEqual(self.ok("session", "get", name)["name"], name)
         self.assertEqual(len(self.ok("session", "list")), 2)

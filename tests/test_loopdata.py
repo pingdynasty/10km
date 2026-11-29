@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(TESTS))
 from mtvfixtures import make_loop  # noqa: E402
 import sessionfixtures  # noqa: E402
 from tenkm import loopdata  # noqa: E402
+from tenkm.launchers import process  # noqa: E402
 from tenkm.loopdata import LoopData, LoopUnavailable, Usage, read_tools  # noqa: E402
 from tenkm.mcptools import ToolError  # noqa: E402
 
@@ -879,13 +880,10 @@ class TestStatusReport(Base):
                     pid = int(f.read())
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
-                    try:
-                        os.kill(pid, 0)
-                    except ProcessLookupError:
+                    if not testenv.running(pid):
                         break
                     time.sleep(0.05)
                 else:
-                    os.kill(pid, 9)
                     self.fail('the command\'s child outlived the time-out')
 
     def test_real_10km_status(self):
@@ -1039,8 +1037,14 @@ class TestDataRules(Base):
         root, data = self.loop('basic')
         s = self.call(data, 'sessions.get', name='cycle3-worker1-cccc')['session']
         self.assertIsInstance(s['alive'], bool)
-        self.assertIs(loopdata.alive(f'process:{os.getpid()}:x', root), True)
-        self.assertIsNone(loopdata.alive(f'process:{os.getpid()}:x', os.path.join(root, 'gone')))
+        # a group this test starts (and ends: its own child) gives a real handle
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
+                                 start_new_session=True)
+        self.addCleanup(lambda: (child.kill(), child.wait()))
+        handle = f"process:{child.pid}:{process._ps(child.pid, 'lstart')}"
+        self.assertIs(loopdata.alive(handle, root), True)
+        self.assertIs(loopdata.alive(f'process:{child.pid}:x', root), False)   # not that process
+        self.assertIsNone(loopdata.alive(handle, os.path.join(root, 'gone')))
         self.assertIsNone(loopdata.alive('container:abc', root))
 
     def test_imported_cycles(self):

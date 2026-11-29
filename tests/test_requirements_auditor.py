@@ -1,6 +1,5 @@
 """Requirement tests for the Auditor, Kickoff and Notification sections."""
 import os
-import signal
 import subprocess
 import sys
 import unittest
@@ -128,7 +127,7 @@ class TestNotification(LoopCase):
         with self.m() as m:
             [s] = [s for s in m.list("session") if s["role"] == "curator"]
             m.session_update(s["name"], {"handle": "nosuch:x"})
-        os.killpg(int(s["handle"].split(":")[1]), signal.SIGKILL)  # no launcher can now
+        testenv.kill_handle(s["handle"])  # the launched agent, verified; no launcher can now
         dispatch.run_pass(self.reload(CURATOR_TIMEOUT="-1", LOOP_AGENT=""))
         with self.m() as m:
             self.assertTrue(any(i["severity"] == "high" for i in m.list("issue")))

@@ -89,20 +89,15 @@ def imported(cycle):
 def alive(handle, wd=None):
     """True/False for a local process handle; None when it can't be known.
 
-    M72: no working directory on this host means the pid can't be trusted.
+    M72: no working directory on this host means the pid can't be trusted. The
+    process launcher decides, by `ps` (pid and start time); nothing is signalled.
     """
     if wd and not os.path.isdir(wd):
         return None
-    m = re.match(r'process:(\d+)', handle or '')
-    if not m:
+    if not (handle or '').startswith('process:'):
         return None
-    try:
-        os.kill(int(m.group(1)), 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except (PermissionError, OverflowError):
-        return True
+    from .launchers import process
+    return process.alive(None, handle)
 
 
 def _json_file(path, limit=MAX_RECORD):

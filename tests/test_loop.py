@@ -45,10 +45,7 @@ class LoopCase(unittest.TestCase):
         except (sqlite3.DatabaseError, msm.MSMError):
             handles = []
         for h in handles:
-            try:
-                os.killpg(int(h.split(":")[1]), 9)
-            except (ProcessLookupError, PermissionError, ValueError, IndexError):
-                pass
+            testenv.kill_handle(h)
         self.patch.stop()
         self.tmp.cleanup()
 

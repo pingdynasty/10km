@@ -26,13 +26,7 @@ from tenkm import msm  # noqa: E402
 
 def alive(pid):
     """True while process pid exists (agents are not our children: no zombies)."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
+    return testenv.running(pid)
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
@@ -84,7 +78,8 @@ class ScenarioCase(ScriptCase):
         pids = []
         for s in self.sessions():
             handle = (s.get("handle") or "").split(":")
-            if handle[0] == "process" and len(handle) > 1 and handle[1].isdigit():
+            if handle[0] == "process" and len(handle) > 1 and handle[1].isdigit() \
+                    and int(handle[1]) > 1:
                 pids.append(int(handle[1]))
         return [p for p in pids if alive(p)]
 

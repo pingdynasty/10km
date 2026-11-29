@@ -84,7 +84,7 @@ class TestClosing(HistoryCase):
         name = sessions.create(self.cfg, "operator", "mars")["name"]
         self.assertIsNone(self.row(name)["ended_at"])
         with self.m() as m:
-            m.session_update(name, {"handle": "process:1:x"})  # not a status change
+            m.session_update(name, {"handle": "process:999999999:x"})  # not a status change
             self.assertIsNone(msm.to_dict(m.get_row("session", name))["ended_at"])
 
     def test_protected_branches_stay(self):  # R349 R206
