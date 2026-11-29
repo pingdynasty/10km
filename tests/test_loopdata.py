@@ -1,5 +1,5 @@
 """Tests for tenkm.loopdata: the read-only data layer and tool definitions behind
-the MCP read tools (docs/requirements-mcp.md M17, M35, M36, M41-M57, M68-M76, M109).
+the MCP read tools (docs/requirements-mcp.md M17, M35, M36, M41-M57, M68-M76, M113).
 
 The fixture loops are mtv's (tests/mtvfixtures.py) and the reference outputs are
 mtv 0.1's golden files (tests/golden_mtv/), compared under the same frozen time,
@@ -128,6 +128,22 @@ def _drop_kind(got):
     return got
 
 
+def _session_to_mtv01(r):
+    """H4: a session row back to 0.1's: started_at and ended_at were created_at and
+    updated_at (an active session's updated_at was its created_at); closed, cost_usd
+    and credits are new."""
+    if r is None:
+        return None
+    r = dict(r)
+    r['created_at'] = r.pop('started_at')
+    ended = r.pop('ended_at')
+    r['updated_at'] = ended if ended is not None else r['created_at']
+    for k in ('kind', 'closed', 'cost_usd', 'credits'):
+        r.pop(k, None)
+    order = ('name', 'role', 'cycle', 'status', 'handle', 'working_directory', 'created_at', 'updated_at', 'alive')
+    return {k: r[k] for k in order if k in r}
+
+
 def to_mtv01(tool, out):
     """A read tool's structuredContent back to mtv 0.1's value: the one place that undoes
     10km's stated differences from 0.1 (M41), for the golden comparison and PH4's parity test.
@@ -139,9 +155,14 @@ def to_mtv01(tool, out):
       operator sessions, one of its values) and removed;
     - M85's `commits` on sessions.get (removed operator sessions), removed;
     - M110's `exit_code` and M111's `cancelled` (with cancelled_at, user, branches) on
-      operator sessions' sessions.get, present exactly with `kind`, removed.
+      operator sessions' sessions.get, present exactly with `kind`, removed;
+    - H4's session fields (loop.live's sessions, sessions.get's session) back to 0.1's.
     """
+    if tool == 'loop.live':
+        counts = {k: v for k, v in out['counts'].items() if k != 'sessions'}       # M43's count is new
+        return {**out, 'counts': counts, 'sessions': [_session_to_mtv01(r) for r in out['sessions']]}
     if tool == 'sessions.get':
+        out = {**out, 'session': _session_to_mtv01(out['session'])}
         outcome = ('exit_code', 'cancelled')
         if any((k in out) != ('kind' in out) for k in outcome):
             raise AssertionError(f'sessions.get {out["name"]}: exit_code and cancelled go with kind (M110, M111)')
@@ -151,8 +172,8 @@ def to_mtv01(tool, out):
         return {**out, 'rows': [_drop_imported(tool, r) for r in out['rows']]}
     if tool == 'cycles.get':
         return _drop_imported(tool, out)
-    if tool == 'loop.schema':
-        return [out['user_version'], out['supported'], out['missing']]
+    if tool == 'loop.schema':     # H9: schema 3 is 0.1's 2 with closed sessions
+        return [2 if out['user_version'] == 3 else out['user_version'], out['supported'], out['missing']]
     if tool == 'audits.list':
         return out['rows']
     if tool == 'docs.get':
@@ -277,9 +298,9 @@ class TestGolden(Base):
     def test_golden_tools_cover_spec_reads(self):
         for kind in ('basic', 'full'):
             stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, kind))}
-            # status.report, metrics.report, sessions.worktrees and sessions.terminal_read have
-            # no mtv 0.1 source; tested below and in tests/test_terminal.py.
-            self.assertEqual(stems | {'status.report', 'metrics.report', 'sessions.worktrees',
+            # status.report, sessions.search, sessions.worktrees and sessions.terminal_read
+            # have no mtv 0.1 source; tested below and in tests/test_terminal.py.
+            self.assertEqual(stems | {'status.report', 'sessions.search', 'sessions.worktrees',
                                       'sessions.terminal_read'},
                              set(loopdata.ORDER), kind)
 
@@ -310,9 +331,9 @@ class TestToolDefinitions(Base):
         tools = read_tools(data)
         self.assertEqual([t['name'] for t in tools], [
             'loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
-            'audits.list', 'audits.get', 'sessions.get', 'sessions.worktrees', 'sessions.log',
+            'audits.list', 'audits.get', 'sessions.get', 'sessions.search', 'sessions.worktrees', 'sessions.log',
             'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status',
-            'status.report', 'metrics.report'])
+            'status.report'])
         for t in tools:
             self.assertEqual(set(t), {'name', 'description', 'inputSchema', 'outputSchema', 'handler', 'write'})
             self.assertIs(t['write'], False)
@@ -425,8 +446,7 @@ class TestOutputSchemas(Base):
 
 class TestPayloadBudget(Base):
     def test_defaults_under_16k(self):
-        """M57: each read tool at default parameters returns under 16 KB of JSON on every fixture
-        (metrics.report included, M109)."""
+        """M57: each read tool at default parameters returns under 16 KB of JSON on every fixture."""
         for kind in FIXTURES:
             _, data = self.loop(kind)
             tools = self.tools(data)
@@ -458,6 +478,122 @@ class SessionsBase(Base):
     def rev(self, repo, ref):
         return subprocess.run(['git', '-C', os.path.join(self.root, 'central', repo), 'rev-parse', ref],
                               capture_output=True, text=True, check=True).stdout.strip()
+
+
+class TestSessionSearch(SessionsBase):
+    """M113: sessions.search over open and closed sessions (sessionfixtures' loop: four
+    open sessions and CANCELLED, closed, $0.25)."""
+
+    def search(self, **a):
+        out = self.call(self.data, 'sessions.search', **a)
+        self.assertEqual(validate(out, self.tools(self.data)['sessions.search']['outputSchema']), [])
+        return out
+
+    def test_open_and_closed_newest_first_with_totals(self):  # M113 M69
+        out = self.search()
+        names = [r['name'] for r in out['rows']]
+        self.assertEqual(out['total'], 5)
+        self.assertEqual(names[0], sessionfixtures.CANCELLED)           # started latest
+        self.assertEqual(out['totals'], {'cost_usd': 0.25, 'credits': None})
+        self.assertNotIn('agent_log', out['rows'][0])
+        self.assertIs(out['rows'][0]['closed'], True)
+
+    def test_filters(self):  # M113
+        self.assertEqual([r['name'] for r in self.search(closed=True)['rows']], [sessionfixtures.CANCELLED])
+        self.assertEqual(self.search(closed=False)['total'], 4)
+        self.assertEqual([r['name'] for r in self.search(role='worker')['rows']], [sessionfixtures.WORKER])
+        self.assertEqual(self.search(status='cancelled')['total'], 1)
+        self.assertEqual(self.search(status='all', role='all')['total'], 5)
+        self.assertEqual(self.search(cycle=1)['total'], 1)
+        self.assertEqual([r['name'] for r in self.search(q='GUS')['rows']], [sessionfixtures.CANCELLED])
+        self.assertEqual(self.search(q="x' or '1'='1")['total'], 0)
+        start = loopdata.ts('2026-11-22T10:00:00Z')
+        self.assertEqual([r['name'] for r in self.search(**{'from': start})['rows']], [sessionfixtures.CANCELLED])
+        self.assertEqual(self.search(to=start - 1)['total'], 4)
+        self.assertEqual(self.search(closed=False)['totals'], {'cost_usd': None, 'credits': None})
+
+    def test_paging(self):  # M113 M112
+        page = self.search(offset=1, limit=2)
+        self.assertEqual((page['total'], page['offset'], len(page['rows'])), (5, 1, 2))
+        self.assertEqual(page['totals']['cost_usd'], 0.25)              # over every match, not the page
+        self.assertEqual(len(self.search(limit=10 ** 6)['rows']), 5)    # capped at 1000, not refused
+        self.assertEqual(len(self.search(limit=0)['rows']), 1)
+        with self.assertRaises(loopdata.ToolError):                     # negative: refused (M19)
+            self.search(offset=-1)
+
+    def test_a_closed_sessions_kept_log(self):  # M51 R354
+        con = sqlite3.connect(os.path.join(self.root, '.10km', 'loop.db'))
+        log = '...\n' + '\n'.join(json.dumps({'type': 'assistant', 'message': {'content': [
+            {'type': 'text', 'text': f'line {i}'}]}}) for i in range(5)) + '\nplain end\n'
+        con.execute('update sessions set agent_log = ? where name = ?', (log, sessionfixtures.CANCELLED))
+        con.commit()
+        con.close()
+        out = self.call(self.data, 'sessions.log', name=sessionfixtures.CANCELLED)
+        self.assertEqual(out['exists'], True)
+        self.assertEqual([e['t'] for e in out['events']], ['...'] + [f'line {i}' for i in range(5)] + ['plain end'])
+        tail = self.call(self.data, 'sessions.log', name=sessionfixtures.CANCELLED, tail_bytes=20)
+        self.assertIs(tail['truncated'], True)
+        self.assertEqual([e['t'] for e in tail['events']], ['plain end'])   # cut at a line start
+        self.assertEqual(self.call(self.data, 'sessions.log', name=sessionfixtures.REMOVED)['exists'], False)
+
+    def test_an_older_database_is_refused(self):  # R359 M44
+        con = sqlite3.connect(os.path.join(self.root, '.10km', 'loop.db'))
+        con.execute('pragma user_version = 2')
+        con.commit()
+        con.close()
+        with self.assertRaises(loopdata.LoopUnavailable) as e:
+            self.call(self.data, 'loop.live')
+        self.assertIn('schema version 2', str(e.exception))
+        self.assertEqual(self.call(self.data, 'loop.schema')['supported'], False)
+
+    def test_usage_sums_per_row(self):  # M113: runs and summed figures, no commit counts
+        rows = {r['name']: r for r in self.search(limit=100)['rows']}
+        self.assertEqual(rows[sessionfixtures.ACTIVE]['usage'],
+                         {'runs': 1, 'duration_ms': 60000, 'num_turns': None, 'input_tokens': None,
+                          'output_tokens': None})
+        self.assertEqual(rows[sessionfixtures.WORKER]['usage']['runs'], 0)
+        self.assertNotIn('commits', rows[sessionfixtures.CANCELLED])
+        with open(os.path.join(self.root, '.10km', 'usage.jsonl'), 'a') as f:
+            f.write(json.dumps({'session': sessionfixtures.ACTIVE, 'role': 'operator', 'duration_ms': 1000,
+                                'num_turns': 3, 'input_tokens': 10, 'output_tokens': 7,
+                                'recorded_at': '2026-11-22T11:00:00Z'}) + '\n')
+        u = {r['name']: r for r in self.search(limit=100)['rows']}[sessionfixtures.ACTIVE]['usage']
+        self.assertEqual(u, {'runs': 2, 'duration_ms': 61000, 'num_turns': 3, 'input_tokens': 10, 'output_tokens': 7})
+
+    def test_a_default_page_of_many_sessions_is_under_16k(self):  # M57 M113
+        con = sqlite3.connect(os.path.join(self.root, '.10km', 'loop.db'))
+        names = [f'cycle{200 + i}-worker{1 + i % 3}-{i:08d}' for i in range(60)]
+        con.executemany("insert into sessions (name, role, cycle, status, handle, working_directory, started_at, "
+                        "ended_at, closed, cost_usd) values (?, 'worker', ?, 'done', 'process:123456:Thu Nov 26 '"
+                        "'10:00:00 2026', ?, '2026-11-26T10:00:00Z', '2026-11-26T10:45:00Z', 1, 1.2345)",
+                        [(n, 200 + i, os.path.join(self.root, n)) for i, n in enumerate(names)])
+        con.commit()
+        con.close()
+        with open(os.path.join(self.root, '.10km', 'usage.jsonl'), 'a') as f:
+            for n in names:
+                f.write(json.dumps({'session': n, 'role': 'worker', 'duration_ms': 2_700_000, 'num_turns': 123,
+                                    'input_tokens': 1_234_567, 'output_tokens': 98_765,
+                                    'recorded_at': '2026-11-26T10:45:00Z'}) + '\n')
+        out = self.search()
+        self.assertEqual((len(out['rows']), out['total']), (20, 65))
+        self.assertLess(len(json.dumps(out).encode()), BUDGET)
+        self.assertEqual(out['rows'][0]['usage']['num_turns'], 123)
+
+    def test_non_finite_usage_is_skipped(self):  # M113
+        with open(os.path.join(self.root, '.10km', 'usage.jsonl'), 'a') as f:
+            f.write('{"session": "%s", "duration_ms": NaN, "num_turns": Infinity, "input_tokens": 5}\n'
+                    % sessionfixtures.ACTIVE)
+        u = {r['name']: r for r in self.search(limit=100)['rows']}[sessionfixtures.ACTIVE]['usage']
+        self.assertEqual((u['runs'], u['duration_ms'], u['num_turns'], u['input_tokens']), (2, 60000, None, 5))
+        json.dumps(u, allow_nan=False)
+
+    def test_open_sessions_only_in_loop_live(self):  # M43
+        live = self.call(self.data, 'loop.live')
+        names = {s['name'] for s in live['sessions']}
+        self.assertEqual(live['counts']['sessions'], self.search()['total'])      # open and closed: 5
+        self.assertEqual(live['counts']['sessions'], 5)
+        self.assertEqual(len(names), 4)
+        self.assertNotIn(sessionfixtures.CANCELLED, names)
 
 
 class TestSessionWorktrees(SessionsBase):
@@ -557,7 +693,7 @@ class TestSessionWorktrees(SessionsBase):
 
 
 class TestOperatorCommits(SessionsBase):
-    """M85: sessions.get's `commits` for an operator session removed from loop.db."""
+    """M85: sessions.get's `commits` for an operator session whose record was removed (M71)."""
 
     def test_removed_operator_session_has_its_trailer_commits(self):
         out = self.call(self.data, 'sessions.get', name=sessionfixtures.REMOVED)
@@ -619,11 +755,12 @@ class TestSessionOutcome(SessionsBase):
         os.symlink(os.path.join(self.root, sessionfixtures.BROKEN, 'terminal.json'), status)
         self.assertIsNone(self.get(sessionfixtures.ONESHOT)['exit_code'])        # not followed
 
-    def test_cancelled_session(self):  # M111
+    def test_cancelled_session(self):  # H6, M81: a closed, cancelled operator session
         out = self.get(sessionfixtures.CANCELLED)
-        self.assertIsNone(out['session'])
+        self.assertEqual((out['session']['status'], out['session']['closed'], out['session']['cost_usd']),
+                         ('cancelled', True, 0.25))
         self.assertEqual((out['cancelled'], out['cancelled_at'], out['user'], out['kind'], out['exit_code']),
-                         (True, '2026-11-22T10:30:00Z', 'gus', 'one_shot', 143))
+                         (True, '2026-11-22T10:30:00Z', 'gus', 'one_shot', None))
         sha = self.rev('proj', sessionfixtures.CANCELLED)
         self.assertEqual(out['branches'], [{'repo': 'proj', 'branch': sessionfixtures.CANCELLED, 'sha': sha,
                                             'subject': 'Add d', 'time': out['branches'][0]['time']}])
@@ -636,32 +773,11 @@ class TestSessionOutcome(SessionsBase):
                 self.assertNotIn('branches', out)
         self.assertNotIn('cancelled', self.get(sessionfixtures.WORKER))
 
-    def test_cancelled_without_a_usage_line(self):  # M111: a session whose agent never ran
+    def test_cancelled_without_a_usage_line(self):  # R355 R360: its record keeps its kind
         os.remove(os.path.join(self.root, '.10km', 'usage.jsonl'))
         out = self.get(sessionfixtures.CANCELLED)
         self.assertEqual((out['cancelled'], out['kind'], out['usage']), (True, 'one_shot', []))
         self.assertEqual(set(to_mtv01('sessions.get', out)), {'session', 'usage', 'task', 'name'})
-
-    def test_bad_records_are_ignored(self):  # M111: the record is untrusted loop data
-        path = os.path.join(self.root, '.10km', 'cancelled', sessionfixtures.CANCELLED + '.json')
-        with open(path) as f:
-            good = json.load(f)
-        for bad in ({**good, 'name': 'operator-x-0000'}, {**good, 'cancelled_at': 5}, [good], 'x' * 70000):
-            with self.subTest(record=str(bad)[:40]):
-                with open(path, 'w') as f:
-                    f.write(json.dumps(bad))
-                self.assertIs(self.get(sessionfixtures.CANCELLED)['cancelled'], False)
-        branches = [{'repo': 'proj', 'branch': 'b', 'sha': 5, 'subject': 's' * 5000, 'time': 'x'}, 'junk',
-                    {'repo': 1, 'branch': 'b'}] + [{'repo': 'r', 'branch': 'b'}] * 500
-        with open(path, 'w') as f:
-            json.dump({**good, 'user': ['gus'], 'kind': 'weird', 'exit_code': True, 'branches': branches}, f)
-        out = self.get(sessionfixtures.CANCELLED)
-        self.assertEqual(out['branches'][0], {'repo': 'proj', 'branch': 'b', 'sha': None,
-                                              'subject': 's' * loopdata.MAX_FIELD, 'time': None})
-        self.assertEqual((len(out['branches']), out['user'], out['kind'], out['exit_code']),
-                         (loopdata.MAX_BRANCHES, None, 'one_shot', None))
-        self.assertLess(len(json.dumps(out).encode()), BUDGET)    # M57 even so
-        self.assertIsNone(self.data.cancelled('../' + sessionfixtures.CANCELLED))
 
     def test_to_mtv01_drops_them(self):  # mtv 0.1 parity (M41)
         for name in (sessionfixtures.CANCELLED, sessionfixtures.ONESHOT):
@@ -742,7 +858,7 @@ class TestStatusReport(Base):
         self.assertLess(time.monotonic() - t0, 30)
 
     def test_timeout_kills_the_process_group(self):
-        """M56, M109: at the time-out the command and what it started are killed, as writes (M33)."""
+        """M56: at the time-out the command and what it started are killed, as writes (M33)."""
         root, _ = self.loop('basic')
         pidfile = os.path.join(self.tmp, 'child.pid')
         stub = self.stub('import os, subprocess, sys, time\n'
@@ -752,7 +868,7 @@ class TestStatusReport(Base):
                          f'os.rename({pidfile + ".tmp"!r}, {pidfile!r})\n'
                          'time.sleep(60)\n')
         data = LoopData(root, tenkm=stub, status_timeout=2)
-        for call in (data.status_report, data.metrics_report):
+        for call in (data.status_report,):
             with self.subTest(call=call.__name__):
                 if os.path.exists(pidfile):
                     os.remove(pidfile)
@@ -771,33 +887,6 @@ class TestStatusReport(Base):
                 else:
                     os.kill(pid, 9)
                     self.fail('the command\'s child outlived the time-out')
-
-    def test_metrics_report(self):
-        """M109: {code, stdout, stderr, secs} of `10km metrics [--cycle <cycle>]`, LOOP_ROOT the loop's."""
-        self.assertEqual(loopdata.IN['metrics.report']['properties'], {'cycle': {'type': 'integer'}})
-        root, _ = self.loop('basic')
-        stub = self.stub('import os, sys\nprint(sys.argv[1:], os.environ["LOOP_ROOT"])\n'
-                         'print("warn", file=sys.stderr)\nsys.exit(2)\n')
-        data = LoopData(root, tenkm=stub)
-        out = self.call(data, 'metrics.report')
-        self.assertEqual((out['code'], out['stdout'], out['stderr']), (2, f"['metrics'] {root}\n", 'warn\n'))
-        self.assertEqual(validate(out, loopdata.OUT['metrics.report']), [])
-        out = self.call(data, 'metrics.report', cycle=3)
-        self.assertEqual(out['stdout'], f"['metrics', '--cycle', '3'] {root}\n")
-        for bad in (0, -1, 'x', 1.5, True):
-            with self.subTest(cycle=bad), self.assertRaises(ToolError) as cm:
-                self.call(data, 'metrics.report', cycle=bad)
-            self.assertIn("'cycle'", str(cm.exception))
-
-    def test_real_10km_metrics(self):
-        """M109: the real `10km metrics` on a fixture loop, with and without a cycle."""
-        root, data = self.loop('basic')
-        for args in ({}, {'cycle': 1}):
-            with self.subTest(args=args):
-                out = self.call(data, 'metrics.report', **args)
-                self.assertEqual(validate(out, loopdata.OUT['metrics.report']), [])
-                self.assertEqual(out['code'], 0, out['stderr'])
-                self.assertTrue(out['stdout'].strip())
 
     def test_real_10km_status(self):
         """The default command is this checkout's bin/10km; it gives a result, whatever its code."""

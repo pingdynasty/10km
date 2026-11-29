@@ -84,11 +84,18 @@
             null
           ]
         },
+        "cycle": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "status": {
           "enum": [
             "active",
             "done",
             "expired",
+            "cancelled",
             null
           ]
         },
@@ -104,29 +111,66 @@
             "null"
           ]
         },
-        "created_at": {
+        "kind": {
+          "enum": [
+            "one_shot",
+            "interactive",
+            null
+          ]
+        },
+        "started_at": {
           "type": [
             "string",
             "null"
           ],
           "format": "date-time"
         },
-        "updated_at": {
+        "ended_at": {
           "type": [
             "string",
             "null"
           ],
           "format": "date-time"
+        },
+        "closed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cost_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "credits": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "agent_log": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "name",
         "role",
+        "cycle",
         "status",
         "handle",
         "working_directory",
-        "created_at",
-        "updated_at"
+        "kind",
+        "started_at",
+        "ended_at",
+        "closed",
+        "cost_usd",
+        "credits",
+        "agent_log"
       ]
     },
     "Cycle": {

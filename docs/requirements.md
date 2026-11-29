@@ -81,7 +81,7 @@ msm loop stop <reason>  # R41
 msm loop get  # R42
 msm loop update <json>  # R43
 
-msm session create <role> [username] -> {session}  # R44
+msm session create <role> [username] [--kind one_shot|interactive] -> {session}  # R44
 msm session update <name> <json>     -> {session}  # R45
 msm session get <name>               -> {session}  # R46
 msm session list [filter]            -> [sessions]  # R47
@@ -110,14 +110,14 @@ The state machine returns exit status:
 ### Side effects:
 1. **R66** Creating a Worker session claims the first waiting task: sets `session`, `started_at`, `status: active`.
 2. **R67** Updating a Worker session to done|expired sets its task to the same status and sets `done_at`.
-3. **R68** Removing a Worker session whose task is still `active` returns that task to `waiting`, clearing `session` and `started_at`.
+3. **R68** Closing a Worker session whose task is still `active` returns that task to `waiting`, clearing `session` and `started_at`.
 4. **R69** `cycle create` requires phase = plan and not stopped. **R70** It increments the cycle and creates the tasks. **R71** If phase = plan and the current cycle is open, it replaces that cycle and its tasks instead. **R72** It sets `empty_cycles` to the previous value + 1 if tasks is empty, or 0 otherwise.
 5. **R73** `cycle curate` closes the cycle and its tasks.
 6. **R74** `loop start` sets stopped = false, reason = null.
 7. **R75** `loop resume` sets stopped = false, reason = null. **R324** It sets `empty_cycles` to 0, so a loop stopped as idle runs again.
 8. **R76** `loop stop <reason>`: stopped = true, reason = <reason>.
 
-**R77** Changing loop or session status updates `updated_at`.
+**R77** Changing loop status updates the loop's `updated_at`; a session becoming done or expired sets its `ended_at`.
 **R78** An expired session cannot be set to done.
 **R79** A closed cycle can't be changed.
 **R80** Creating a Cycle sets `id: (Loop.current_cycle + 1)`, `status: open` and `planned_at`.
@@ -128,7 +128,7 @@ The state machine returns exit status:
 **R85** `msm init` sets `current_cycle = 0`, `last_audit = 0`, `empty_cycles = 0`, phase = curate, stopped = true.
 
 ### Callers
-**R86** Agents call msm with their session name in `LOOP_SESSION`, set by the Dispatcher. **R87** If that session is expired or no longer exists, msm refuses any change with EPERM.
+**R86** Agents call msm with their session name in `LOOP_SESSION`, set by the Dispatcher. **R87** If that session is expired, cancelled, closed or doesn't exist, msm refuses any change with EPERM.
 **R88** While the loop is stopped, msm refuses agents' changes to the loop record (`loop start`, `loop resume`, `loop update`) with EPERM.
 **R89** msm appends every change to a cycle, task, audit, issue, or loop status (start, stop, resume) to an action log: a text file, one line per change with the time, the caller's session and the command.
 
@@ -151,11 +151,17 @@ Loop    { current_cycle: number,  # R95
 
 Session { name: string,  # R96
           role: planner|worker|curator|auditor|operator,
-          status: active|done|expired,
+          cycle: number|null,
+          status: active|done|expired|cancelled,
           handle: string|null,
           working_directory: string,
-          created_at: time, 
-		  updated_at: time }
+          kind: one_shot|interactive|null,
+          started_at: time,
+          ended_at: time|null,
+          closed: boolean,
+          cost_usd: number|null,
+          credits: number|null,
+          agent_log: string|null }
 
 Cycle   { id: number,  # R97
           status: open|closed,
@@ -211,7 +217,7 @@ cycle curate  # R102
           tasks: [{ id, status: accepted|rejected }] }
 ```
 **R103** State is stored in a database that supports transactions.
-**R104** Sessions and Status reflect a point in time. 
+**R104** Open sessions and Status reflect a point in time. Closed sessions accumulate (R351).
 **R105** Cycles, Tasks, Audits and Issues accumulate. **R106** They are kept for metrics and analysis, but are disposable. **R107** Only the operator decides when they are archived or removed, and may delegate this to an agent. **R108** Removal must not affect the current cycle, unresolved (open or answered) issues, or active sessions.
 
 ### Phase Transitions
@@ -229,10 +235,10 @@ When a session is instantiated, these are created:
 - **R117** git worktrees
 - **R118** session branch for each worktree
 **R119** When the agent finishes, the session status is set to done.
-**R120** A session is considered inactive if its status is done or expired.
+**R120** A session is considered inactive if its status is done or expired and it isn't closed. Closed sessions are neither active nor inactive.
 **R121** Sessions expire after a configurable amount of time.
 **R122** Sessions are named `cycle#-planner|curator|worker#`, `auditor#`, or `operator-username`.
-**R123** The assigned worker number is the number of existing workers in the cycle + 1.
+**R123** The assigned worker number is the number of the cycle's Worker sessions, closed ones included, + 1.
 **R124** The assigned auditor number is `Loop.last_audit` + 1.
 **R125** The session name is used as that session's git branch across all repos.
 **R126** A short, unique string of readable characters shall be appended to ensure branch uniqueness.
@@ -247,6 +253,25 @@ The script returns exit status:
 - **R133** EPERM or EINVAL if `msm session create` fails
 - **R134** 4 (EAGAIN) if the session name is already used by another git branch
 - **R135** 5: git or worktree creation errors
+
+### Closing
+**R344** A session is closed when its work is finished with: by the Curator's scripts (R166, R208, R209, R256), by `10km session cancel` (R355), or when its agent fails to launch. Closing:
+- **R345** marks an active session expired, or cancelled for `session cancel` (R355); its caller stops a running agent first, as `session cancel` does;
+- **R346** records its usage line, if not yet recorded;
+- **R347** sets `cost_usd` and `credits`: the sums of the session's `total_cost_usd` and `credits` in the usage log, kept apart, each null when none of its records has it;
+- **R348** with `HISTORY_LOGS=on`, sets `agent_log` (R354);
+- **R349** removes its worktrees, its branches except those R206 protects (and, for `session cancel`, its own), and its directory;
+- **R350** sets `closed`.
+**R351** Closed sessions are the loop's history and accumulate, like the records of R105. The loop never removes them; only the operator does (R356), or an agent the operator delegates it to (R107).
+**R352** Closing is safe to repeat: a rerun after a crash finishes it and changes nothing already done. Costs and the agent log are recorded while the files still exist; `closed` is set last, after the files are gone.
+**R353** `started_at` is when the session was created; the session time-out counts from it. `ended_at` is when it became done, expired or cancelled; null while active.
+**R354** With `HISTORY_LOGS=on` in the configuration (default `off`), closing keeps the session's `agent.log` in `agent_log`. A log longer than `HISTORY_LOG_MAX` bytes (default 16,384) keeps its last that many bytes, after a first line `...`. A log that can't be read leaves `agent_log` null and doesn't stop the closing.
+**R355** `10km session cancel` stops an operator session's agent and closes the session with status `cancelled`. Only operator sessions are cancelled; `expired` remains a time-out, a stop or a failed start.
+**R356** `msm session remove <name>` deletes a closed session's record; only the operator may, directly or through an operator session. An open session can't be removed.
+**R357** `msm session list` includes closed sessions, without their `agent_log`; its filter selects open ones with `{"closed": false}`. The Dispatcher, the Curator's scripts and the status report act on open sessions only.
+**R358** `10km metrics` reads past sessions from closed sessions; the usage log adds per-run figures.
+**R359** A database created by an older 10km (an older `user_version`) is refused by every command, with a message giving its version and saying to use the 10km it was created with. There is no migration.
+**R360** An operator session's `kind` says how its agent is launched: `one_shot` (`10km session start --detach`) or `interactive` (`--terminal`); null for one started in a shell or without an agent, and for other roles. It is given to `session create` and never changes.
 
 ## Dispatcher
 **R136** The Dispatcher is invoked periodically, e.g. by cron, at an interval set in the configuration.
@@ -274,7 +299,7 @@ Then, by phase:
 
 Notes:
 **R161** Expired Planners and Curators need no special rule. **R162** The phase hasn't moved, so the next dispatcher run relaunches them. **R163** The next Planner's `cycle create` replaces an open cycle.
-**R164** A Curator that crashes before Publish leaves main unchanged, and the next Curator redoes the pass. **R165** One that crashes after Publish has already merged its work, so redoing the pass changes nothing. **R166** Sessions left by a crash after Publish are removed by the next Prepare.
+**R164** A Curator that crashes before Publish leaves main unchanged, and the next Curator redoes the pass. **R165** One that crashes after Publish has already merged its work, so redoing the pass changes nothing. **R166** Sessions left by a crash after Publish are closed by the next Prepare.
 **R167** The Curator doesn't wait for active operator and Auditor sessions to finish before launching.
 **R168** A failing Planner or Curator is relaunched until it succeeds.
 
@@ -344,8 +369,8 @@ Notes:
 **R206** Scripts never remove branches referenced by unresolved (open or answered) issues.
 
 **R207** Step 1: Prepare (script `curate-prepare`)
-**R208** It removes done Curator sessions, and expired Curator and Planner sessions, with their worktrees and branches.
-**R209** It removes sessions left over from closed cycles, with their worktrees and branches.
+**R208** It closes done Curator sessions, and expired Curator and Planner sessions.
+**R209** It closes sessions left over from closed cycles.
 
 **R210** Step 2: Select (script `curate-select`)
 **R211** It selects and returns the sessions to curate:
@@ -401,7 +426,7 @@ If the selection includes a Planner session:
 
 **R254** Step 10: Cleanup (script `curate-cleanup`)
 **R255** It updates central worktrees.
-**R256** It removes the selected sessions with their worktrees and branches.
+**R256** It closes the selected sessions.
 
 **R257** Step 11: Exit
 **R258** If there are open blocking operator escalations, it calls `loop stop` with the reason.
@@ -442,6 +467,7 @@ If the selection includes a Planner session:
 **R339** `10km create <dir>` makes a loop root from the 10km checkout it runs from: it clones it into `central/loop`, on a new branch for the loop (not main), so main keeps following the source. It refuses if `central/loop` exists or the source isn't a git checkout.
 **R340** In the clone, `local` is the source and `origin` is the source's origin; nothing is pushed to either.
 **R341** It writes `host.env`, with a preset's agent commands if one is named, and runs init, so the status report works before kickoff.
+**R343** The `host.env` it writes, sourced in the operator's shell (bash or zsh), sets `LOOP_ROOT` to the loop root unless it is set, and puts the loop's `central/loop/bin` on `PATH` once. It never unsets `LOOP_SESSION`.
 
 ## Kickoff
 **R287** The operator runs Kickoff (`10km kickoff`) before the loop starts.

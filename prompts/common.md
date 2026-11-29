@@ -19,8 +19,9 @@ own worktrees; never commit in `$LOOP_ROOT/central/`.
 - Never push the loop repo. Its remotes, `origin` and `local`, are 10km's (where
   this loop came from): fetch from them, never push. Updating from them is the
   operator's call (`prompts/session.md`).
-- Only the operator decides when cycles, tasks, audits and issues are archived or
-  removed, and may delegate this to an agent. Don't remove them unless delegated.
+- Only the operator decides when cycles, tasks, audits, issues and closed sessions'
+  records are archived or removed, and may delegate this to an agent. Don't remove
+  them unless delegated.
 
 ## Shortnames
 

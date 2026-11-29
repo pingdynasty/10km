@@ -199,10 +199,10 @@ class TestStartTerminal(TerminalCase):
         self.assertTrue(wait_for(lambda: self.alive(name) is False))
         self.assertEqual(opsessions.terminal_status(self.dir(name))["code"], 3)
         self.assertEqual(self.record(name)["status"], "active")
-        self.dispatch()  # records the exited agent's usage, with its kind (M77)
+        self.dispatch()  # records the exited agent's usage (M77)
         [line] = self.usage()
-        self.assertEqual((line["session"], line["role"], line["kind"]),
-                         (name, "operator", "interactive"))
+        self.assertEqual((line["session"], line["role"]), (name, "operator"))
+        self.assertEqual(self.record(name)["kind"], "interactive")      # R360
 
     def test_default_size(self):  # M90
         name = self.started()
@@ -289,7 +289,7 @@ class TestStopAndCancel(TerminalCase):
         self.assertExit(self.loop.run("10km", "session", "run", name, "--terminal"), 0)
         self.assertTrue(self.alive(name))
 
-    def test_cancel_removes_the_session(self):  # M81
+    def test_cancel_closes_the_session(self):  # M81 H6
         name = self.started()
         self.assertTrue(wait_for(lambda: opsessions.terminal_status(self.dir(name))
                                  .get("agent_pid") is not None))
@@ -300,9 +300,9 @@ class TestStopAndCancel(TerminalCase):
         self.assertNotIn(name, [s["name"] for s in self.loop.sessions()])
         self.assertFalse(os.path.exists(self.dir(name)))
         self.assertIn(name, self.loop.branches("project"))
-        got = self.data().session(name)   # M111, M110: the record, with the stopped agent's code
-        self.assertEqual((got["cancelled"], got["kind"]), (True, "interactive"))
-        self.assertIn(got["exit_code"], (128 + 1, 128 + 15, 128 + 9))
+        got = self.data().session(name)   # H6: the closed, cancelled record
+        self.assertEqual((got["cancelled"], got["kind"], got["session"]["status"]), (True, "interactive", "cancelled"))
+        self.assertIsNone(got["exit_code"])     # M110: null once closed
         self.assertIn(("project", name), [(b["repo"], b["branch"]) for b in got["branches"]])
 
     def test_the_dispatcher_leaves_it_alone(self):  # M78

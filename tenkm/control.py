@@ -9,17 +9,19 @@
 Without --now, running agents finish their work; with it, they and their gate
 runs are stopped and their sessions expired.
 """
+import fcntl
 import os
+import select
 import signal
 import subprocess
 import sys
-import time
+import threading
 
 from . import dispatch, gate, init, msm, runloop, timefmt
 from .config import BIN
 
-START_WAIT = 10  # seconds `start` waits for run-loop to take its lock
-STOP_WAIT = 60  # seconds `stop` waits for run-loop's pass to end
+START_WAIT = 60  # at most, seconds `start` waits for run-loop to say it holds its lock
+STOP_WAIT = 60  # at most, seconds `stop` waits for run-loop's pass to end
 
 
 def _loop(cfg):
@@ -39,13 +41,27 @@ def never_ran(cfg):
     return not any(os.path.exists(p) for p in (cfg.db, cfg.action_log, beat))
 
 
-def _wait(predicate, seconds):
-    deadline = time.monotonic() + seconds
-    while not predicate():
-        if time.monotonic() > deadline:
-            return False
-        time.sleep(0.1)
-    return True
+def _wait_unlocked(cfg, seconds):
+    """True once run-loop's lock is free, waiting at most `seconds`: a blocking flock,
+    which returns the moment run-loop exits, not a poll."""
+    try:
+        f = open(runloop.lock_path(cfg))
+    except FileNotFoundError:
+        return True
+    done, result = threading.Event(), []
+
+    def take():  # gets the lock the moment run-loop lets it go, and gives it back at once
+        try:
+            fcntl.flock(f, fcntl.LOCK_SH)
+            fcntl.flock(f, fcntl.LOCK_UN)
+            result.append(True)
+        except OSError:
+            result.append(False)
+        finally:
+            f.close()
+            done.set()
+    threading.Thread(target=take, daemon=True).start()
+    return done.wait(seconds) and result == [True]
 
 
 def spawn(cfg):
@@ -54,10 +70,21 @@ def spawn(cfg):
     script = os.path.join(BIN, "run-loop")
     os.makedirs(cfg.state_dir, exist_ok=True)
     log = os.path.join(cfg.state_dir, "run-loop.log")
-    with open(log, "ab") as f:
-        p = subprocess.Popen([script], stdin=subprocess.DEVNULL, stdout=f, stderr=f,
-                             start_new_session=True, env=dict(os.environ, LOOP_ROOT=cfg.root))
-    _wait(lambda: runloop.running(cfg) is not None or p.poll() is not None, START_WAIT)
+    ready_r, ready_w = os.pipe()
+    try:
+        try:
+            with open(log, "ab") as f:
+                subprocess.Popen([script], stdin=subprocess.DEVNULL, stdout=f, stderr=f,
+                                 start_new_session=True, pass_fds=(ready_w,),
+                                 env=dict(os.environ, LOOP_ROOT=cfg.root, **{runloop.READY_FD: str(ready_w)}))
+        finally:
+            os.close(ready_w)
+        # run-loop writes a byte once it holds its lock; the pipe closes (EOF) if it
+        # exits first. START_WAIT only bounds a run-loop that hangs before either.
+        if select.select([ready_r], [], [], START_WAIT)[0]:
+            os.read(ready_r, 1)
+    finally:
+        os.close(ready_r)
     return runloop.running(cfg), log
 
 
@@ -176,7 +203,7 @@ def stop(cfg, now=False):
             os.kill(pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
-        if _wait(lambda: runloop.running(cfg) is None, STOP_WAIT):
+        if _wait_unlocked(cfg, STOP_WAIT):
             print(f"run-loop stopped (pid {pid})")
         else:
             print(f"run-loop (pid {pid}) is still finishing its pass", file=sys.stderr)

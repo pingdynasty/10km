@@ -14,8 +14,7 @@ LAUNCHER, its handle on the session record, its output in <session dir>/agent.lo
 and a usage.jsonl line with role operator once it has exited (the Dispatcher's
 next pass, `session stop` or the session's removal records it). The Dispatcher
 never times out, stops or counts operator sessions (M78, tenkm/dispatch.py). The
-session's kind (M85) is in <session dir>/session.json while the session exists,
-and in its usage line after. The launcher runs tenkm/agentexit.py in the agent's
+session's kind (M85, R360) is on its record, set when it is created. The launcher runs tenkm/agentexit.py in the agent's
 place, which runs OPERATOR_AGENT and records its exit code in
 <session dir>/agent.json (M110).
 
@@ -41,7 +40,6 @@ HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "termhost.py")
 WRAPPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agentexit.py")
 ONE_SHOT_VAR = "TENKM_ONE_SHOT_AGENT"   # the wrapper's agent command (M110)
 AGENT_STATUS = "agent.json"             # a one-shot agent's {code, ...} (M110)
-CANCELLED_DIR = "cancelled"             # under <root>/.10km: cancelled sessions' records (M111)
 TERMINAL_LOG, TERMINAL_IN, TERMINAL_CTL, TERMINAL_STATUS = (
     "terminal.log", "terminal.in", "terminal.ctl", "terminal.json")
 DEFAULT_COLS, DEFAULT_ROWS = 120, 36
@@ -90,12 +88,11 @@ def start_one_shot(cfg, user, message):
         raise OpError(msm.EINVAL, "no agent command for the operator: set OPERATOR_AGENT "
                                   "in host.env")
     try:
-        s = sessions.create(cfg, "operator", user)
+        s = sessions.create(cfg, "operator", user, kind=ONE_SHOT)
     except sessions.SessionError as e:
         raise OpError(e.code, e.message)
     name, directory = s["name"], s["working_directory"]
     try:
-        usage.write_kind(directory, ONE_SHOT)
         first = f"{intro(s)}\n\nThe operator's instructions: {message}"
         env = operator_env(cfg, name, first, one_shot=True)
         # M110: the wrapper runs OPERATOR_AGENT and records its exit code in agent.json.
@@ -112,8 +109,8 @@ def start_one_shot(cfg, user, message):
         with msm.transaction(cfg.db) as m:
             m.session_update(name, {"handle": handle})
     except Exception as e:
-        sessions.remove(cfg, name)
-        raise OpError(msm.EINVAL, f"launch failed, session {name} removed: {e}")
+        sessions.close(cfg, name)
+        raise OpError(msm.EINVAL, f"launch failed, session {name} closed: {e}")
     print(name)
     print(f"Agent log: {os.path.join(directory, 'agent.log')}\n"
           f"Stop the agent: 10km session stop {name}\n"
@@ -131,6 +128,8 @@ def _operator_session(cfg, name):
     if s["role"] != "operator":
         raise OpError(msm.EPERM, f"{name} is not an operator session; stop the loop's "
                                  "agents with 10km pause --now")
+    if s["closed"]:
+        raise OpError(msm.EPERM, f"{name} is closed ({s['status']})")
     return s
 
 
@@ -186,38 +185,11 @@ def _user(name):
     return name[len("operator-"):].rsplit("-", 1)[0] if name.startswith("operator-") else None
 
 
-def cancelled_path(cfg, name):
-    """M111: where `session cancel` keeps a cancelled session's record."""
-    return os.path.join(cfg.state_dir, CANCELLED_DIR, name + ".json")
-
-
-def _record_cancel(cfg, s, heads):
-    """M111: a durable record of a cancelled session, outside its removed directory:
-    <root>/.10km/cancelled/<name>.json, written atomically, with the agent's last
-    exit code (M110) as its directory had it."""
-    name, directory = s["name"], s["working_directory"]
-    kind = usage.read_kind(directory)
-    status = {INTERACTIVE: TERMINAL_STATUS, ONE_SHOT: AGENT_STATUS}.get(kind)
-    try:
-        with open(os.path.join(directory, status)) as f:
-            code = json.load(f).get("code") if status else None
-    except (OSError, ValueError, AttributeError, TypeError):
-        code = None
-    record = {"name": name, "user": _user(name), "kind": kind,
-              "exit_code": code if isinstance(code, int) and not isinstance(code, bool) else None,
-              "cancelled_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-              "branches": [{"repo": repo, "branch": branch, "sha": sha, "subject": subject,
-                            "time": at} for repo, branch, _, sha, subject, at in heads]}
-    os.makedirs(os.path.dirname(cancelled_path(cfg, name)), exist_ok=True)
-    _write_json(os.path.dirname(cancelled_path(cfg, name)), name + ".json", record)
-    return record
-
-
 def cancel(cfg, name):
-    """M81, M82: end an operator session without merging it. Stops its agent,
-    removes its worktrees, directory and record (so no Curator sees it), keeps its
-    branches and prints each with its last commit; logs `session cancel`. Leaves
-    a record of the cancelled session in <root>/.10km/cancelled/ (M111)."""
+    """M81, M82, H6: end an operator session without merging it. Stops its agent and
+    closes the session as cancelled (so no Curator sees it): its worktrees and
+    directory go, its branches stay, and each is printed with its last commit;
+    logs `session cancel`."""
     s = _operator_session(cfg, name)
     if s["status"] != "active":
         with msm.transaction(cfg.db) as m:
@@ -230,8 +202,7 @@ def cancel(cfg, name):
         m.check_caller()
         m.log("session cancel", name=name, role=s["role"], cycle=s["cycle"],
               branches={repo: last for repo, _, last, *_ in heads})
-    _record_cancel(cfg, s, heads)  # before the directory goes: it reads the kind
-    sessions.remove(cfg, name, protected={name})  # usage first, then all but branches
+    sessions.close(cfg, name, protected={name}, cancelled=True)  # all but its branches
     print(f"Cancelled {name}: not merged; uncommitted changes are lost.")
     for repo, branch, last, *_ in heads:
         print(f"{repo}: branch {branch} at {last}")
@@ -332,16 +303,15 @@ def start_interactive(cfg, user, cols=DEFAULT_COLS, rows=DEFAULT_ROWS):
         raise OpError(msm.EINVAL, "no agent command for the operator: set OPERATOR_AGENT "
                                   "in host.env")
     try:
-        s = sessions.create(cfg, "operator", user)
+        s = sessions.create(cfg, "operator", user, kind=INTERACTIVE)
     except sessions.SessionError as e:
         raise OpError(e.code, e.message)
     name, directory = s["name"], s["working_directory"]
     try:
-        usage.write_kind(directory, INTERACTIVE)
         _launch_terminal(cfg, s, cols, rows)
     except Exception as e:
-        sessions.remove(cfg, name)
-        raise OpError(msm.EINVAL, f"launch failed, session {name} removed: {e}")
+        sessions.close(cfg, name)
+        raise OpError(msm.EINVAL, f"launch failed, session {name} closed: {e}")
     _print_terminal(name, directory)
     return 0
 
@@ -355,7 +325,7 @@ def restart_interactive(cfg, name):
     if s["status"] != "active":
         raise OpError(msm.EPERM, f"{name} is {s['status']}: only an active session's agent "
                                  "can be started again")
-    if usage.read_kind(directory) != INTERACTIVE:
+    if s.get("kind") != INTERACTIVE:
         raise OpError(msm.EPERM, f"{name} is not an interactive session (started with "
                                  "10km session start <username> --terminal)")
     handle = s.get("handle")

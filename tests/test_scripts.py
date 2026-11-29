@@ -68,7 +68,12 @@ class ScriptLoop:
                               text=True).stdout.strip()
 
     def sessions(self, role=None):
-        return [s for s in self.msm("session", "list") if role is None or s["role"] == role]
+        """The open sessions (closed ones are history, H7)."""
+        return [s for s in self.msm("session", "list", '{"closed": false}')
+                if role is None or s["role"] == role]
+
+    def closed(self):
+        return {s["name"] for s in self.msm("session", "list", '{"closed": true}')}
 
     def active(self, role=None):
         return [s for s in self.sessions(role) if s["status"] == "active"]

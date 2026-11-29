@@ -122,7 +122,7 @@ def prepare(cfg):
     """R208, R209."""
     c = Curation(cfg)
     with msm.transaction(cfg.db) as m:
-        all_sessions = m.list("session")
+        all_sessions = m.list("session", '{"closed": false}')
         protected = sessions.protected_branches(m)
         try:
             cur = m.cycle_get()
@@ -138,7 +138,7 @@ def prepare(cfg):
         if s["role"] == "curator" or (s["role"] == "planner" and s["status"] == "expired") \
                 or leftover:
             removed.append(s["name"])
-    sessions.remove_all(cfg, removed, protected)
+    sessions.close_all(cfg, removed, protected)
     return {"removed": removed}
 
 
@@ -148,7 +148,7 @@ def select(cfg):
     c = Curation(cfg)
     with msm.transaction(cfg.db) as m:
         loop = m.loop_get()
-        everything = m.list("session")
+        everything = m.list("session", '{"closed": false}')
         try:
             cur = m.cycle_get()
         except msm.MSMError:
@@ -529,7 +529,7 @@ def cleanup(cfg):
             if count != "0" and s["name"] not in protected:
                 unpublished.append({"session": s["name"], "repo": repo, "commits": int(count)})
         removed.append(s["name"])
-    sessions.remove_all(cfg, removed, protected)
+    sessions.close_all(cfg, removed, protected)
     return {"removed": removed, "unpublished_removed": unpublished, "warnings": warnings}
 
 

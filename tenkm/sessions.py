@@ -1,4 +1,4 @@
-"""tenkm.sessions: create (R114-R135) and remove sessions."""
+"""tenkm.sessions: create (R114-R135) and close sessions (H1-H6)."""
 import os
 import shutil
 
@@ -34,15 +34,16 @@ def _add_worktree(cfg, repo, name, worktree, base):
         raise
 
 
-def create(cfg, role, username=None, setup=None):
+def create(cfg, role, username=None, setup=None, kind=None):
     """Create a session for a role (R128-R131). Returns its record; raises
     SessionError with the codes of R132-R135. Callers creating several sessions
-    share one setup dict; the first to need it fills it with repo_setup(cfg)."""
+    share one setup dict; the first to need it fills it with repo_setup(cfg). kind is
+    an operator session's (R360)."""
     setup = {} if setup is None else setup
     with lock(cfg, "session"):
         try:
             with msm.transaction(cfg.db) as m:
-                session = m.session_create(role, username, cfg.root)
+                session = m.session_create(role, username, cfg.root, kind)
         except msm.MSMError as e:
             raise SessionError(e.code, e.message)
         name, directory = session["name"], session["working_directory"]
@@ -77,7 +78,7 @@ def _undo(cfg, name, directory, repos):
     shutil.rmtree(directory, ignore_errors=True)
     try:
         with msm.transaction(cfg.db) as m:
-            m.session_remove(name)
+            m.session_discard(name)
     except msm.MSMError:
         pass
 
@@ -88,24 +89,32 @@ def protected_branches(m):
             if i["status"] in msm.UNRESOLVED and i.get("branch")}
 
 
-def remove(cfg, name, protected=()):
-    """Remove a session's worktrees, unprotected branches, directory and record.
-    An expired caller removes nothing (R87); usage is recorded first."""
-    remove_all(cfg, [name], protected)
+def close(cfg, name, protected=(), cancelled=False):
+    """Close a session (H1): record its usage, keep its costs and (HISTORY_LOGS=on)
+    its agent log, remove its worktrees, unprotected branches and directory, then
+    mark it closed. An expired caller closes nothing (R87)."""
+    close_all(cfg, [name], protected, cancelled)
 
 
-def remove_all(cfg, names, protected=()):
-    """remove() for several sessions, with one `branch -D` and `worktree prune` per
-    repo. Records go last, so a rerun after a crash finishes the job."""
+def close_all(cfg, names, protected=(), cancelled=False):
+    """close() for several sessions, with one `branch -D` and `worktree prune` per
+    repo. The database changes go last, in one transaction, so a rerun after a
+    crash finishes the job (H2). Closed sessions are skipped."""
     names = list(dict.fromkeys(names))
     if not names:
         return
     with msm.transaction(cfg.db) as m:
         m.check_caller()
-        records = [m.one("SELECT * FROM sessions WHERE name = ?", n) for n in names]
-    for session in records:
-        if session is not None:
-            usage.safe_record(cfg, dict(session))
+        records = {n: m.one("SELECT * FROM sessions WHERE name = ?", n) for n in names}
+    names = [n for n in names if records[n] is None or not records[n]["closed"]]
+    if not names:
+        return
+    present = [n for n in names if records[n] is not None]
+    for name in present:
+        usage.safe_record(cfg, dict(records[name]))
+    with msm.transaction(cfg.db) as m:  # while the files exist (H2)
+        for name in present:
+            m.session_keep(name, *usage.costs(cfg, name), kept_log(cfg, records[name]))
     branches = [n for n in names if n not in protected]
     for repo in cfg.repos():
         path = cfg.repo_path(repo)
@@ -120,6 +129,26 @@ def remove_all(cfg, names, protected=()):
     for name in names:
         shutil.rmtree(os.path.join(cfg.root, name), ignore_errors=True)
     with msm.transaction(cfg.db) as m:
-        for name in names:
+        for name in present:
             if m.one("SELECT 1 FROM sessions WHERE name = ?", name):
-                m.session_remove(name)
+                m.session_close(name, cancelled=cancelled)
+
+
+def kept_log(cfg, session):
+    """H5: the session's agent.log for its record when HISTORY_LOGS=on, else None: at
+    most HISTORY_LOG_MAX bytes, its end, after a first line `...` when cut. None
+    when it can't be read; that never stops the closing."""
+    if (cfg.get("HISTORY_LOGS") or "off").strip().lower() != "on":
+        return None
+    limit = max(0, cfg.int("HISTORY_LOG_MAX", 16384))
+    directory = session["working_directory"] or os.path.join(cfg.root, session["name"])
+    try:
+        with open(os.path.join(directory, "agent.log"), "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - limit))
+            data = f.read(limit)
+    except OSError:
+        return None
+    text = data.decode("utf-8", "replace")
+    return "...\n" + text if size > limit else text

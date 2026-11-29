@@ -165,18 +165,14 @@ class UsageTest(unittest.TestCase):
         self.assertIsNone(usage.record(self.cfg, self.session("op-x", "operator")))
         self.assertFalse(os.path.exists(self.cfg.usage_log))
 
-    def test_records_operator_agents_with_their_kind(self):  # M77 M85
+    def test_records_operator_agents(self):  # M77 R360
         """An operator session has an agent.log only when its agent ran through the
-        launcher (`session start --detach`); its record says so, with its kind."""
-        plain = self.session("operator-a-x", "operator", log="x")
+        launcher (`session start --detach`); its record says so. Its kind is on the
+        session record, not in the usage line (R360)."""
         one_shot = self.session("operator-b-y", "operator", log=json.dumps(CLAUDE_RESULT))
-        usage.write_kind(one_shot["working_directory"], "one_shot")
-        self.assertNotIn("kind", usage.record(self.cfg, plain))
         rec = usage.record(self.cfg, one_shot)
-        self.assertEqual((rec["role"], rec["kind"], rec["total_cost_usd"]),
-                         ("operator", "one_shot", CLAUDE_RESULT["total_cost_usd"]))
-        self.assertEqual(usage.read_kind(one_shot["working_directory"]), "one_shot")
-        self.assertIsNone(usage.read_kind(os.path.join(self.root, "nowhere")))
+        self.assertEqual((rec["role"], rec["total_cost_usd"]), ("operator", CLAUDE_RESULT["total_cost_usd"]))
+        self.assertNotIn("kind", rec)
 
     def test_safe_record_never_raises(self):
         self.cfg["USAGE_LOG"] = os.path.join(self.root, "is-a-dir")

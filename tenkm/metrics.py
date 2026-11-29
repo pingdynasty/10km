@@ -2,10 +2,10 @@
 
 Harness usage is tokens and cost (Claude Code) or credits (kiro-cli).
 
-Sessions are removed at curation, so each session is pieced together from the
-sessions table, task and cycle rows, the action log's session lines and
-usage.jsonl (tenkm.usage); commits are counted by Loop-Session trailer on each
-repo's main branch.
+Closed sessions stay in the sessions table with their times (H8); task and cycle
+rows add outcomes, usage.jsonl (tenkm.usage) the per-run figures, and the action
+log's session lines fill in what a row lacks. Commits are counted by Loop-Session
+trailer on each repo's main branch.
 
     data = metrics.collect(cfg, cycle=None)   # {"sessions", "summary", "notes"}
     print(metrics.text(data))
@@ -87,11 +87,11 @@ def commits_by_session(cfg):
 
 
 SESSION_EVENTS = {"session create": 0, "session done": 1, "session expired": 1,
-                  "session remove": 2}
+                  "session close": 2, "session remove": 2}
 
 
 def session_event(get, action, at):
-    """Note a logged session create, done, expired or remove on its session."""
+    """Note a logged session create, done, expired, close or remove on its session."""
     slot = SESSION_EVENTS.get(action.get("command"))
     name = action.get("name")
     if slot is None or not at or not isinstance(name, str) or not name:
@@ -179,8 +179,7 @@ def collect(cfg, cycle=None):
         s.role, s.status = r["role"], r["status"]
         if r["cycle"] is not None:
             s.cycle = r["cycle"]
-        s.times["session"] = [timefmt.parse(r["created_at"]),
-                              timefmt.parse(r["updated_at"]) if r["status"] != "active" else None]
+        s.times["session"] = [timefmt.parse(r["started_at"]), timefmt.parse(r["ended_at"])]
     for t in tasks:
         if not t.get("session"):
             continue

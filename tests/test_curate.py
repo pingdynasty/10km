@@ -72,7 +72,7 @@ class TestContributionPass(CurateCase):
         self.assertEqual(out["unpublished_removed"], [])
         self.assertEqual(self.central("project", "goal.txt"), "hello")
         with self.m() as m:
-            self.assertEqual([s["name"] for s in m.list("session")], [cur])
+            self.assertEqual([s["name"] for s in m.list("session", '{"closed": false}')], [cur])
         self.assertFalse(os.path.exists(os.path.join(self.root, op)))
         for repo in self.cfg.repos():
             self.assertNotIn(op, gitutil.git(self.cfg.repo_path(repo), "branch"))
@@ -241,7 +241,7 @@ class TestRefusals(CurateCase):
         self.assertEqual(removed, {old, planner})
         self.assertFalse(os.path.exists(os.path.join(self.root, old)))
         with self.m() as m:
-            self.assertEqual({s["name"] for s in m.list("session")}, {op, cur})
+            self.assertEqual({s["name"] for s in m.list("session", '{"closed": false}')}, {op, cur})
 
 
 class TestFaults(CurateCase):
@@ -329,7 +329,7 @@ class TestEdgeCases(CurateCase):
         with self.m() as m:
             m.session_status(cur, "expired")
         with self.as_session(cur), self.assertRaises(msm.MSMError):
-            sessions.remove(self.cfg, other)
+            sessions.close(self.cfg, other)
         self.assertTrue(os.path.isdir(os.path.join(self.root, other)))
 
     def test_merge_failure_without_conflict_is_an_error(self):

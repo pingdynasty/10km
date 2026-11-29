@@ -535,12 +535,12 @@ class TestCleanup(CurateScriptCase):
     def test_rerun_after_a_crash_mid_cleanup_finishes(self):
         """R256."""
         cur, planner, w1, w2 = self.published()
-        self.loop.msm("session", "remove", planner)
         self.loop.git(self.loop.repo("project"), "worktree", "remove", "--force",
-                      self.loop.worktree(w1))
+                      self.loop.worktree(w1))  # a crash after removing some files (H2)
         out = self.step_ok(cur, "cleanup")
         self.assertEqual(set(out["removed"]), {planner, w1, w2})
         self.assertEqual(self.names(), {cur})
+        self.assertLessEqual({planner, w1, w2}, self.loop.closed())
         for repo in ("loop", "project"):
             self.assertEqual(sorted(self.loop.branches(repo)), sorted(["main", cur]))
         self.assertEqual(set(self.step_ok(cur, "cleanup")["removed"]), {planner, w1, w2})

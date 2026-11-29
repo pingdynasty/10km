@@ -57,7 +57,8 @@ MAP = {
     "R66": RM + "TestWorkerSideEffects.test_creating_a_worker_claims_the_first_waiting_task",
     "R67": RM + "TestWorkerSideEffects.test_done_or_expired_worker_sets_its_task_and_done_at",
     "R68": [M + "test_remove_worker_returns_task",
-            RM + "TestWorkerSideEffects.test_removing_an_active_worker_returns_its_task"],
+            RM + "TestWorkerSideEffects.test_closing_an_active_worker_returns_its_task",
+            "tests/test_session_history.py:TestClosedSessionsAreHistory.test_worker_numbers_count_closed_workers"],
     "R69": [M + "test_preconditions",
             RM + "TestCycles.test_create_needs_plan_phase_and_a_running_loop"],
     "R70": RM + "TestCycles.test_create_sets_id_status_planned_at_and_task_fields",
@@ -70,7 +71,7 @@ MAP = {
     "R76": [M + "test_stop_and_resume", RM + "TestLoopRecord.test_stop_sets_stopped_and_reason",
             RM + "TestLoopRecord.test_stop_without_a_reason_is_refused",
             IDLE],
-    "R77": RM + "TestLoopRecord.test_status_changes_update_updated_at",
+    "R77": RM + "TestLoopRecord.test_status_changes_set_updated_at_and_ended_at",
     "R78": RM + "TestSessions.test_expired_session_cannot_be_set_to_done",
     "R79": M + "test_cycle_curate_sets_verdicts_and_closed_cycle_is_frozen",
     "R80": RM + "TestCycles.test_create_sets_id_status_planned_at_and_task_fields",
@@ -109,8 +110,8 @@ MAP = {
     "R104": FIELDS,
     "R105": RM + "TestCycles.test_empty_cycles_counts_consecutive_empty_cycles",
     "R106": LIST_UPDATE_REMOVE,
-    "R107": ("prompts/common.md", "Only the operator decides when cycles, tasks, audits and "
-                                  "issues are archived or removed, and may delegate this"),
+    "R107": ("prompts/common.md", "Only the operator decides when cycles, tasks, audits, issues "
+                                  "and closed sessions'"),
     "R108": LIST_UPDATE_REMOVE,
     # Phase transitions
     "R109": [M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate", IDLE],
