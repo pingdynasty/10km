@@ -475,7 +475,11 @@ class TestGateWait(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         run = {"rc": os.path.join(tmp, "gate.rc"), "pgid": 999999}
-        writer = threading.Timer(0.5, lambda: open(run["rc"], "w").write("0\n"))
+        def write():  # atomically, as the gate's wrapper does: never seen empty
+            with open(run["rc"] + ".tmp", "w") as f:
+                f.write("0\n")
+            os.replace(run["rc"] + ".tmp", run["rc"])
+        writer = threading.Timer(0.5, write)
         writer.start()
         self.addCleanup(writer.cancel)
         with mock.patch.object(gate.process, "_group_exists", return_value=False):
