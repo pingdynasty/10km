@@ -416,6 +416,45 @@ class TestDispatch(LoopCase):
             self.assertEqual([s["role"] for s in m.list("session")], ["operator"])
 
 
+class TestLaunchOrder(LoopCase):
+    def test_a_due_auditor_launches_first(self):  # R325
+        self.start_loop()
+        order = []
+        p = dispatch.Pass(self.reload(MAX_CONCURRENT_AGENTS="1"))
+        with mock.patch.object(p, "auditor_due", return_value=True), \
+                mock.patch.object(p, "launch", side_effect=lambda role: order.append(role) and False):
+            p.run()
+        self.assertEqual(order, ["auditor", "curator", "planner"])
+        order.clear()
+        with mock.patch.object(p, "auditor_due", return_value=False), \
+                mock.patch.object(p, "launch", side_effect=lambda role: order.append(role) and False):
+            p.run()
+        self.assertEqual(order, ["curator", "planner"])
+
+    def test_at_one_agent_a_due_audit_gets_the_place(self):  # R325
+        self.start_loop()
+        self.close_cycle("2026-11-13T10:00:00Z")
+        cfg = self.reload(MAX_CONCURRENT_AGENTS="1", AUDIT_CYCLES_LIMIT="1", AUDIT_TIME="")
+        dispatch.run_pass(cfg)
+        with self.m() as m:
+            roles = [s["role"] for s in m.list("session", '{"status": "active"}')
+                     if s["role"] != "operator"]
+        self.assertEqual(roles, ["auditor"])
+
+    def test_after_an_auditor_left_no_audit_it_goes_last(self):  # R325
+        self.start_loop()
+        self.close_cycle("2026-11-13T10:00:00Z")
+        with self.m() as m:
+            m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at) "
+                         "VALUES ('a-1', 'auditor', 'expired', '2026-11-14T10:00:00Z', "
+                         "'2026-11-14T11:00:00Z')")
+        order = []
+        p = dispatch.Pass(self.reload(AUDIT_CYCLES_LIMIT="1", AUDIT_TIME=""))
+        with mock.patch.object(p, "launch", side_effect=lambda role: order.append(role) and False):
+            p.run()
+        self.assertEqual(order, ["curator", "planner", "auditor"])
+
+
 class TestAuditorDue(LoopCase):
     def due(self, now, **overrides):
         p = dispatch.Pass(self.reload(**overrides), now=now)

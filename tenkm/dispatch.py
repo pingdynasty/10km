@@ -265,16 +265,30 @@ class Pass:
         with msm.transaction(self.cfg.db) as m:
             loop = m.loop_get()
             auditor = not loop["stopped"] and self.auditor_due(m)
+            first = auditor and not self.auditor_failed(m)
         if loop["stopped"]:
             return
+        if first:  # R325: so a due audit runs even at MAX_CONCURRENT_AGENTS=1
+            self.launch("auditor")
         self.launch("curator")
         if loop["phase"] == "plan":
             self.launch("planner")
         elif loop["phase"] == "execute":
             while self.launch("worker"):
                 pass
-        if auditor:
+        if auditor and not first:  # last, after one that left no audit (R325)
             self.launch("auditor")
+
+    @staticmethod
+    def auditor_failed(m):
+        """Whether an Auditor session ended (done or expired) after the last audit was
+        created, or with none yet: it left no audit, so the next one waits its turn."""
+        last = m.one("SELECT MAX(created_at) AS t FROM audits")["t"]
+        ended = m.one("SELECT MAX(ended_at) AS t FROM sessions WHERE role = 'auditor' "
+                      "AND ended_at IS NOT NULL")["t"]
+        if ended is None:
+            return False
+        return last is None or parse_time(ended) > parse_time(last)
 
     def flush(self):
         for title, body, priority, key in self.notices:
