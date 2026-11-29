@@ -325,6 +325,51 @@ class TestGateScript(GateCase):
         p, changed = self.gate(gates, name=other)
         self.assertEqual([r["result"] for r in changed], ["passed", "skipped"])
 
+    def test_each_finished_run_is_timed(self):  # R362
+        p, results = self.gate("echo one\nfalse")
+        self.assertExit(p, 1)
+        path = os.path.join(os.path.dirname(results[0]["log"]), "gates.jsonl")
+        with open(path) as f:
+            lines = [json.loads(line) for line in f]
+        self.assertEqual([(x["session"], x["repo"], x["command"], x["rc"]) for x in lines],
+                         [(self.name, "project", "echo one", 0), (self.name, "project", "false", 1)])
+        for x in lines:
+            self.assertGreaterEqual(x["secs"], 0)
+            self.assertLessEqual(x["started_at"], x["ended_at"])
+            self.assertEqual(x["log"], [r["log"] for r in results if r["command"] == x["command"]][0])
+        self.gate("echo one")                      # skipped: not run, so not timed again
+        with open(path) as f:
+            self.assertEqual(len(f.readlines()), 2)
+
+    def timings(self):
+        [path] = self.loop.evidence("gates.jsonl") or [None]
+        if not path:
+            return []
+        with open(path) as f:
+            return [json.loads(line) for line in f]
+
+    def test_a_run_waited_on_twice_is_timed_once(self):  # R362
+        command = "sleep 1; echo finished"
+        p, _ = self.gate(command, GATE_WAIT="0")
+        self.assertExit(p, 3)
+        self.assertEqual(self.timings(), [])          # not finished: not timed
+        self.assertExit(self.gate(command, GATE_WAIT="30")[0], 0)
+        self.assertExit(self.gate(command, GATE_WAIT="30")[0], 0)   # skipped now
+        [line] = self.timings()
+        self.assertEqual((line["rc"], line["killed"]), (0, False))
+        self.assertGreaterEqual(line["secs"], 1)
+
+    def test_a_killed_run_has_no_duration(self):  # R362
+        p, _ = self.gate("sleep 60", GATE_WAIT="0")
+        self.assertExit(p, 3)
+        [running] = self.loop.evidence("running-*.json")
+        with open(running) as f:
+            os.killpg(json.load(f)["pgid"], signal.SIGKILL)
+        self.assertExit(self.gate("sleep 60", GATE_WAIT="10")[0], 1)
+        [line] = self.timings()
+        self.assertEqual((line["rc"], line["killed"], line["secs"], line["ended_at"]),
+                         (137, True, None, None))
+
     def test_tiers_read_their_own_setting(self):
         p = self.loop.run("gate", "validation", session=self.name,
                           env={"WORKER_GATES": "false", "VALIDATION_GATES": "true"})

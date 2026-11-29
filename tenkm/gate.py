@@ -12,6 +12,10 @@ session's scratch directory.
 - A gate runs detached, so a tool-call time limit can't kill it; `gate` waits up
   to GATE_WAIT seconds, and rerunning it waits on the same run.
 - Every run's log is kept as evidence and never overwritten.
+- Every finished run adds a line to <evidence>/gates.jsonl: its session, repo,
+  command, start and end, seconds and exit status, for the Auditor (R362). It is
+  written by the call that sees the run finish, so a run nobody waits on again
+  isn't timed; a killed run (status 128 or more) has no duration.
 
 A pass is only cached for committed work: with uncommitted changes the gate runs
 but its result isn't reused.
@@ -130,13 +134,15 @@ def run_gate(cfg, session, repo, command, wait, evidence=None, scratch=None):
                                          start_new_session=True,
                                          env=dict(os.environ, SCRATCH_DIR=scratch))
             run = {"log": log, "rc": rc_path, "command": command, "repo": repo,
-                   "pgid": child.pid, "started": process._ps(child.pid, "lstart")}
+                   "pgid": child.pid, "started": process._ps(child.pid, "lstart"),
+                   "t0": time.time(), "session": session["name"]}
             _save(running_path, run)
     if not _wait(run, child, wait):
         return "running", run["log"]
     with lock(cfg, "gate"):
         try:
             os.remove(running_path)  # a failed run is retried on the next call
+            _time_run(evidence, run)  # once: by the call that clears it
         except FileNotFoundError:
             pass
         if _rc(run) != 0:
@@ -146,6 +152,29 @@ def run_gate(cfg, session, repo, command, wait, evidence=None, scratch=None):
             passed[key] = run["log"]
             _save(passed_path, passed)
         return "passed", run["log"]
+
+
+def _time_run(evidence, run):
+    """R362: one line in <evidence>/gates.jsonl for a finished run. Its end is when
+    its status was recorded. Never raises: timings must not fail a gate."""
+    try:
+        t0 = run.get("t0")
+        t1 = os.path.getmtime(run["rc"])
+        rc = _rc(run)
+        killed = rc >= 128  # its end is when a later call noticed, not when it stopped
+        line = {"session": run.get("session"), "repo": run.get("repo"),
+                "command": run.get("command"), "rc": rc, "killed": killed,
+                "started_at": _iso(t0) if t0 else None,
+                "ended_at": None if killed else _iso(t1),
+                "secs": round(t1 - t0, 1) if t0 and not killed else None, "log": run.get("log")}
+        with open(os.path.join(evidence, "gates.jsonl"), "a") as f:
+            f.write(json.dumps(line) + "\n")
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def _iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
 
 
 def stop_runs(cfg):
