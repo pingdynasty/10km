@@ -204,7 +204,7 @@ class TestSessions(LoopCase):
 
     def test_git_failure_rolls_back(self):
         subprocess.run(["git", "-C", self.cfg.repo_path("project"), "config",
-                        "tenkm.mainBranch", "no-such-branch"], check=True)
+                        "tenkm.defaultBranch", "no-such-branch"], check=True)
         with self.assertRaises(sessions.SessionError) as e:
             sessions.create(self.cfg, "operator", "mars")
         self.assertEqual(e.exception.code, sessions.EGIT)

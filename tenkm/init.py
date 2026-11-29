@@ -1,7 +1,7 @@
 """tenkm.init: prepare a loop directory.
 
     10km init      create the database if there is none, and register the
-                   central repos: record each one's branch (tenkm.mainBranch)
+                   central repos: record each one's branch (tenkm.defaultBranch)
                    and install the loop's git hooks, where not already set.
 
 Hooks: init generates tenkm-hooks/ in each repo's git common dir. Each hook
@@ -92,9 +92,10 @@ def run(cfg):
     hooks = os.path.join(loop, "hooks")
     for repo in cfg.repos():
         path = cfg.repo_path(repo)
-        if not gitutil.ok(path, "config", "--get", "tenkm.mainBranch"):
-            gitutil.git(path, "config", "tenkm.mainBranch",
-                        gitutil.git(path, "symbolic-ref", "--short", "HEAD"))
+        if not gitutil.ok(path, "config", "--get", "tenkm.defaultBranch"):
+            # the old name's value carries over, else the checked-out branch
+            gitutil.git(path, "config", "tenkm.defaultBranch", gitutil.configured_branch(path)
+                        or gitutil.git(path, "symbolic-ref", "--short", "HEAD"))
         install_hooks(path, hooks)
         report[repo] = gitutil.main_branch(cfg, repo)
     return report

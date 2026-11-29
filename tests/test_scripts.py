@@ -236,7 +236,7 @@ class TestSessionScript(ScriptCase):
         self.assertEqual(self.loop.git(self.loop.repo("loop"), "worktree", "list").count("\n"), 0)
 
     def test_git_failure_is_egit_and_rolls_back(self):
-        self.loop.git(self.loop.repo("project"), "config", "tenkm.mainBranch", "missing")
+        self.loop.git(self.loop.repo("project"), "config", "tenkm.defaultBranch", "missing")
         self.assertError(self.loop.run("session", "operator", "mars"), 5)
         self.assertEqual(self.loop.sessions(), [])
         self.assertEqual([b for b in self.loop.branches("loop") if b != "main"], [])

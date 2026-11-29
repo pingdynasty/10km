@@ -7,8 +7,8 @@ golden files were made from.
 make_loop(root) builds a loop root with .10km/loop.db and usage.jsonl, and central/
 with two repos, made as 10km makes them (deterministic, as mtvfixtures' repos):
 
-  central/loop   main branch `main` (no tenkm.mainBranch: the checked-out branch)
-  central/proj   main branch `trunk` (tenkm.mainBranch), checked out
+  central/loop   main branch `main` (no tenkm.defaultBranch: the checked-out branch)
+  central/proj   main branch `trunk` (tenkm.mainBranch, the old name, still read), checked out
 
 and these sessions:
 

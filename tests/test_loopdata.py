@@ -610,7 +610,7 @@ class TestSessionWorktrees(SessionsBase):
         self.assertEqual([loop['repo'], proj['repo']], ['loop', 'proj'])   # cfg.repos() order
         self.assertEqual(proj['path'], os.path.join(wd, 'proj'))
         self.assertEqual(proj['branch'], sessionfixtures.ACTIVE)
-        self.assertEqual(proj['main_branch'], 'trunk')                    # tenkm.mainBranch
+        self.assertEqual(proj['main_branch'], 'trunk')                    # tenkm.mainBranch, the old name
         self.assertEqual(proj['main_commit'], self.rev('proj', 'trunk'))  # moved after branching
         self.assertEqual(proj['head'], self.rev('proj', sessionfixtures.ACTIVE))
         self.assertEqual([c['subject'] for c in proj['commits']], ['Parser: split on spaces', 'Add the parser'])
@@ -623,7 +623,7 @@ class TestSessionWorktrees(SessionsBase):
             'files': 2, 'insertions': 4, 'deletions': 0, 'truncated': False,
             'rows': [{'path': 'README.md', 'insertions': 2, 'deletions': 0},
                      {'path': 'parser.py', 'insertions': 2, 'deletions': 0}]})   # committed, since merge base
-        self.assertEqual(loop['main_branch'], 'main')                     # no tenkm.mainBranch: HEAD
+        self.assertEqual(loop['main_branch'], 'main')                     # no tenkm.defaultBranch: HEAD
         self.assertEqual((loop['ahead'], loop['behind'], loop['commits'], loop['files']), (0, 0, [], []))
         self.assertEqual(loop['diffstat']['files'], 0)
 
