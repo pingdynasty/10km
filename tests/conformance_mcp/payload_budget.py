@@ -5,6 +5,6 @@ MAP = {
     "M57": ["tests/test_loopdata.py:TestPayloadBudget.test_defaults_under_16k",
             "tests/test_mcp_read.py:TestPayloadBudget.test_defaults_under_16k_on_every_fixture",
             "tests/test_loopdata.py:TestSessionOutcome.test_terminal_read_defaults_under_16k",
-            "tests/test_loopdata.py:TestSessionOutcome.test_bad_records_are_ignored"],
+            "tests/test_loopdata.py:TestSessionSearch.test_a_default_page_of_many_sessions_is_under_16k"],
 }
 PENDING = set()

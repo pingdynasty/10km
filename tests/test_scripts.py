@@ -19,6 +19,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
+from tenkm.launchers import process  # noqa: E402
 from testenv import BIN, CODE, SUFFIX, read_env, wait_for  # noqa: E402
 
 
@@ -68,7 +69,12 @@ class ScriptLoop:
                               text=True).stdout.strip()
 
     def sessions(self, role=None):
-        return [s for s in self.msm("session", "list") if role is None or s["role"] == role]
+        """The open sessions (closed ones are history, H7)."""
+        return [s for s in self.msm("session", "list", '{"closed": false}')
+                if role is None or s["role"] == role]
+
+    def closed(self):
+        return {s["name"] for s in self.msm("session", "list", '{"closed": true}')}
 
     def active(self, role=None):
         return [s for s in self.sessions(role) if s["status"] == "active"]
@@ -123,22 +129,17 @@ class ScriptLoop:
 
     def kill_all(self):
         """Kill agents and gate runs left running."""
-        groups = []
         try:
-            groups += [int(s["handle"].split(":")[1]) for s in self.sessions()
-                       if (s.get("handle") or "").startswith("process:")]
-        except (AssertionError, ValueError, IndexError):
+            for s in self.sessions():
+                testenv.kill_handle(s.get("handle"))  # checks it is still the agent
+        except AssertionError:
             pass
         for path in self.evidence("running-*.json"):
             try:
                 with open(path) as f:
-                    groups.append(int(json.load(f)["pgid"]))
-            except (OSError, ValueError, KeyError):
-                pass
-        for pgid in groups:
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
+                    run = json.load(f)
+                testenv.kill_handle(f"process:{int(run['pgid'])}:{run['started']}")
+            except (OSError, ValueError, KeyError, TypeError):
                 pass
 
 
@@ -401,7 +402,8 @@ class TestGateScript(GateCase):
         self.assertExit(p, 3)
         [running] = self.loop.evidence("running-*.json")
         with open(running) as f:
-            os.killpg(json.load(f)["pgid"], signal.SIGKILL)
+            run = json.load(f)
+        testenv.kill_handle(f"process:{run['pgid']}:{run['started']}")  # verified: the run it started
         p, failed = self.gate(command, GATE_WAIT="10")
         self.assertExit(p, 1)
         self.assertEqual(failed[0]["log"], results[0]["log"])
@@ -597,14 +599,12 @@ class TestDispatchScript(ScriptCase):
         agent = "trap '' TERM; touch ready; while :; do sleep 0.1; done"
         self.dispatch(LOOP_AGENT=agent)
         [first] = self.loop.sessions("planner")
-        pgid = int(first["handle"].split(":")[1])
         self.assertTrue(wait_for(lambda: os.path.exists(
             os.path.join(first["working_directory"], "ready"))))
         start = time.time()
         self.dispatch(LOOP_AGENT="sleep 30", PLANNER_TIMEOUT="-1", KILL_GRACE="1")
         self.assertGreaterEqual(time.time() - start, 1)
-        with self.assertRaises(ProcessLookupError):
-            os.killpg(pgid, 0)
+        self.assertIs(process.alive(None, first["handle"]), False)
         self.assertEqual(self.loop.msm("session", "get", first["name"])["status"], "expired")
         self.assertEqual(self.loop.msm("issue", "list"), [])
 

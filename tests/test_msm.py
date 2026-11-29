@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402,F401  (test config, no caller env: tests/testenv.py)
+from tenkm import msm  # noqa: E402
 
 MSM = os.path.join(os.path.dirname(__file__), "..", "bin", "msm")
 
@@ -33,6 +34,11 @@ class MsmTest(unittest.TestCase):
         self.assertEqual(rc, 0, f"msm {' '.join(args)} failed with {rc}")
         return out
 
+    def close(self, name):
+        """Close a session's record, as sessions.close does after removing its files (H1)."""
+        with msm.transaction(self.env["MSM_DB"], caller=self.env.get("LOOP_SESSION") or "") as m:
+            return m.session_close(name)
+
     def fails(self, code, *args):
         rc, _ = self.run_msm(*args)
         self.assertEqual(rc, code, f"msm {' '.join(args)}")
@@ -45,7 +51,7 @@ class MsmTest(unittest.TestCase):
         self.ok("session", "done", op)
         self.ok("loop", "start")
         cur = self.ok("session", "create", "curator")["name"]
-        self.ok("session", "remove", op)  # curate-cleanup removes the selected sessions
+        self.close(op)  # curate-cleanup closes the selected sessions
         self.ok("session", "done", cur)
         self.assertEqual(self.phase(), "plan")
 
@@ -106,7 +112,7 @@ class MsmTest(unittest.TestCase):
         self.start_and_curate_kickoff()
         self.ok("session", "done", self.plan(["a"]))
         w = self.ok("session", "create", "worker")["name"]
-        self.ok("session", "remove", w)
+        self.close(w)
         t = self.ok("task", "list")[0]
         self.assertEqual((t["status"], t["session"]), ("waiting", None))
 
@@ -133,7 +139,7 @@ class MsmTest(unittest.TestCase):
         self.fails(2, "session", "create", "curator")  # still active
         self.ok("session", "done", op)
         cur = self.ok("session", "create", "curator")["name"]  # now allowed in execute
-        self.ok("session", "remove", op)
+        self.close(op)
         self.ok("session", "done", cur)
         self.assertEqual(self.phase(), "execute")  # cycle still open: phase unchanged
         self.assertEqual(self.ok("task", "list")[0]["status"], "waiting")
@@ -200,10 +206,10 @@ class MsmTest(unittest.TestCase):
         self.ok("session", "done", a)  # no change, no line
         del self.env["LOOP_SESSION"]
         self.ok("session", "expired", b)
-        self.ok("session", "remove", a)
+        self.close(a)
         p = self.ok("session", "create", "planner")["name"]
         self.ok("session", "expired", p)
-        self.ok("session", "remove", p)
+        self.close(p)
         with open(os.path.join(self.tmp.name, "actions.log")) as f:
             lines = [json.loads(x) for x in f.read().splitlines()]
         got = [(x["command"], x["session"], x["name"], x["role"], x["cycle"]) for x in lines
@@ -212,10 +218,10 @@ class MsmTest(unittest.TestCase):
                                ("session create", None, b, "operator", None),
                                ("session done", a, a, "auditor", None),
                                ("session expired", None, b, "operator", None),
-                               ("session remove", None, a, "auditor", None),
+                               ("session close", None, a, "auditor", None),
                                ("session create", None, p, "planner", 1),
                                ("session expired", None, p, "planner", 1),
-                               ("session remove", None, p, "planner", 1)])
+                               ("session close", None, p, "planner", 1)])
         self.assertTrue(all(x["at"] for x in lines))
 
     def test_stop_and_resume(self):
@@ -251,7 +257,7 @@ class MsmTest(unittest.TestCase):
             {"period": {"from": "a", "to": "b"}, "summary": "s"}))
         self.assertEqual(audit["id"], 1)
         self.assertEqual(self.ok("loop", "get")["last_audit"], 1)
-        self.ok("session", "remove", a)
+        self.close(a)
         self.assertTrue(self.ok("session", "create", "auditor")["name"].startswith("auditor2-"))
 
     def test_issues(self):

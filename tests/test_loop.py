@@ -2,6 +2,7 @@
 
 Run: python3 -m unittest discover tests
 """
+import json
 import os
 import sqlite3
 import subprocess
@@ -44,10 +45,7 @@ class LoopCase(unittest.TestCase):
         except (sqlite3.DatabaseError, msm.MSMError):
             handles = []
         for h in handles:
-            try:
-                os.killpg(int(h.split(":")[1]), 9)
-            except (ProcessLookupError, PermissionError, ValueError, IndexError):
-                pass
+            testenv.kill_handle(h)
         self.patch.stop()
         self.tmp.cleanup()
 
@@ -58,9 +56,10 @@ class LoopCase(unittest.TestCase):
     def m(self):
         return msm.transaction(self.cfg.db)
 
-    def sessions(self, role):
+    def sessions(self, role, closed=False):
+        """The open (or closed) sessions of a role (H7)."""
         with self.m() as m:
-            return [s for s in m.list("session") if s["role"] == role]
+            return [s for s in m.list("session", json.dumps({"closed": closed})) if s["role"] == role]
 
     def start_loop(self):
         """Start the loop with a done operator session: work for a Curator."""
@@ -78,8 +77,8 @@ class LoopCase(unittest.TestCase):
                          (curated_at, curated_at))
 
 
-class TestMigration(unittest.TestCase):
-    def test_upgrades_pid_column_and_adds_empty_cycles(self):
+class TestOlderDatabase(unittest.TestCase):
+    def test_an_older_database_is_refused(self):  # H9: no migration
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "old.db")
             db = sqlite3.connect(path)
@@ -88,18 +87,15 @@ class TestMigration(unittest.TestCase):
                 last_audit INTEGER NOT NULL, phase TEXT NOT NULL, stopped INTEGER NOT NULL,
                 reason TEXT, updated_at TEXT NOT NULL);
               INSERT INTO loop VALUES (1, 3, 0, 'plan', 0, NULL, '2026-01-01T00:00:00Z');
-              CREATE TABLE sessions (name TEXT PRIMARY KEY, role TEXT, cycle INTEGER,
-                status TEXT, pid INTEGER, working_directory TEXT, created_at TEXT,
-                updated_at TEXT);
-              INSERT INTO sessions VALUES ('s', 'operator', NULL, 'active', 42, '/x', 't', 't');
+              PRAGMA user_version = 2;
             """)
             db.commit()
             db.close()
-            with msm.transaction(path) as m:
-                self.assertEqual(m.loop_get()["empty_cycles"], 0)
-                self.assertEqual(m.list("session")[0]["handle"], "process:42:")
-            with msm.transaction(path) as m:  # idempotent
-                self.assertEqual(m.loop_get()["current_cycle"], 3)
+            with self.assertRaises(msm.MSMError) as e:
+                with msm.transaction(path) as m:
+                    m.loop_get()
+            self.assertEqual(e.exception.code, msm.EPERM)
+            self.assertIn("version 2, from an older 10km", e.exception.message)
 
 
 class TestConfig(LoopCase):
@@ -200,10 +196,11 @@ class TestSessions(LoopCase):
         for repo in self.cfg.repos():
             self.assertTrue(os.path.isdir(os.path.join(s["working_directory"], repo, ".git"))
                             or os.path.isfile(os.path.join(s["working_directory"], repo, ".git")))
-        sessions.remove(self.cfg, s["name"])
+        sessions.close(self.cfg, s["name"])
         self.assertFalse(os.path.exists(s["working_directory"]))
         with self.m() as m:
-            self.assertEqual(m.list("session"), [])
+            [row] = m.list("session")
+        self.assertEqual((row["name"], row["closed"], row["status"]), (s["name"], True, "expired"))
 
     def test_git_failure_rolls_back(self):
         subprocess.run(["git", "-C", self.cfg.repo_path("project"), "config",
@@ -331,11 +328,12 @@ class TestDispatch(LoopCase):
             m.create("issue", {"type": "escalation", "title": "ESC2: y"})
             self.assertEqual(dispatch.next_escalation(m), "ESC3")
 
-    def test_failed_prompt_write_removes_the_session(self):  # R151
+    def test_failed_prompt_write_closes_the_session(self):  # R151 H1
         self.start_loop()
         with mock.patch("tenkm.dispatch.open", side_effect=OSError("disk full"), create=True):
             self.assertEqual(dispatch.run_pass(self.cfg), 0)
         self.assertEqual(self.sessions("curator"), [])
+        self.assertEqual([s["status"] for s in self.sessions("curator", closed=True)], ["expired"])
         self.assertEqual([n for n in os.listdir(self.root) if n.startswith("cycle")], [])
         dispatch.run_pass(self.cfg)  # the next pass launches normally
         [cur] = self.sessions("curator")

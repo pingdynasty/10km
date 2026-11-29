@@ -48,6 +48,13 @@ the Dispatcher or the Curator flow.
   `python3 -m unittest discover tests` also works, serially.
 - Tests must be safe to run in parallel: temporary roots, no fixed ports or shared
   paths.
+- Tests must be safe on any host. A test signals only processes it started and still
+  holds (its own `Popen`), or a session's agent through `testenv.kill_handle`, which
+  goes through the process launcher's verified stop. Never a pid read from a file or
+  a handle unverified, never pid 1, 0 or below, not even to test a safety check; to
+  learn whether a pid runs, use `testenv.running` (`ps`), not signal 0. Made-up
+  `process:` handles use pid 999999999, above any system's pid limit. Processes a
+  test leaves (stubs, fake agents) end on their own.
 - Inside a live loop session, run tests through `scripts/isolated`
   (`scripts/isolated make test`, `scripts/isolated python3 tests/run.py test_msm`);
   the loop's gates do. It runs the command with `LOOP_ROOT`, `MSM_DB`, `USAGE_LOG`,

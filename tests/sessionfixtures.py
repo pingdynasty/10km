@@ -24,9 +24,9 @@ and these sessions:
            Loop-Session trailer commits on both main branches
   TRAILERS operator, removed, known only from a trailer commit on proj's main
   ONESHOT  operator, active, one-shot, no worktrees: its agent exited 3 (agent.json, M110)
-  CANCELLED operator, cancelled (M111): known from its usage line (kind one_shot) and
-           its record in .10km/cancelled/ (its agent stopped: exit code 143), its branch
-           kept in proj with one commit
+  CANCELLED operator, cancelled and closed (H6): its row in loop.db (status cancelled,
+           closed, ended 10:30), its usage line (kind one_shot), its branch kept in proj
+           with one commit
 """
 import json
 import os
@@ -75,12 +75,20 @@ def make_loop(root):
         x("insert into sessions values (?, ?, ?, 'active', null, ?, '2026-11-22T09:00:00Z', "
           "'2026-11-22T09:00:00Z')", (name, role, cycle, os.path.join(root, name)))
     con.commit()
+    mtvfixtures.to_v3(con)
+    x("update sessions set kind = 'interactive' where name = ?", (BROKEN,))   # R360: as created
+    x("update sessions set kind = 'one_shot' where name = ?", (ONESHOT,))
+    # As `10km session cancel` leaves it (H6): closed, cancelled, with its cost.
+    x("insert into sessions (name, role, cycle, status, handle, working_directory, kind, started_at, ended_at, "
+      "closed, cost_usd) values (?, 'operator', null, 'cancelled', 'process:1:x', ?, 'one_shot', '2026-11-22T10:00:00Z', "
+      "'2026-11-22T10:30:00Z', 1, 0.25)", (CANCELLED, os.path.join(root, CANCELLED)))
+    con.commit()
     con.close()
     usage = [{'cycle': None, 'role': 'operator', 'session': REMOVED, 'harness': 'claude',
               'recorded_at': '2026-11-21T10:00:00Z', 'duration_ms': 60_000, 'total_cost_usd': 0.75},
              {'cycle': None, 'role': 'operator', 'session': ACTIVE, 'harness': 'claude',
               'recorded_at': '2026-11-22T10:00:00Z', 'duration_ms': 60_000, 'total_cost_usd': 0.5},
-             {'cycle': None, 'role': 'operator', 'session': CANCELLED, 'harness': 'claude', 'kind': 'one_shot',
+             {'cycle': None, 'role': 'operator', 'session': CANCELLED, 'harness': 'claude',
               'recorded_at': '2026-11-22T10:30:00Z', 'duration_ms': 30_000, 'total_cost_usd': 0.25}]
     with open(os.path.join(dot, 'usage.jsonl'), 'w') as f:
         for r in usage:
@@ -122,27 +130,20 @@ def make_loop(root):
 
     _worktree(root, BROKEN, 'loop', 'main')   # no proj worktree
     broken = os.path.join(root, BROKEN)
-    _write(os.path.join(broken, 'session.json'), json.dumps({'kind': 'interactive'}))
     _write(os.path.join(broken, 'terminal.json'), json.dumps({'cols': 80, 'rows': 24, 'code': 0}))
     with open(os.path.join(broken, 'terminal.log'), 'wb') as f:
         f.write(TERMINAL_LOG)
 
     oneshot = os.path.join(root, ONESHOT)
     os.makedirs(oneshot)
-    _write(os.path.join(oneshot, 'session.json'), json.dumps({'kind': 'one_shot'}))
     _write(os.path.join(oneshot, 'agent.json'), json.dumps(
         {'code': 3, 'started_at': '2026-11-22T09:00:00Z', 'exited_at': '2026-11-22T09:05:00Z'}))
 
-    # As `10km session cancel` leaves it: the branch kept, the record in .10km/cancelled/.
+    # As `10km session cancel` leaves it: the branch kept.
     _git(proj, 'branch', CANCELLED, 'trunk')
     _git(proj, 'checkout', '-q', CANCELLED)
     _commit(proj, {'d.py': 'D = 1\n'}, 'Add d', '2026-11-22T10:20:00+00:00')
     sha, at = subprocess.run(['git', '-C', proj, 'log', '-1', '--format=%H %ct'], capture_output=True,
                              text=True, check=True).stdout.split()
     _git(proj, 'checkout', '-q', 'trunk')
-    os.makedirs(os.path.join(dot, 'cancelled'))
-    _write(os.path.join(dot, 'cancelled', CANCELLED + '.json'), json.dumps(
-        {'name': CANCELLED, 'user': 'gus', 'kind': 'one_shot', 'exit_code': 143, 'cancelled_at': '2026-11-22T10:30:00Z',
-         'branches': [{'repo': 'proj', 'branch': CANCELLED, 'sha': sha, 'subject': 'Add d',
-                       'time': int(at)}]}))
     return root

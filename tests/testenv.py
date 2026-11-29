@@ -143,3 +143,28 @@ def isolate():
 
 
 isolate()
+
+
+class _NoGrace:
+    """A config for cleanup: 2 s for SIGTERM (a terminal host stops its agent)."""
+    def int(self, key, default):
+        return 2
+
+
+def kill_handle(handle):
+    """Stop a session's agent a test left behind, through the process launcher's
+    stop: it signals the group only while it is verifiably the agent's (pid above 1,
+    the same start time), so a stale or made-up handle never reaches another
+    process. Not a `process:` handle: nothing."""
+    from tenkm.launchers import process
+    if (handle or "").startswith("process:"):
+        process.stop(_NoGrace(), handle)
+
+
+def running(pid):
+    """Whether process pid exists and isn't a zombie, by `ps`: tests never signal a
+    process to find out, not even with signal 0."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
+        return False
+    p = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    return p.returncode == 0 and bool(p.stdout.strip()) and not p.stdout.strip().startswith("Z")

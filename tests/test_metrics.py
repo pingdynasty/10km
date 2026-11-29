@@ -33,7 +33,7 @@ class MetricsCase(LoopCase):
         The operator session starts before the cycle is planned: in no cycle."""
         op = self.start_loop()
         with self.m() as m:
-            m.db.execute("UPDATE sessions SET created_at = '2026-01-01T09:00:00Z' "
+            m.db.execute("UPDATE sessions SET started_at = '2026-01-01T09:00:00Z' "
                          "WHERE name = ?", (op,))
             planner = m.session_create("planner")["name"]
         with msm.transaction(self.cfg.db, caller=planner) as m:
@@ -57,7 +57,7 @@ class MetricsCase(LoopCase):
             m.session_status(curator, "done")
         with self.m() as m:
             for name in (planner, w1, curator):
-                m.session_remove(name)
+                m.session_close(name)
         return planner, w1, w2, curator
 
 
@@ -82,7 +82,7 @@ class TestCollect(MetricsCase):
 
         self.assertEqual(by[w1]["outcome"], "accepted")
         self.assertEqual(by[w1]["task"], "a")
-        self.assertEqual(by[w1]["times_from"], "task")
+        self.assertEqual(by[w1]["times_from"], "session")    # closed: its row keeps its times (H8)
         self.assertIsNotNone(by[w1]["duration_s"])
         self.assertEqual(by[w1]["commits"], {"project": 2})
         self.assertEqual(by[w1]["usage"], {"duration_ms": 120000, "num_turns": 5,
@@ -91,7 +91,7 @@ class TestCollect(MetricsCase):
         self.assertEqual(by[w2]["outcome"], "rejected")  # task verdict beats session status
         self.assertEqual(by[planner]["role"], "planner")
         self.assertEqual(by[planner]["outcome"], "planned")
-        self.assertEqual(by[planner]["times_from"], "log")
+        self.assertEqual(by[planner]["times_from"], "session")
         self.assertEqual(by[planner]["commits"], {"loop": 1})
         self.assertEqual(by[curator]["outcome"], "curated")
         self.assertEqual((by[curator]["role"], by[curator]["cycle"]), ("curator", 1))
@@ -135,7 +135,12 @@ class TestCollect(MetricsCase):
         return [x["at"] for x in lines if (x["command"], x.get("name")) == (command, name)][0]
 
     def test_removed_curator_gets_exact_times_from_the_log(self):
+        """A session whose closed record the operator removed (H10) gets its times from
+        the action log."""
         planner, w1, w2, curator = self.one_cycle()
+        with self.m() as m:
+            for name in (planner, curator):
+                m.session_remove(name)
         by = {r["session"]: r for r in metrics.collect(self.cfg)["sessions"]}
         row = by[curator]
         start, end = self.logged(curator, "session create"), self.logged(curator, "session done")
@@ -184,7 +189,7 @@ class TestCollect(MetricsCase):
         self.assertEqual(outcomes(), expected)
         with self.m() as m:
             for name in expected:
-                m.session_remove(name)
+                m.session_close(name)
         self.assertEqual(outcomes(), expected)
 
     def test_cycleless_sessions_get_only_an_open_cycle(self):
@@ -211,7 +216,7 @@ class TestCollect(MetricsCase):
             m.db.execute("UPDATE cycles SET planned_at = '2026-01-01T10:00:00Z', "
                          "curated_at = '2026-01-01T12:00:00Z'")
             for name, at in ((op, "11:00"), (auditor, "13:00"), (late_op, "13:00")):
-                m.db.execute("UPDATE sessions SET created_at = ? WHERE name = ?",
+                m.db.execute("UPDATE sessions SET started_at = ? WHERE name = ?",
                              (f"2026-01-01T{at}:00Z", name))
         by = {r["session"]: r for r in metrics.collect(self.cfg)["sessions"]}
         self.assertEqual((by[op]["role"], by[op]["cycle"], by[op]["outcome"]),

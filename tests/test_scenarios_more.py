@@ -51,8 +51,11 @@ class TestOffPhaseCurator(ScenarioCase):
         operator = self.loop.session("operator", "mars")["name"]
         self.loop.commit(operator, "project", "op.txt", "op")
         self.loop.done(operator)
+        # Wait for the Curator to have finished too: it closes the operator session in its
+        # cleanup step, then marks itself done (R256, R259); not a race on the order.
         self.drive(lambda: operator not in [s["name"] for s in self.sessions()]
-                   and self.on_main("op.txt"), **settings)
+                   and self.on_main("op.txt")
+                   and [c["status"] for c in self.sessions("curator")] == ["done"], **settings)
         self.assertEqual(self.show("main", "op.txt"), "op")
         loop = self.loop.msm("loop", "get")
         self.assertEqual((loop["phase"], loop["current_cycle"]), ("execute", 2))

@@ -76,7 +76,7 @@ def report(cfg, now=None, tz=None):
         except msm.MSMError:
             cycle = None
         active = m.list("session", '{"status": "active"}')
-        inactive = [s for s in m.list("session") if s["status"] != "active"]
+        inactive = [s for s in m.list("session", '{"closed": false}') if s["status"] != "active"]
         issues = m.list("issue", '{"status": "open"}')
         answered = m.list("issue", '{"status": "answered"}')
         audits = m.list("audit")
@@ -96,13 +96,13 @@ def report(cfg, now=None, tz=None):
         if cycle.get("report"):
             lines.append(f"  Report: {cycle['report']}")
     lines.append(f"\nActive sessions: {len(active)}")
-    lines += table([(s["name"], f"since {timefmt.clock(s['created_at'], now, tz)}",
-                      timefmt.since(s["created_at"], now),
+    lines += table([(s["name"], f"since {timefmt.clock(s['started_at'], now, tz)}",
+                      timefmt.since(s["started_at"], now),
                       _handle(s.get("handle"))) for s in active])
     if inactive:
-        lines.append(f"Waiting to be curated or removed: {len(inactive)}")
-        lines += table([(s["name"], f"{s['status']} {timefmt.clock(s['updated_at'], now, tz)}",
-                          timefmt.ago(s["updated_at"], now)) for s in inactive])
+        lines.append(f"Waiting to be curated or closed: {len(inactive)}")
+        lines += table([(s["name"], f"{s['status']} {timefmt.clock(s['ended_at'], now, tz)}",
+                          timefmt.ago(s["ended_at"], now)) for s in inactive])
     escalations = [i for i in issues if i["type"] == "escalation"]
     backlog = [i for i in issues if i["type"] == "backlog"]
     lines.append(f"\nOpen escalations: {len(escalations)}")

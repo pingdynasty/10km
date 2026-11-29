@@ -213,8 +213,8 @@ class TestLoopControl(ScriptCase):
         self.addCleanup(self.kill_runner)
 
     def kill_runner(self):
-        pid = self.runner()
-        if pid:
+        pid = self.runner()  # from the run-loop lock this test's loop holds
+        if pid and pid > 1:
             os.kill(pid, signal.SIGKILL)
 
     def heartbeat(self):
@@ -228,9 +228,8 @@ class TestLoopControl(ScriptCase):
         self.assertIn("run-loop started", p.stdout)
         self.assertFalse(self.loop.msm("loop", "get")["stopped"])  # resumed
         pid = self.runner()
-        self.assertTrue(pid)
-        self.assertTrue(wait_for(lambda: "run-loop started" in (testenv.read(
-            os.path.join(self.loop.root, ".10km", "run-loop.log")) or "")))
+        self.assertTrue(pid)       # start returns once run-loop holds its lock and has logged
+        self.assertIn("run-loop started", testenv.read(os.path.join(self.loop.root, ".10km", "run-loop.log")))
         p = self.loop.run("10km", "start")
         self.assertIn(f"already running (pid {pid})", p.stdout)
         self.assertExit(self.loop.run("run-loop"), 1)  # R332: one per loop

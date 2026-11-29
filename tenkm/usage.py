@@ -6,8 +6,7 @@ zero, when it doesn't). The figures come from the end of agent.log, read by the
 harness's parser (PARSERS, by harness_name): Claude Code's JSON result with
 `--output-format json`, or kiro-cli's events with `--output-format stream-json`
 (credits and time, no tokens). Other harnesses get the Claude parser. A session
-is recorded once. An operator session's record also has its `kind` (M85), from
-the session's KIND_FILE, when it has one.
+is recorded once. An operator session's kind is on its session record (R360).
 """
 import json
 import math
@@ -23,25 +22,6 @@ RESULT = ("duration_ms", "num_turns", "total_cost_usd")  # top-level in the resu
 TOKENS = ("input_tokens", "output_tokens", "cache_read_input_tokens",
           "cache_creation_input_tokens")
 FIGURES = RESULT + TOKENS + ("credits",)
-KIND_FILE = "session.json"  # in a session's directory: {"kind": "one_shot"} (M85)
-
-
-def write_kind(directory, kind):
-    """Record an operator session's kind (M85) in its directory."""
-    with open(os.path.join(directory, KIND_FILE), "w", encoding="utf-8") as f:
-        json.dump({"kind": kind}, f)
-
-
-def read_kind(directory):
-    """The kind recorded in a session directory, or None."""
-    try:
-        with open(os.path.join(directory, KIND_FILE), encoding="utf-8") as f:
-            kind = json.load(f).get("kind")
-    except (OSError, ValueError, AttributeError):
-        return None
-    return kind if isinstance(kind, str) else None
-
-
 def harness_name(command):
     """The harness of an agent command: the basename of its first word."""
     try:
@@ -189,10 +169,6 @@ def make_record(cfg, session, log_text, now=None):
            "recorded_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
            "harness": harness_name(cfg.agent_command(session.get("role") or ""))}
     rec.update(parse_log(rec["harness"], log_text or ""))
-    if session.get("role") == "operator":
-        kind = read_kind(session.get("working_directory") or os.path.join(cfg.root, session["name"]))
-        if kind:
-            rec["kind"] = kind
     return rec
 
 
@@ -214,6 +190,29 @@ def record(cfg, session, now=None):
         with open(cfg.usage_log, "a") as f:
             f.write(json.dumps(rec, sort_keys=True) + "\n")
     return rec
+
+
+def costs(cfg, name):
+    """H1: (cost_usd, credits) of a session: the sums of its usage records'
+    total_cost_usd and credits, kept apart (M69); each None when no record has it."""
+    cost = credits = None
+    try:
+        with open(cfg.usage_log) as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict) or rec.get("session") != name:
+                    continue
+                c, k = rec.get("total_cost_usd"), rec.get("credits")
+                if isinstance(c, (int, float)) and not isinstance(c, bool):
+                    cost = (cost or 0) + c
+                if isinstance(k, (int, float)) and not isinstance(k, bool):
+                    credits = (credits or 0) + k
+    except OSError:
+        pass
+    return cost, credits
 
 
 def safe_record(cfg, session, log=None):

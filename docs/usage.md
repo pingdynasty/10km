@@ -57,7 +57,7 @@ Settings for this host, rather than for the loop (agent commands, tool locations
 
 [tenkm/presets.py](../tenkm/presets.py) has commands for Claude Code, kiro-cli, codex, pi and Hermes. There is no default: with no command set, launches fail and `10km doctor` says so. Usage figures (`10km metrics`) come only from harnesses that print them: Claude Code with `--output-format json`, kiro-cli with `--output-format stream-json`.
 
-Also in `config.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, 2 or more so the Auditor gets a place; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `GATE_WAIT` (how long `gate` waits before exiting 3; keep it under the agent's tool-call limit), `LAUNCHER`, `PROJECT_NAME`, `MSM_DB`, `MSM_LOG` and `USAGE_LOG`. Each is described in the file.
+Also in `config.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, 2 or more so the Auditor gets a place; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `GATE_WAIT` (how long `gate` waits before exiting 3; keep it under the agent's tool-call limit), `LAUNCHER`, `PROJECT_NAME`, `MSM_DB`, `MSM_LOG`, `USAGE_LOG`, `HISTORY_LOGS` and `HISTORY_LOG_MAX`. Each is described in the file.
 
 ## Interacting with a loop
 
@@ -83,7 +83,7 @@ Cycle 1 (open, planned 19:35, 12m ago):
 
 Active sessions: 1
   cycle1-curator-y7hgc9yb  since 19:47  25s  pid 20940
-Waiting to be curated or removed: 3
+Waiting to be curated or closed: 3
   cycle1-planner-48y3tkot  done 19:37  10m ago
   cycle1-worker1-uru425rs  done 19:44  3m ago
   cycle1-worker2-bhuva5n5  done 19:46  1m ago
@@ -173,7 +173,7 @@ Write one-shot instructions to be complete: what to change, in which repo, what 
 10km session cancel <session>    # end the session without merging it
 ```
 
-`--detach` needs instructions. After `session stop`, the session and its commits stay: mark it done, or work on in its worktrees. `session cancel` stops the agent, then removes the session's worktrees, directory and record, so no Curator sees or merges it; it keeps the session's branches and prints each with its last commit, so the work can be recovered. Uncommitted changes are lost. It is recorded in the action log, and in `<root>/.10km/cancelled/<session>.json` (user, kind, time, and each branch with its last commit), so `sessions.get` still reports the session, as cancelled. Both work on operator sessions only; `cancel` also takes a done session, unless a Curator (which may be merging it) is running. A detached one-shot agent's exit code is recorded in `<root>/<session>/agent.json` when it exits (128 + n if signal n ended it, as when `session stop` stops it).
+`--detach` needs instructions. After `session stop`, the session and its commits stay: mark it done, or work on in its worktrees. `session cancel` stops the agent, then closes the session with status `cancelled`: its worktrees and directory are removed, so no Curator sees or merges it, and its record stays as history; it keeps the session's branches and prints each with its last commit, so the work can be recovered. Uncommitted changes are lost. It is recorded in the action log. Both work on operator sessions only; `cancel` also takes a done session, unless a Curator (which may be merging it) is running. A detached one-shot agent's exit code is recorded in `<root>/<session>/agent.json` when it exits (128 + n if signal n ended it, as when `session stop` stops it).
 
 **Interactive, detached.** The agent runs as in your terminal (no `ONE_SHOT`), but on a pseudo-terminal held by a small host process that `LAUNCHER` starts in the background, so it outlives the command and anything watching it, such as mtv's session page. The command returns at once, printing only the session name. Everything the agent writes goes to `<root>/<session>/terminal.log` as raw bytes (escape sequences included); what is written to the FIFO `<root>/<session>/terminal.in` reaches the agent as typed input, and a line `<cols> <rows>` written to the FIFO `terminal.ctl` resizes its terminal. When the agent exits, the host exits too and records the exit code in `terminal.json`; the session stays active. The handle, usage line, Dispatcher and `pause --now` behave as for a detached one-shot, and `session stop` and `session cancel` work the same.
 
@@ -197,7 +197,7 @@ git add <files> && git commit -m "<what and why>"
 10km session done <session>                    # hand the work to the Curator
 ```
 
-Commit everything before `session done`: the Curator merges commits only, and uncommitted changes are lost when the session is removed. Commits get a `Loop-Session:` trailer from the session branch, added by the hooks `10km init` generates; each session worktree uses them, and they then run your own hooks. Commits made in `central/` run only your own hooks.
+Commit everything before `session done`: the Curator merges commits only, and uncommitted changes are lost when the session is closed. Commits get a `Loop-Session:` trailer from the session branch, added by the hooks `10km init` generates; each session worktree uses them, and they then run your own hooks. Commits made in `central/` run only your own hooks.
 
 **Which to use.**
 
@@ -295,7 +295,8 @@ context, and clients may pass larger limits):
 | `issues.get` | `id` | one issue |
 | `audits.list` | `limit=20` | `{rows}`: the latest audits |
 | `audits.get` | `id` | one audit |
-| `sessions.get` | `name` | one session: its record, usage and task; for an operator session, its `kind` (`one_shot`, `interactive`, or null without a detached agent), `exit_code` (the agent's last exit code; null while it runs, before it has run, or when unknown), `cancelled` (true after `session cancel`, with `cancelled_at`, `user` and `branches`: each repo's kept branch and its last commit) and, once removed from loop.db, `commits`: those on each main branch whose `Loop-Session:` trailer names it |
+| `sessions.get` | `name` | one session: its record, usage and task; for an operator session, its `kind` (`one_shot`, `interactive`, or null without a detached agent), `exit_code` (the agent's last exit code; null while it runs, before it has run, or when unknown), `cancelled` (true after `session cancel`, with `cancelled_at`, `user` and `branches`: each repo's kept branch and its last commit) and, once closed, `commits`: those on each main branch whose `Loop-Session:` trailer names it |
+| `sessions.search` | `role?, cycle?, status?, closed?, from?, to?, q?, offset=0, limit=20` | sessions, open and closed, newest first, with their times, costs and usage (runs, agent time, turns, tokens), and `totals` of cost and credits |
 | `sessions.worktrees` | `name, max_commits=50, max_files=200` | per repo, the session's worktree: path, branch, main branch and commit, commits not on main (`ahead`, `behind`), uncommitted files (`git status --porcelain`) and a diffstat since the merge base |
 | `sessions.log` | `name, tail_bytes=65536` | the end of its agent.log, as events |
 | `sessions.terminal_read` | `name, offset=0, max_bytes=8192` | `{data, offset, alive, code}`: an interactive session's terminal.log from `offset`, base64, exactly the bytes after it (at most `max_bytes`, up to 1 MB); `offset` to read from next; whether the agent runs; its exit code once it has exited |
@@ -304,7 +305,6 @@ context, and clients may pass larger limits):
 | `docs.get` | `name=GOALS\|PLAN\|LEARNINGS` | `{name, text}` from `central/loop` |
 | `repos.status` | | `{repos}`: each central repo's branch, last commit, uncommitted files, ahead/behind |
 | `status.report` | | `10km status`'s `{code, stdout, stderr, secs}` |
-| `metrics.report` | `cycle?` | `10km metrics [--cycle <cycle>]`'s `{code, stdout, stderr, secs}` |
 
 `q` is a case-insensitive substring match. An unknown id, or bad arguments (an
 argument a tool doesn't take included), give a result with `isError: true` and the
@@ -365,7 +365,7 @@ client or the server exits.
   hands its commits to the Curator (uncommitted files are lost);
   `sessions.cancel(name)` ends it unmerged, keeping its branches. Afterwards
   `sessions.get(name)` still answers: `cancelled: true` with `cancelled_at` and the
-  kept `branches`, or, once a Curator has merged and removed it, the `commits` on
+  kept `branches`, or, once a Curator has merged and closed it, the `commits` on
   each main branch whose `Loop-Session:` trailer names it.
 
 `kind` on `sessions.get` says which it is (`one_shot`, `interactive`, or null for a
@@ -375,9 +375,9 @@ reads are there: `sessions.get`, `sessions.worktrees`, `sessions.log` and
 
 ## Metrics and logs
 
-`10km metrics [--cycle N] [--json]` lists every session the loop still knows of, by cycle and role: its task and outcome, start and duration, commits on main (by `Loop-Session:` trailer) and harness usage (agent time, turns, tokens, cost or credits); then totals per cycle and role. Sessions are removed once curated, so times come from what survives: the session row, the Worker's task, the session's lines in the action log, and usage records. `--json` gives the same data for agents.
+`10km metrics [--cycle N] [--json]` lists every session the loop still knows of, by cycle and role: its task and outcome, start and duration, commits on main (by `Loop-Session:` trailer) and harness usage (agent time, turns, tokens, cost or credits); then totals per cycle and role. Sessions are closed once curated, not deleted: each keeps its row, with its start and end times and its cost and credits, as the loop's history. The Worker's task, the action log and usage records add outcomes and per-run figures. `--json` gives the same data for agents.
 
-Each session directory holds the agent's `agent.log` and its `prompt.txt` until the session is removed. Usage outlives it in `usage.jsonl` next to the database (`USAGE_LOG`): one JSON line per agent run, with its session, role, cycle and harness, and the figures its harness reports: Claude Code with `--output-format json` (as in the default `LOOP_AGENT`), kiro-cli with `--output-format stream-json` (credits and time).
+Each session directory holds the agent's `agent.log` and its `prompt.txt` until the session is closed; with `HISTORY_LOGS=on` in `config.env`, closing keeps `agent.log` in the session's record (its last `HISTORY_LOG_MAX` bytes, default 16,384, after a `...` line when cut), for `sessions.log`. `msm session remove <name>` deletes a closed session's record (the operator only). Usage outlives it in `usage.jsonl` next to the database (`USAGE_LOG`): one JSON line per agent run, with its session, role, cycle and harness, and the figures its harness reports: Claude Code with `--output-format json` (as in the default `LOOP_AGENT`), kiro-cli with `--output-format stream-json` (credits and time).
 
 ## Recovering from a stop
 

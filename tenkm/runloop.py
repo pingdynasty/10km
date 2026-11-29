@@ -9,16 +9,17 @@ systemd timer, launchd) does the same job.
 """
 import fcntl
 import os
+import select
 import signal
 import subprocess
 import sys
-import time
 
 from . import config
 from .config import BIN
 from .dispatch import log
 
 LOCK = "run-loop.lock"
+READY_FD = "TENKM_RUN_LOOP_READY_FD"  # tenkm.control.spawn: a byte here once the lock is held
 
 
 def lock_path(cfg):
@@ -47,15 +48,11 @@ def dispatch_command(cfg):
 
 
 def interval():
-    """DISPATCH_INTERVAL, read again before each sleep so a change applies."""
+    """DISPATCH_INTERVAL, read again before each wait so a change applies."""
     try:
         return max(float(config.load().get("DISPATCH_INTERVAL") or 60), 0.0)
     except ValueError:
         return 60.0
-
-
-class _Stop(Exception):
-    pass
 
 
 def main(argv=None):
@@ -73,28 +70,29 @@ def main(argv=None):
     lock.write(f"{os.getpid()}\n")
     lock.flush()
 
-    state = {"stop": False, "sleeping": False}
-
-    def on_term(signum, frame):
-        state["stop"] = True
-        if state["sleeping"]:
-            raise _Stop
-
-    signal.signal(signal.SIGTERM, on_term)
+    # SIGTERM ends run-loop once the current pass is over. The handler only sets a flag;
+    # the wake-up byte Python writes to the pipe ends the wait between passes at once.
+    state = {"stop": False}
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_w, False)
+    signal.set_wakeup_fd(wake_w)
+    signal.signal(signal.SIGTERM, lambda signum, frame: state.update(stop=True))
     log(f"run-loop started (pid {os.getpid()}) for {cfg.root}")
+    ready = os.environ.pop(READY_FD, "")  # tenkm.control.spawn waits on it
+    if ready.isdigit():
+        try:
+            os.write(int(ready), b"1")
+        except OSError:
+            pass
+        finally:
+            os.close(int(ready))
     try:
         while not state["stop"]:
             rc = subprocess.call([dispatch_command(cfg)])
             if rc:
                 log(f"dispatch failed: {rc}")
-            state["sleeping"] = True
-            try:
-                if not state["stop"]:
-                    time.sleep(interval())
-            except _Stop:
-                break
-            finally:
-                state["sleeping"] = False
+            if not state["stop"] and select.select([wake_r], [], [], interval())[0]:
+                os.read(wake_r, 512)  # a signal's wake-up bytes; the loop checks the flag
     finally:
         log("run-loop stopped")
     return 0

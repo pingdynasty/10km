@@ -12,7 +12,6 @@ import json
 import os
 import queue
 import shutil
-import signal
 import sqlite3
 import subprocess
 import sys
@@ -55,7 +54,12 @@ rec = {"exe": os.path.basename(sys.argv[0]), "argv": sys.argv[1:],
        "cwd": os.getcwd(), "sid": os.getsid(0), "pid": os.getpid(),
        "stdin": sys.stdin.read(), "start": time.time()}
 if plan.get("child"):
-    c = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    # it ends on its own: when the test removes STUB_DIR, or after 120 s (no test kills it)
+    c = subprocess.Popen([sys.executable, "-c", "import os, sys, time\n"
+                          "for _ in range(600):\n"
+                          "    if not os.path.isdir(sys.argv[1]):\n"
+                          "        break\n"
+                          "    time.sleep(0.2)\n", os.environ["STUB_DIR"]])
     rec["child"] = c.pid
 with open(os.path.join(d, "runs.jsonl"), "a") as f:
     f.write(json.dumps(rec) + "\n")
@@ -70,18 +74,7 @@ sys.exit(plan.get("exit", 0))
 
 
 def alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    try:  # a zombie isn't running
-        out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True,
-                             text=True).stdout.strip()
-        return bool(out) and not out.startswith("Z")
-    except OSError:
-        return True
+    return testenv.running(pid)
 
 
 class Out:
@@ -116,13 +109,7 @@ class WriteCase(unittest.TestCase):
         self.env = dict(testenv.clean_env(), STUB_DIR=self.tmp)
         self.next_id = 0
         self.got = {}
-        self.addCleanup(self.kill_children)
 
-    def kill_children(self):
-        for run in self.runs():
-            for pid in (run.get("child"), run["pid"]):
-                if pid and alive(pid):
-                    os.kill(pid, signal.SIGKILL)
 
     def plan(self, **plan):
         with open(os.path.join(self.tmp, "plan.json"), "w") as f:
