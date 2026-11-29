@@ -23,7 +23,7 @@ class TestStatus(LoopCase):
                                           "assignee_role": "operator"})
             m.update("issue", answered["id"], {"status": "answered", "resolution": "left"})
         text = status.report(self.cfg)
-        # Inactive sessions now read "<name>  done <time>  <ago>" and the answered
+        # Inactive sessions read "<name>  done <time>  ran <duration>  <ago>" and the answered
         # count "Answered issues" (operator request, backlog 3e2f9550).
         for expected in ("Loop: running, phase plan, cycle 0", f"{op}  done ",
                          "Open escalations: 1", "[blocking] help",
@@ -32,7 +32,20 @@ class TestStatus(LoopCase):
             self.assertIn(expected, text)
         self.assertNotIn("empty cycles in a row", text)
 
-    def test_report_times_are_local_and_elapsed(self):  # R10
+    def test_report_durations(self):  # R361
+        self.start_loop()
+        with self.m() as m:
+            for name, role in (("op-run", "operator"), ("c1-w1", "worker")):
+                m.db.execute("INSERT INTO sessions (name, role, cycle, status, started_at) "
+                             "VALUES (?, ?, 1, 'active', '2026-11-15T18:00:00Z')", (name, role))
+            m.db.execute("INSERT INTO sessions (name, role, cycle, status, started_at, ended_at) "
+                         "VALUES ('c1-w2', 'worker', 1, 'done', '2026-11-15T18:00:00Z', NULL)")
+        text = status.report(self.reload(WORKER_TIMEOUT="5400"), now="2026-11-15T18:45:00Z")
+        self.assertRegex(text, r"\n  op-run\s+started \S+\s+ran 45m\s")         # no time-out
+        self.assertRegex(text, r"\n  c1-w1\s+started \S+\s+ran 45m of 1h30m\s")
+        self.assertRegex(text, r"\n  c1-w2\s+done \S+\s+ran \?\s")              # no end recorded
+
+    def test_report_times_are_local_and_elapsed(self):  # R10 R361
         """Fixed clock and zone: the target output of backlog 3e2f9550."""
         op = self.start_loop()
         with self.m() as m:
@@ -45,8 +58,8 @@ class TestStatus(LoopCase):
                                        "branch": planner}]})
             audit = m.create("audit", {"period": {"from": 1, "to": 1}, "summary": "s"})
             m.db.execute("UPDATE cycles SET planned_at = '2026-11-15T18:35:00Z'")
-            m.db.execute("UPDATE sessions SET ended_at = '2026-11-14T22:05:00Z' "
-                         "WHERE name = ?", (op,))
+            m.db.execute("UPDATE sessions SET started_at = '2026-11-14T21:00:00Z', "
+                         "ended_at = '2026-11-14T22:05:00Z' WHERE name = ?", (op,))
             m.db.execute("UPDATE audits SET created_at = '2025-11-14T22:05:00Z' WHERE id = ?",
                          (audit["id"],))
             m.db.execute("UPDATE loop SET empty_cycles = 1")
@@ -63,8 +76,8 @@ class TestStatus(LoopCase):
                                    "1 empty cycle in a row")
         self.assertIn("Cycle 1 (open, planned 19:35, 12m ago):\n  PH1: DEL2 and DEL3\n"
                       "  waiting  msm-fixes", text)
-        self.assertRegex(text, rf"\n  {planner}\s+since 19:47\s+10s\s+pid 20940\n")
-        self.assertRegex(text, rf"\n  {op}\s+done Nov 14 23:05\s+20h42m ago\n")
+        self.assertRegex(text, rf"\n  {planner}\s+started 19:47\s+ran 10s of 1h\s+pid 20940\n")
+        self.assertRegex(text, rf"\n  {op}\s+done Nov 14 23:05\s+ran 1h5m\s+20h42m ago\n")
         self.assertIn("Audits: 1, last Nov 14 2025 23:05, 365d20h ago", text)
         self.assertRegex(text, r"\nRepository\s+Branch\s+Commit\s+When\s+Message\n")
         self.assertRegex(text, r"\nproject\s+main\s+[0-9a-f]{7,}\s+54m ago\s+"
