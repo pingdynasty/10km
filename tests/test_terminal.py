@@ -47,7 +47,7 @@ def _kill_agent(directory):
                     pass
 
 
-@unittest.skipUnless(shutil.which("bash") and shutil.which("stty"), "needs bash and stty")
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
 class TestHost(unittest.TestCase):
     """The host on its own, in a temporary directory (M91-M93)."""
 
@@ -134,8 +134,7 @@ def _exists(pid):
     return bool(p.stdout.strip()) and not p.stdout.strip().startswith("Z")
 
 
-@unittest.skipUnless(shutil.which("bash") and shutil.which("jq") and shutil.which("stty"),
-                     "needs bash, jq and stty")
+@unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
 class TerminalCase(OneShotCase):
     settings = {"OPERATOR_AGENT": FAKE, "KILL_GRACE": "2"}
 

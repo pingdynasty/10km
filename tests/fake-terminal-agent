@@ -1,30 +1,47 @@
-#!/usr/bin/env bash
-# A fake interactive agent for the terminal host's tests (M90-M94): never a real
-# harness (M105). It prints a prompt and echoes each line it reads:
-#
-#   size      prints "size <rows> <cols>" (stty size on its terminal)
-#   env       prints "env <ONE_SHOT-unset> <LOOP_SESSION> <PWD>"
-#   exit N    exits with status N
-#   anything  prints "echo: <line>"
-#
-# On SIGWINCH it prints "winch <rows> <cols>". FAKE_TERMINAL_BANNER, if set, is
-# printed first.
-trap 'echo "winch $(stty size)"' WINCH
-[ -n "${FAKE_TERMINAL_BANNER-}" ] && echo "$FAKE_TERMINAL_BANNER"
-echo "fake agent ready"
-while true; do
-  printf 'fake> '
-  IFS= read -r line
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    # read is interrupted by a trapped signal: carry on unless input ended
-    [ "$rc" -gt 128 ] && continue
-    exit 0
-  fi
-  case "$line" in
-    size) echo "size $(stty size)" ;;
-    env) echo "env ${ONE_SHOT-unset} ${LOOP_SESSION-} $PWD" ;;
-    "exit "*) exit "${line#exit }" ;;
-    *) echo "echo: $line" ;;
-  esac
-done
+#!/usr/bin/env python3
+"""A fake interactive agent for the terminal host's tests (M90-M94): never a real
+harness (M105). It prints a prompt and echoes each line it reads:
+
+  size      prints "size <rows> <cols>" (the size of its terminal)
+  env       prints "env <ONE_SHOT-unset> <LOOP_SESSION> <PWD>"
+  exit N    exits with status N
+  anything  prints "echo: <line>"
+
+On SIGWINCH it prints "winch <rows> <cols>". FAKE_TERMINAL_BANNER, if set, is
+printed first.
+
+Python, not bash: bash on Linux doesn't run a WINCH trap while `read` is blocked.
+"""
+import os
+import signal
+import sys
+
+
+def say(text):
+    os.write(1, os.fsencode(text) + b"\n")
+
+
+def size():
+    cols, rows = os.get_terminal_size(0)
+    return "%d %d" % (rows, cols)
+
+
+signal.signal(signal.SIGWINCH, lambda signum, frame: say("winch " + size()))
+if os.environ.get("FAKE_TERMINAL_BANNER"):
+    say(os.environ["FAKE_TERMINAL_BANNER"])
+say("fake agent ready")
+while True:
+    os.write(1, b"fake> ")
+    line = sys.stdin.buffer.readline()  # bytes, as typed; retried after a signal (PEP 475)
+    if not line:
+        sys.exit(0)
+    line = line.rstrip(b"\n")
+    if line == b"size":
+        say("size " + size())
+    elif line == b"env":
+        say("env %s %s %s" % (os.environ.get("ONE_SHOT", "unset"),
+                              os.environ.get("LOOP_SESSION", ""), os.getcwd()))
+    elif line.startswith(b"exit "):
+        sys.exit(int(line[5:]))
+    else:
+        os.write(1, b"echo: " + line + b"\n")
