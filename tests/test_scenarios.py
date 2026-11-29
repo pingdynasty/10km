@@ -196,8 +196,15 @@ class TestDriveWaits(ScenarioCase):
         timer = threading.Timer(0.2, self.loop.start)  # a state change, from elsewhere
         timer.start()
         self.addCleanup(timer.cancel)
+        start = time.time()
         self.wait_for_change((written, []), testenv.DEADLINE)
+        self.assertLess(time.time() - start, testenv.DEADLINE)  # it ended on the change
         self.assertNotEqual(self.writes(), written)
+        # The wait ends on msm's first file change (opening the database creates its
+        # WAL), which may come before its commit, and msm's exit moves the mark again
+        # (closing removes the WAL): let `msm loop start` finish before reading the
+        # state or taking the next mark, however slowly a loaded host runs it.
+        timer.join(testenv.DEADLINE)
         self.assertEqual(self.loop_state()["phase"], "plan")
         # An agent: a process that is not our child, so it leaves no zombie.
         pid = int(subprocess.run(["sh", "-c", "sleep 0.2 >/dev/null & echo $!"],
@@ -272,11 +279,15 @@ class TestStopAndResume(ScenarioCase):
     def test_stop_mid_cycle_then_resume_continues_the_same_cycle(self):
         """R41, R76, R138, R139, R155, R169, R170, R172, R173, R75, R113, R140, R142,
         R212, R213, R110, R111, R325."""
+        # Worker 1 finishes only once released, after the stop, so both are seen
+        # running together however slowly a loaded host dispatches (no FAKE_DELAY).
+        release = testenv.release_file(self)
         settings = dict(FAKE_TASKS="a b c", MAX_TASKS_PER_CYCLE="3", MAX_CONCURRENT_AGENTS="2",
-                        FAKE_WORKER1="slow", FAKE_DELAY="2", FAKE_WORKER2="hang")
+                        FAKE_WORKER1="wait", FAKE_RELEASE=release, FAKE_WORKER2="hang")
         self.loop.start()
         self.drive(lambda: len(self.active("worker")) == 2, **settings)
         self.loop.msm("loop", "stop", "test")
+        open(release, "w").close()
         self.drive(lambda: self.committed("b") and self.tasks(1)["a"]["status"] == "done",
                    **settings)
         self.drive(lambda: not self.active(), WORKER_TIMEOUT="1", **settings)

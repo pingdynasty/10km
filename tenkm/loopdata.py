@@ -1,0 +1,1168 @@
+"""Read-only access to one loop's state, behind the MCP read tools.
+
+Reads loop.db (read-only, M35), usage.jsonl (incrementally, M68), dispatch.json,
+session agent.logs and the central/ repos; never writes to the loop. Each method
+of `LoopData` returns exactly what the same-named mtv 0.1 `mtv/data.py` method
+returns for the same loop (M41); `read_tools()` turns them into tool
+definitions for `10km mcp`.
+
+Standard library only (M108).
+"""
+import base64
+import json
+import os
+import re
+import sqlite3
+import stat
+import subprocess
+import threading
+import time
+from datetime import datetime
+
+from .mcptools import ToolError
+from .mcpwrite import run_script
+from .usage import read_kind
+
+ISSUE_SHORT = ('id, type, title, assigner_session, assigner_role, assignee_role, severity, status, '
+               'created_at, answered_at, resolved_at')
+TASK_SHORT = 'id, seq, cycle, shortname, branch, session, status, created_at, started_at, done_at, curated_at'
+CYCLE_SHORT = 'id, status, planner_session, planned_at, headline, curator_session, curated_at'
+LIST_CAP = 20                 # loop.live's backlog and audits lists, as mtv 0.1
+# M112: the caps below reduce larger values; they don't refuse them.
+MAX_PAGE = 500                # largest page of cycles.list and issues.list, as mtv 0.1
+MAX_SPANS = 3000              # largest sessions.timeline limit (mtv 0.1's fixed cap)
+MAX_TAIL = 2_000_000          # largest sessions.log tail_bytes (mtv 0.1's fixed tail)
+HOUR_DEFAULT = 7 * 86400      # M53: metrics.buckets by=hour defaults to the last 7 days
+STATUS_TIMEOUT = 120          # M56: status.report's time-out, as writes'
+REPO_CACHE_SECS = 30
+GIT_TIMEOUT = 30              # sessions.worktrees' and sessions.get's git calls, each
+MAX_COMMITS = 1000            # largest sessions.worktrees max_commits
+MAX_FILES = 5000              # largest sessions.worktrees max_files
+MAX_TERMINAL = 1 << 20        # largest sessions.terminal_read max_bytes (1 MB: the console's replay)
+TERMINAL_DEFAULT = 8192       # M97: sessions.terminal_read's default max_bytes (about 11 KB of base64, M57)
+OPERATOR_PREFIX = 'operator-'  # msm's operator session names: operator-<user>-<suffix>
+# loop.db PRAGMA user_version values understood (mtv 0.1's SCHEMA_VERSIONS).
+SCHEMA_VERSIONS = (1, 2)
+DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
+# M73: mtv 0.1's page rule (static/index.html), /^Imported from project history/i; JS's
+# non-unicode /i never matches non-ASCII to ASCII, hence re.A.
+IMPORTED_HEADLINE = re.compile(r'Imported from project history', re.I | re.A)
+BUCKETS = ('cycle', 'hour', 'day', 'month')
+KINDS = ('one_shot', 'interactive')   # M85: operator session kinds
+MAX_RECORD = 64 * 1024        # largest agent.json, terminal.json or cancelled record read (M110, M111)
+MAX_FIELD = 1000              # longest string kept from a cancelled record (M111)
+MAX_BRANCHES = 100            # most branches kept from a cancelled record (M111)
+SESSION_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
+TENKM = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bin', '10km')
+
+
+class LoopUnavailable(ToolError):
+    """The loop's database can't be read; the message says why, in plain words (M20, M36)."""
+
+
+def ts(s):
+    """ISO-8601 (with Z or offset) to epoch seconds, or None."""
+    if not s:
+        return None
+    try:
+        return datetime.fromisoformat(str(s).replace('Z', '+00:00')).timestamp()
+    except ValueError:
+        return None
+
+
+def readf(p, default=''):
+    try:
+        with open(p, encoding='utf-8', errors='replace') as f:
+            return f.read()
+    except OSError:
+        return default
+
+
+def imported(cycle):
+    """M73: a cycle imported from project history: its headline starts 'Imported from project
+    history' (any case) and it has no Planner session. 10km's addition to 0.1's shapes (M41)."""
+    return bool(IMPORTED_HEADLINE.match(cycle.get('headline') or '')) and not cycle.get('planner_session')
+
+
+def alive(handle, wd=None):
+    """True/False for a local process handle; None when it can't be known.
+
+    M72: no working directory on this host means the pid can't be trusted.
+    """
+    if wd and not os.path.isdir(wd):
+        return None
+    m = re.match(r'process:(\d+)', handle or '')
+    if not m:
+        return None
+    try:
+        os.kill(int(m.group(1)), 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OverflowError):
+        return True
+
+
+def _json_file(path, limit=MAX_RECORD):
+    """A small JSON object from a file in the loop (untrusted): {} when missing, not a
+    regular file, a symbolic link, larger than limit or not a JSON object."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0))
+    except OSError:
+        return {}
+    try:
+        with os.fdopen(fd, 'rb') as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return {}
+            raw = f.read(limit + 1)
+    except OSError:
+        return {}
+    if len(raw) > limit:
+        return {}
+    try:
+        value = json.loads(raw.decode('utf-8'))
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _int(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _str(v, limit=MAX_FIELD):
+    return v[:limit] if isinstance(v, str) else None
+
+
+def exit_code(s):
+    """M110: an operator session's agent's last exit code, from its directory: terminal.json's
+    code for an interactive session, agent.json's for a one-shot one; None while the agent
+    runs, before it has run, or when unknown (no directory, no file, not an integer)."""
+    wd = s.get('working_directory') if s else None
+    if not wd:
+        return None
+    status = {'interactive': 'terminal.json', 'one_shot': 'agent.json'}.get(read_kind(wd))
+    return _int(_json_file(os.path.join(wd, status)).get('code')) if status else None
+
+
+def with_kind(got, recorded=None):
+    """M85: sessions.get adds `kind` to an operator session: one_shot (or, later,
+    interactive) as its directory records it while it exists, else as its usage line
+    recorded it, else null (a session started without --detach). Other roles: unchanged."""
+    s = got['session']
+    role = s['role'] if s else next((u['role'] for u in got['usage'] if u['role']), None)
+    if role != 'operator':
+        return got
+    kind = read_kind(s['working_directory']) if s and s.get('working_directory') else None
+    got['kind'] = kind or recorded
+    return got
+
+
+class Usage:
+    """usage.jsonl, read incrementally from a remembered offset, rows kept in memory (M68)."""
+    KEYS = ('cycle', 'role', 'session', 'recorded_at', 'duration_ms', 'num_turns', 'input_tokens', 'output_tokens',
+            'cache_read_input_tokens', 'cache_creation_input_tokens', 'total_cost_usd', 'credits', 'harness')
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.pos = 0
+        self.ino = None
+        self.rows = []
+        self.by_session = {}
+        self.kinds = {}      # M85: an operator session's kind, from its usage line
+
+    def refresh(self):
+        with self.lock:
+            try:
+                st = os.stat(self.path)
+            except OSError:
+                return
+            if st.st_ino != self.ino or st.st_size < self.pos:   # M68: replaced or truncated
+                self.pos, self.ino, self.rows, self.by_session, self.kinds = 0, st.st_ino, [], {}, {}
+            if st.st_size == self.pos:
+                return
+            with open(self.path, 'rb') as f:
+                f.seek(self.pos)
+                data = f.read()
+            end = data.rfind(b'\n') + 1          # M68: whole lines only; a partial last line waits
+            self.pos += end
+            for line in data[:end].splitlines():
+                try:
+                    u = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(u, dict):
+                    continue
+                r = {k: u.get(k) for k in self.KEYS}
+                for k in ('total_cost_usd', 'credits', 'duration_ms'):   # M69: credits kept apart from dollars
+                    if not isinstance(r[k], (int, float)) or isinstance(r[k], bool):
+                        r[k] = None
+                h = r.get('harness') or ''
+                if not re.fullmatch(r'[A-Za-z0-9._-]+', str(h)):   # M70: older loops logged e.g. 'VAR=value'
+                    r['harness'] = 'unknown'
+                r['session'] = str(r['session'] or '')
+                r['t'] = ts(r['recorded_at'])
+                self.rows.append(r)
+                self.by_session.setdefault(r['session'], []).append(r)
+                if u.get('kind') in KINDS:   # not a row field: rows keep mtv 0.1's shape (M41)
+                    self.kinds[r['session']] = u['kind']
+
+    def total(self):
+        return sum(r['total_cost_usd'] or 0 for r in self.rows)
+
+    def credits(self):
+        return sum(r['credits'] or 0 for r in self.rows)
+
+
+def _git(repo, *a):
+    try:
+        return subprocess.run(['git', '-C', repo, *a], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def _gitout(repo, *a):
+    """git's stdout in repo, unstripped (porcelain lines start with a space), or None
+    if it fails. Read-only: --no-optional-locks keeps `git status` from refreshing
+    the index."""
+    try:
+        p = subprocess.run(['git', '--no-optional-locks', '-C', repo, *a], capture_output=True,
+                           encoding='utf-8', errors='replace', timeout=GIT_TIMEOUT,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+def _diffstat(numstat, max_files):
+    """`git diff --numstat` as {files, insertions, deletions, rows, truncated}: rows
+    [{path, insertions, deletions}] (null counts for binary files), at most max_files."""
+    rows = []
+    for line in numstat.splitlines():
+        parts = line.split('\t', 2)
+        if len(parts) == 3:
+            ins, dels, path = parts
+            rows.append({'path': path, 'insertions': int(ins) if ins.isdigit() else None,
+                         'deletions': int(dels) if dels.isdigit() else None})
+    return {'files': len(rows), 'insertions': sum(r['insertions'] or 0 for r in rows),
+            'deletions': sum(r['deletions'] or 0 for r in rows), 'rows': rows[:max_files],
+            'truncated': len(rows) > max_files}
+
+
+class LoopData:
+    """One loop's state, read-only. Thread-safe: tool calls run on their own threads (M26).
+
+    `root` is the loop root; `tenkm` the 10km entry point status.report runs
+    (default: this checkout's bin/10km).
+    """
+
+    def __init__(self, root, name=None, tenkm=None, status_timeout=STATUS_TIMEOUT):
+        self.root = os.path.abspath(root)
+        self.name = name or os.path.basename(self.root)
+        self.id = self.name
+        self.dot = os.path.join(self.root, '.10km')
+        self.db = os.path.join(self.dot, 'loop.db')
+        self.usage = Usage(os.path.join(self.dot, 'usage.jsonl'))
+        self.tenkm = tenkm or TENKM
+        self.status_timeout = status_timeout
+        self._repo_cache = {'t': 0, 'v': []}
+        self._repo_lock = threading.Lock()
+        self.cfg = None  # tenkm Config (operator sessions' repos and main branches); see config
+
+    # ------------------------------------------------------------ database
+    def connect(self):
+        """A read-only connection to loop.db (M35), or LoopUnavailable saying why (M36, M76)."""
+        if not os.path.exists(self.db):
+            raise LoopUnavailable(f'No loop database at {self.db}: has this loop run?')
+        con = None
+        try:
+            con = sqlite3.connect(f'file:{self.db}?mode=ro', uri=True, timeout=5)
+            con.execute('select 1 from loop')
+        except sqlite3.OperationalError as e:
+            if con is not None:
+                con.close()
+            # M36: in WAL mode a reader must create the -shm file beside the database.
+            if 'unable to open' in str(e) or 'readonly' in str(e):
+                shm = self.db + '-shm'
+                if not os.path.exists(shm) and not os.access(self.dot, os.W_OK):
+                    raise LoopUnavailable(
+                        f"Can't read loop.db: it is in WAL mode, and SQLite can't create {shm} because "
+                        f"{self.dot} is not writable. Run as the loop's user or group, or mount the "
+                        f"volume read-write.")
+            if 'no such table' in str(e):
+                raise LoopUnavailable(f'{self.db} has no loop table: is this a 10km loop?')
+            raise LoopUnavailable(f"Can't read loop.db: {e}")
+        con.row_factory = sqlite3.Row
+        return con
+
+    def q(self, sql, a=()):
+        con = self.connect()
+        try:
+            return [dict(r) for r in con.execute(sql, a)]
+        except sqlite3.Error as e:
+            raise LoopUnavailable(f"Can't read loop.db: {e}")
+        finally:
+            con.close()
+
+    def q1(self, sql, a=()):
+        r = self.q(sql, a)
+        return r[0] if r else None
+
+    def schema(self):
+        """(user_version, supported, missing columns per table), as mtv 0.1 (M44)."""
+        con = self.connect()
+        try:
+            v = con.execute('pragma user_version').fetchone()[0]
+            want = {
+                'loop': ['current_cycle', 'phase', 'stopped'], 'sessions': ['name', 'role', 'status'],
+                'cycles': ['id', 'status', 'headline'], 'tasks': ['id', 'cycle', 'status'],
+                'issues': ['id', 'type', 'status'], 'audits': ['id', 'summary'],
+            }
+            missing = {}
+            for t, cols in want.items():
+                have = {r[1] for r in con.execute(f'pragma table_info("{t}")')}
+                miss = [c for c in cols if c not in have] if have else ['(table)']
+                if miss:
+                    missing[t] = miss
+            return v, v in SCHEMA_VERSIONS, missing
+        finally:
+            con.close()
+
+    # ------------------------------------------------------------ repos
+    def repos(self, max_age=REPO_CACHE_SECS):
+        """Each central/ repo's state, as mtv 0.1 (M55); cached for max_age seconds."""
+        with self._repo_lock:
+            if time.time() - self._repo_cache['t'] < max_age:
+                return self._repo_cache['v']
+            c = os.path.join(self.root, 'central')
+            out = []
+            for n in sorted(os.listdir(c)) if os.path.isdir(c) else []:
+                p = os.path.join(c, n)
+                if not os.path.exists(os.path.join(p, '.git')):
+                    continue
+                h = _git(p, 'log', '-1', '--format=%h%x09%ct%x09%s')
+                h, t, s = (h.split('\t') + ['', '', ''])[:3]
+                dirty = len([line for line in _git(p, 'status', '--porcelain').splitlines() if line.strip()])
+                ahead = behind = 0
+                ab = _git(p, 'rev-list', '--left-right', '--count', '@{upstream}...HEAD')
+                if ab:
+                    try:
+                        behind, ahead = (int(x) for x in ab.split())
+                    except ValueError:
+                        pass
+                out.append({'name': n, 'branch': _git(p, 'rev-parse', '--abbrev-ref', 'HEAD'), 'commit': h,
+                            'when': int(t) if t.isdigit() else None, 'message': s,
+                            'dirty': dirty, 'ahead': ahead, 'behind': behind})
+            self._repo_cache.update(t=time.time(), v=out)
+            return out
+
+    # ------------------------------------------------------------ views
+    def _sessions(self):
+        rows = self.q('select * from sessions')
+        for s in rows:
+            s['alive'] = alive(s.get('handle'), s.get('working_directory')) if s['status'] == 'active' else None
+        return rows
+
+    def last_session_at(self, sessions):
+        """When a session last ended, from loop.db and usage.jsonl (None if never)."""
+        ends = [r['t'] for r in self.usage.rows if r['t']] + [ts(s['updated_at']) for s in sessions]
+        ends = [e for e in ends if e]
+        return max(ends) if ends else None
+
+    def first_session_at(self, sessions):
+        """When the loop's first session started, from usage.jsonl and loop.db (None if none)."""
+        starts = [r['t'] - (r['duration_ms'] or 0) / 1000 for r in self.usage.rows if r['t']]
+        starts += [ts(s['created_at']) for s in sessions if s.get('created_at')]
+        starts = [t for t in starts if t]
+        return min(starts) if starts else None
+
+    def first_at(self):
+        """When the project started: the first cycle's planned_at, else the first usage record."""
+        t = ts((self.q1('select min(planned_at) t from cycles') or {}).get('t'))
+        if t:
+            return t
+        u = [r['t'] for r in self.usage.rows if r['t']]
+        return min(u) if u else None
+
+    def dispatch(self):
+        """dispatch.json as an object; {} when it is missing, unreadable or not an object."""
+        try:
+            d = json.loads(readf(os.path.join(self.dot, 'dispatch.json'), '{}') or '{}')
+        except ValueError:
+            return {}
+        return d if isinstance(d, dict) else {}
+
+    def live(self):
+        """The live summary of the loop, as mtv 0.1's Loop.live() (M43)."""
+        self.usage.refresh()
+        loop = self.q1('select * from loop') or {}
+        cur = loop.get('current_cycle')
+        sessions = self._sessions()
+        counts = {f"{r['type']}:{r['status']}": r['n']
+                  for r in self.q('select type, status, count(*) n from issues group by 1, 2')}
+        tstat = {r['status']: r['n'] for r in self.q('select status, count(*) n from tasks group by 1')}
+        U = self.usage.rows
+        return {
+            'id': self.id, 'root': self.root, 'name': self.name,
+            'loop': loop,
+            'dispatch': self.dispatch(),
+            'cycle': (self.q1(f'select {CYCLE_SHORT} from cycles where id = ?', (cur,))
+                      or self.q1(f'select {CYCLE_SHORT} from cycles order by id desc limit 1')),
+            'cycle_tasks': self.q(f'select {TASK_SHORT} from tasks where cycle = '
+                                  '(select coalesce(?, max(id)) from cycles) order by seq', (cur,)),
+            'sessions': sessions,
+            'escalations': self.q(f"select {ISSUE_SHORT}, substr(description, 1, 600) description from issues "
+                                  "where type = 'escalation' and status = 'open' "
+                                  "order by case severity when 'blocking' then 0 when 'high' then 1 else 2 end, "
+                                  "created_at"),
+            'backlog': self.q(f"select {ISSUE_SHORT} from issues where type = 'backlog' and status = 'open' "
+                              "order by created_at desc limit ?", (LIST_CAP,)),
+            'audits': self.q('select id, created_at from audits order by id desc limit ?', (LIST_CAP,)),
+            'counts': {
+                'cycles': (self.q1('select count(*) n from cycles') or {}).get('n', 0),
+                'tasks': sum(tstat.values()), 'task_status': tstat,
+                'issues': sum(counts.values()), 'issue_status': counts,
+                'backlog_open': counts.get('backlog:open', 0),
+                'audits': (self.q1('select count(*) n from audits') or {}).get('n', 0),
+                'last_audit_at': (self.q1('select max(created_at) t from audits') or {}).get('t'),
+                'usage_sessions': len(U), 'cost': round(self.usage.total(), 4),
+                'credits': round(self.usage.credits(), 2),     # M69: never added to cost
+                'cycle_cost': round(sum(r['total_cost_usd'] or 0 for r in U if r['cycle'] == cur), 4),
+            },
+            'last_session_at': self.last_session_at(sessions),
+            'first_at': self.first_at(),
+            'first_session_at': self.first_session_at(sessions),
+            'repos': self.repos(),
+        }
+
+    @staticmethod
+    def _page(a, default=LIST_CAP):
+        try:
+            off = max(0, int(a.get('offset') or 0))
+            lim = min(MAX_PAGE, max(1, int(a.get('limit') or default)))
+        except (TypeError, ValueError):
+            off, lim = 0, default
+        return off, lim
+
+    def cycles_page(self, a):
+        """One page of cycles, newest first (M45); `q` a case-insensitive substring (M48)."""
+        off, lim = self._page(a)
+        where, args = [], []
+        if a.get('q'):
+            where.append('(headline like ? or report like ?)')
+            args += ['%' + a['q'] + '%'] * 2
+        w = (' where ' + ' and '.join(where)) if where else ''
+        total = self.q1(f'select count(*) n from cycles{w}', args)['n']
+        rows = self.q(f'select {CYCLE_SHORT}, (select count(*) from tasks t where t.cycle = c.id) ntasks '
+                      f'from cycles c{w} order by id desc limit ? offset ?', args + [lim, off])
+        self.usage.refresh()
+        cost, cred = {}, {}
+        for r in self.usage.rows:
+            cost[r['cycle']] = cost.get(r['cycle'], 0) + (r['total_cost_usd'] or 0)
+            cred[r['cycle']] = cred.get(r['cycle'], 0) + (r['credits'] or 0)
+        for r in rows:
+            r['cost'] = round(cost.get(r['id'], 0), 2)
+            r['credits'] = round(cred.get(r['id'], 0), 2)
+            r['imported'] = imported(r)
+        return {'total': total, 'offset': off, 'rows': rows}
+
+    def issues_page(self, a):
+        """One page of issues, newest first, filtered (M47); `q` as cycles_page (M48)."""
+        off, lim = self._page(a)
+        where, args = [], []
+        for k in ('type', 'status', 'severity', 'assignee_role', 'assigner_role'):
+            if a.get(k) and a[k] != 'all':
+                where.append(f'{k} = ?')
+                args.append(a[k])
+        if a.get('q'):
+            where.append('(title like ? or description like ? or resolution like ?)')
+            args += ['%' + a['q'] + '%'] * 3
+        w = (' where ' + ' and '.join(where)) if where else ''
+        total = self.q1(f'select count(*) n from issues{w}', args)['n']
+        rows = self.q(f'select {ISSUE_SHORT} from issues{w} order by created_at desc limit ? offset ?',
+                      args + [lim, off])
+        return {'total': total, 'offset': off, 'rows': rows}
+
+    def audits_list(self, limit=LIST_CAP):
+        """The latest audits, newest first, at most `limit` (M49)."""
+        return self.q('select id, created_at, period, substr(summary, 1, 200) summary from audits '
+                      'order by id desc limit ?', (max(1, int(limit)),))
+
+    def cycle(self, id_):
+        c = self.q1('select * from cycles where id = ?', (id_,))
+        if not c:
+            return None
+        c['tasks'] = self.q(f'select {TASK_SHORT} from tasks where cycle = ? order by seq', (id_,))
+        self.usage.refresh()
+        c['usage'] = [r for r in self.usage.rows if r['cycle'] == c['id']]
+        c['imported'] = imported(c)
+        return c
+
+    def task(self, id_):
+        return self.q1('select * from tasks where id = ?', (id_,))
+
+    def issue(self, id_):
+        return self.q1('select * from issues where id = ?', (id_,))
+
+    def audit(self, id_):
+        return self.q1('select * from audits where id = ?', (id_,))
+
+    def session(self, name):
+        """One session, from loop.db, usage.jsonl and tasks (M50, M71); None if unknown."""
+        self.usage.refresh()
+        s = self.q1('select * from sessions where name = ?', (name,))
+        if s and s['status'] == 'active':
+            s['alive'] = alive(s.get('handle'), s.get('working_directory'))
+        us = self.usage.by_session.get(name, [])
+        t = self.q1(f'select {TASK_SHORT} from tasks where session = ?', (name,))
+        if not s and not us and not t and not name.startswith(OPERATOR_PREFIX):
+            return None
+        out = self.operator_fields({'session': s, 'usage': us, 'task': t, 'name': name})
+        if out is None:
+            return None
+        cancel = out.pop('_cancelled', None)
+        out = with_kind(out, self.usage.kinds.get(name) or (cancel or {}).get('kind'))
+        if cancel is not None and 'kind' not in out:   # cancelled without a usage line (no agent)
+            out['kind'] = cancel['kind']
+        if 'kind' in out:   # an operator session (M85): M110's exit_code, M111's cancelled
+            out['exit_code'] = exit_code(s) if cancel is None else cancel['exit_code']
+            out['cancelled'] = cancel is not None
+            if cancel is not None:
+                out.update((k, cancel[k]) for k in ('cancelled_at', 'user', 'branches'))
+        return out
+
+    def cancelled(self, name):
+        """M111: the record `10km session cancel` left of a cancelled session, checked
+        (it is the loop's, untrusted): {kind, exit_code, cancelled_at, user, branches}, or None."""
+        if not SESSION_NAME.fullmatch(name or ''):
+            return None
+        r = _json_file(os.path.join(self.dot, 'cancelled', name + '.json'))
+        if r.get('name') != name or not isinstance(r.get('cancelled_at'), str):
+            return None
+        branches = []
+        for b in r.get('branches') if isinstance(r.get('branches'), list) else ():
+            if isinstance(b, dict) and isinstance(b.get('repo'), str) and isinstance(b.get('branch'), str):
+                branches.append({'repo': _str(b['repo']), 'branch': _str(b['branch']),
+                                 'sha': _str(b.get('sha')) or None, 'subject': _str(b.get('subject')),
+                                 'time': _int(b.get('time'))})
+        return {'kind': r.get('kind') if r.get('kind') in KINDS else None, 'exit_code': _int(r.get('exit_code')),
+                'cancelled_at': _str(r['cancelled_at'], 64), 'user': _str(r.get('user')),
+                'branches': branches[:MAX_BRANCHES]}
+
+    # ------------------------------------------------------------ operator sessions
+    @property
+    def config(self):
+        """The loop's tenkm Config: `cfg` when 10km mcp set it, else one for this root."""
+        if self.cfg is None:
+            from .config import Config
+            self.cfg = Config(LOOP_ROOT=self.root)
+        return self.cfg
+
+    def operator_fields(self, out):
+        """sessions.get's additions for operator sessions (M85), on session()'s result:
+        `commits` once the session has been removed from loop.db. A removed session
+        is an operator session when its usage records say so, or by its msm name
+        (operator-<user>-<suffix>); one known only from its trailers is found too.
+        None when nothing knows the session."""
+        s, name = out['session'], out['name']
+        if s is not None:
+            return out
+        if not (any(u.get('role') == 'operator' for u in out['usage']) or name.startswith(OPERATOR_PREFIX)):
+            return out
+        commits = self.trailer_commits(name)
+        cancel = self.cancelled(name)   # M111
+        if not commits and not out['usage'] and not out['task'] and cancel is None:
+            return None
+        out['commits'] = commits
+        if cancel is not None:
+            out['_cancelled'] = cancel
+        return out
+
+    def trailer_commits(self, name):
+        """M85: the commits on each repo's main branch whose Loop-Session trailer names
+        the session, as `10km metrics` finds them: [{repo, sha, subject, time}], each
+        repo's newest first."""
+        from .metrics import trailer_commits
+        return [{'repo': repo, 'sha': sha, 'subject': subject, 'time': at}
+                for repo, sha, at, subject, names in trailer_commits(self.config) if name in names]
+
+    def worktrees(self, name, max_commits=50, max_files=200):
+        """M84: the session's worktree of each repo, as {name, working_directory, repos}.
+        Read-only git only (`--no-optional-locks`: not even the index is refreshed).
+        ToolError for an unknown session, or one whose directory or a worktree is missing."""
+        s = self.q1('select name, working_directory from sessions where name = ?', (name,))
+        if s is None:
+            raise ToolError(f'No session {name!r} in this loop.')
+        wd = s['working_directory']
+        if not wd or not os.path.isdir(wd):
+            raise ToolError(f"Session {name!r} has no worktrees here: its directory {wd} doesn't exist.")
+        cfg = self.config
+        repos = [r for r in cfg.repos() if os.path.isdir(cfg.repo_path(r))]
+        out = []
+        for repo in repos:
+            path = os.path.join(wd, repo)
+            if not os.path.exists(os.path.join(path, '.git')):
+                raise ToolError(f"Session {name!r} has no worktree of {repo}: {path} doesn't exist.")
+            out.append(self._worktree(cfg, repo, path, max_commits, max_files))
+        return {'name': name, 'working_directory': wd, 'repos': out}
+
+    @staticmethod
+    def _worktree(cfg, repo, path, max_commits, max_files):
+        from .gitutil import main_branch
+        main = main_branch(cfg, repo)
+        branch = (_gitout(path, 'rev-parse', '--abbrev-ref', 'HEAD') or '').strip() or None
+        head = (_gitout(path, 'rev-parse', '--verify', '-q', 'HEAD') or '').strip() or None
+        main_commit = (_gitout(path, 'rev-parse', '--verify', '-q', f'refs/heads/{main}^{{commit}}')
+                       or '').strip() or None
+        commits, ahead, behind, diffstat = [], None, None, None
+        if head and main_commit:
+            counts = (_gitout(path, 'rev-list', '--left-right', '--count', f'{main_commit}...{head}')
+                      or '').split()
+            if len(counts) == 2 and all(c.isdigit() for c in counts):
+                behind, ahead = int(counts[0]), int(counts[1])
+            log = _gitout(path, 'log', f'--max-count={max_commits}', '--format=%H%x1f%ct%x1f%s',
+                          f'{main_commit}..{head}') or ''
+            for line in log.splitlines():
+                sha, ct, subject = (line.split('\x1f', 2) + ['', ''])[:3]
+                commits.append({'sha': sha, 'subject': subject, 'time': int(ct) if ct.isdigit() else None})
+            base = (_gitout(path, 'merge-base', main_commit, head) or '').strip()
+            if base:
+                diffstat = _diffstat(_gitout(path, 'diff', '--no-ext-diff', '--no-color', '--numstat',
+                                             base, head) or '', max_files)
+        status = _gitout(path, 'status', '--porcelain') or ''
+        files = [line for line in status.split('\n') if line.strip()]
+        return {'repo': repo, 'path': path, 'branch': branch, 'head': head, 'main_branch': main,
+                'main_commit': main_commit, 'commits': commits, 'ahead': ahead,
+                'commits_truncated': ahead is not None and ahead > len(commits), 'behind': behind,
+                'files': files[:max_files], 'files_total': len(files),
+                'files_truncated': len(files) > max_files, 'diffstat': diffstat}
+
+    def metrics(self, a):
+        """Tasks and cost per cycle, hour, day or month (M53).
+
+        M74: days and months are local calendar days and months (daylight saving
+        included), hours UTC-aligned; keys are the epoch seconds of each bucket's
+        start. `from`/`to` (epoch seconds) keep the tasks and usage records whose
+        time is in range (records without a time stay, as in 0.1, but have no
+        time bucket); without them: everything, except the last 7 days for `hour`.
+        """
+        by = a.get('by', 'cycle')
+        if by not in BUCKETS:
+            by = 'cycle'
+        self.usage.refresh()
+        fr, to = a.get('from'), a.get('to')
+        if fr is None and by == 'hour':
+            fr = time.time() - HOUR_DEFAULT
+
+        def in_range(t):
+            return t is None or ((fr is None or t >= fr) and (to is None or t <= to))
+
+        tasks = [r for r in self.q('select cycle, status, coalesce(curated_at, done_at, started_at) t from tasks')
+                 if in_range(ts(r['t']))]
+        urows = [r for r in self.usage.rows if in_range(r['t'])]
+
+        def fl(t):
+            if t is None:
+                return None
+            if by == 'hour':
+                return int(t // 3600 * 3600)
+            d = time.localtime(t)
+            return int(time.mktime((d.tm_year, d.tm_mon, 1 if by == 'month' else d.tm_mday, 0, 0, 0, 0, 0, -1)))
+
+        key_t = (lambda r: r['cycle']) if by == 'cycle' else (lambda r: fl(ts(r['t'])))
+        key_u = (lambda r: r['cycle']) if by == 'cycle' else (lambda r: fl(r['t']))
+
+        def empty():
+            return {'accepted': 0, 'failed': 0, 'progress': 0, 'cost': 0.0, 'credits': 0.0}
+        b = {}
+        for r in tasks:
+            k = key_t(r)
+            if k is None:
+                continue
+            e = b.setdefault(k, empty())
+            e['accepted' if r['status'] == 'accepted'
+              else 'failed' if r['status'] in ('expired', 'rejected') else 'progress'] += 1
+        roles, rcred = {}, {}
+        for r in urows:
+            c, cr = r['total_cost_usd'] or 0, r['credits'] or 0
+            if r['role']:
+                roles[r['role']] = roles.get(r['role'], 0) + c
+                rcred[r['role']] = rcred.get(r['role'], 0) + cr
+            k = key_u(r)
+            if k is None:
+                continue
+            e = b.setdefault(k, empty())
+            e['cost'] += c
+            e['credits'] += cr
+        keys = sorted(b)
+        if by != 'cycle' and keys:            # continuous axis: fill empty hours/days/months
+            full, k = [], keys[0]
+            while k <= keys[-1] and len(full) < 20000:
+                full.append(k)
+                b.setdefault(k, empty())
+                if by == 'hour':
+                    k += 3600
+                else:
+                    d = time.localtime(k)
+                    y, m, dd = d.tm_year, d.tm_mon, d.tm_mday
+                    if by == 'month':
+                        y, m, dd = (y + 1, 1, 1) if m == 12 else (y, m + 1, 1)
+                    else:
+                        dd += 1                 # mktime normalises day 32 etc.
+                    k = int(time.mktime((y, m, dd, 0, 0, 0, 0, 0, -1)))
+            keys = full
+        return {'by': by, 'keys': keys, 'buckets': [b[k] for k in keys],
+                'roles': sorted(([r, round(c, 2), round(rcred.get(r, 0), 2)] for r, c in roles.items()),
+                                key=lambda x: (-(x[1] or 0), -(x[2] or 0))),
+                'total': round(sum(r['total_cost_usd'] or 0 for r in urows), 2),
+                'credits': round(sum(r['credits'] or 0 for r in urows), 2),
+                'sessions': len(urows)}
+
+    def timeline(self, a):
+        """Session spans overlapping [from, to] (epoch seconds), from loop.db and usage.jsonl (M52).
+
+        At most `limit` spans (default 500), the latest-starting ones; `total`
+        counts them all.
+        """
+        self.usage.refresh()
+        now = time.time()
+        try:
+            to = float(a.get('to') or now)
+            fr = float(a.get('from') or 0)
+            limit = min(MAX_SPANS, max(1, int(a.get('limit') or 500)))
+        except (TypeError, ValueError):
+            to, fr, limit = now, 0, 500
+        spans = {}
+
+        def span(n, role, cycle, harness):
+            return spans.setdefault(n, {'n': n, 'role': role, 'cycle': cycle, 's': None, 'e': None,
+                                        'active': False, 'harness': harness})
+        for r in self.usage.rows:
+            if not r['t']:
+                continue
+            e = span(r['session'], r['role'], r['cycle'], r['harness'])
+            st = r['t'] - (r['duration_ms'] or 0) / 1000
+            e['s'] = st if e['s'] is None else min(e['s'], st)
+            e['e'] = r['t'] if e['e'] is None else max(e['e'], r['t'])
+        for x in self.q('select name, role, cycle, status, created_at, updated_at from sessions'):
+            e = span(x['name'], x['role'], x['cycle'], None)
+            c, u = ts(x['created_at']), ts(x['updated_at'])
+            if c:
+                e['s'] = c if e['s'] is None else min(e['s'], c)
+            if x['status'] == 'active':
+                e['active'], e['e'] = True, now
+            elif u:
+                e['e'] = u if e['e'] is None else max(e['e'], u)
+        rows = [e for e in spans.values() if e['s'] is not None and e['e'] is not None and e['e'] >= fr and e['s'] <= to]
+        rows.sort(key=lambda e: e['s'])
+        start = (self.q1('select min(planned_at) t from cycles') or {}).get('t')
+        cands = ([ts(start)] if start else []) + [e['s'] for e in spans.values() if e['s']]
+        first = min([c for c in cands if c] or [now])
+        return {'from': fr, 'to': to, 'start': first, 'total': len(rows), 'rows': rows[-limit:]}
+
+    def docs(self):
+        return {n: self.doc(n) for n in DOCS}
+
+    def doc(self, name):
+        """One plan document from the central loop worktree, '' if missing (M54)."""
+        return readf(os.path.join(self.root, 'central', 'loop', name + '.md'))
+
+    def terminal_read(self, name, offset=0, max_bytes=TERMINAL_DEFAULT):
+        """M97: at most max_bytes of an interactive session's terminal.log from offset,
+        base64: {data, offset (where to read next), alive, code}. alive is false once
+        the terminal host recorded the agent's exit code, else as sessions.get's;
+        code is that exit code, null while the agent runs. ToolError for a session
+        neither loop.db nor a terminal.log knows."""
+        if not re.fullmatch(r'[A-Za-z0-9._-]+', name or ''):
+            raise ToolError(f'No session {name!r} in this loop.')
+        s = self.q1('select status, handle, working_directory from sessions where name = ?', (name,))
+        wd = (s and s.get('working_directory')) or os.path.join(self.root, name)
+        path = os.path.join(wd, 'terminal.log')
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0))
+        except FileNotFoundError:
+            if s is None:
+                raise ToolError(f'No session {name!r} in this loop.')
+            fd = None
+        except OSError as e:
+            raise ToolError(f"Can't read the terminal of {name}: {e}")
+        data = b''
+        if fd is not None:
+            with os.fdopen(fd, 'rb') as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise ToolError(f"Can't read the terminal of {name}: not a regular file")
+                f.seek(offset)
+                data = f.read(max_bytes)
+        try:
+            with open(os.path.join(wd, 'terminal.json')) as f:
+                status = json.load(f)
+        except (OSError, ValueError):
+            status = {}
+        code = status.get('code') if isinstance(status, dict) else None
+        if not isinstance(code, int) or isinstance(code, bool):
+            code = None
+        if code is not None:
+            live = False
+        elif s is not None and s['status'] == 'active' and s.get('handle'):
+            live = alive(s['handle'], wd)
+        else:
+            live = False
+        return {'data': base64.b64encode(data).decode('ascii'), 'offset': offset + len(data),
+                'alive': live, 'code': code}
+
+    def agent_log(self, name, tail=65536):
+        """The end of a session's agent.log, parsed (M51, M75): at most `tail` bytes read."""
+        if not re.fullmatch(r'[A-Za-z0-9._-]+', name or ''):
+            return {'exists': False, 'events': []}
+        p = os.path.join(self.root, name, 'agent.log')
+        if not os.path.exists(p):
+            return {'exists': False, 'events': []}
+        size = os.path.getsize(p)
+        with open(p, 'rb') as f:
+            if size > tail:
+                f.seek(size - tail)
+                f.readline()
+            raw = f.read().decode('utf-8', 'replace')
+        out = []
+        for line in raw.splitlines()[-2000:]:
+            try:
+                j = json.loads(line)
+            except ValueError:
+                if line.strip():
+                    out.append({'k': 'text', 't': line[:2000]})
+                continue
+            if not isinstance(j, dict):
+                continue
+            typ = j.get('type')
+            if typ == 'assistant':
+                for c in (j.get('message') or {}).get('content') or []:
+                    if not isinstance(c, dict):
+                        continue
+                    if c.get('type') == 'text' and str(c.get('text') or '').strip():
+                        out.append({'k': 'say', 't': str(c['text'])[:4000]})
+                    elif c.get('type') == 'tool_use':
+                        inp = c.get('input') or {}
+                        if not isinstance(inp, dict):
+                            inp = {}
+                        arg = inp.get('command') or inp.get('file_path') or inp.get('path') or inp.get('pattern') or ''
+                        out.append({'k': 'tool', 't': f"{c.get('name')} {str(arg)[:300]}"})
+            elif typ == 'result' or 'result' in j and 'session_id' in j:
+                out.append({'k': 'result', 't': str(j.get('result') or '')[:8000],
+                            'cost': j.get('total_cost_usd'), 'ms': j.get('duration_ms'), 'turns': j.get('num_turns')})
+        return {'exists': True, 'events': out, 'truncated': size > tail}
+
+    def run_10km(self, args):
+        """`10km <args>` for this loop through the write tools' runner (its own process
+        group, killed after the time-out; output in temporary files): {code, stdout,
+        stderr, secs}, or ToolError when it couldn't run or timed out (M56, M109)."""
+        what = ' '.join(['10km', *args])
+        result, timed_out = run_script(self.tenkm, args, dict(os.environ, LOOP_ROOT=self.root),
+                                       self.status_timeout, label=what)
+        if timed_out:
+            raise ToolError(f'{what} timed out after {self.status_timeout} s')
+        if result['code'] is None:
+            raise ToolError(result['stderr'].strip())
+        return result
+
+    def status_report(self):
+        """`10km status` for this loop: {code, stdout, stderr, secs}, killed after the time-out (M56)."""
+        return self.run_10km(['status'])
+
+    def metrics_report(self, cycle=None):
+        """`10km metrics [--cycle <cycle>]` for this loop, as status_report (M109)."""
+        if cycle is not None and cycle < 1:
+            raise ToolError("metrics.report: argument 'cycle' must be a positive integer")
+        return self.run_10km(['metrics'] + (['--cycle', str(cycle)] if cycle is not None else []))
+
+
+# ---------------------------------------------------------------- tool definitions
+# M17: schemas use only type, properties, required, items, enum and nullable types.
+
+def _t(*types):
+    return {'type': types[0] if len(types) == 1 else list(types)}
+
+
+S, I, N, B = _t('string'), _t('integer'), _t('number'), _t('boolean')
+S0, I0, N0, B0 = _t('string', 'null'), _t('integer', 'null'), _t('number', 'null'), _t('boolean', 'null')
+ANY = {}                      # a value passed through from usage.jsonl or agent.log as it is
+
+
+def _obj(props, required=(), null=False):
+    o = {'type': ['object', 'null'] if null else 'object', 'properties': props}
+    if required:
+        o['required'] = list(required)
+    return o
+
+
+def _arr(items):
+    return {'type': 'array', 'items': items}
+
+
+LOOP_ROW = _obj({'id': I, 'current_cycle': I, 'last_audit': I, 'empty_cycles': I, 'phase': S,
+                 'stopped': I, 'reason': S0, 'updated_at': S})
+SESSION_ROW = {'name': S, 'role': S, 'cycle': I0, 'status': S, 'handle': S0, 'working_directory': S0,
+               'created_at': S, 'updated_at': S, 'alive': B0}
+CYCLE_SHORT_P = {'id': I, 'status': S, 'planner_session': S0, 'planned_at': S, 'headline': S0,
+                 'curator_session': S0, 'curated_at': S0}
+TASK_SHORT_P = {'id': S, 'seq': I, 'cycle': I, 'shortname': S, 'branch': S, 'session': S0, 'status': S,
+                'created_at': S, 'started_at': S0, 'done_at': S0, 'curated_at': S0}
+ISSUE_SHORT_P = {'id': S, 'type': S, 'title': S, 'assigner_session': S0, 'assigner_role': S,
+                 'assignee_role': S0, 'severity': S, 'status': S, 'created_at': S, 'answered_at': S0,
+                 'resolved_at': S0}
+USAGE_ROW = _obj({**{k: ANY for k in Usage.KEYS}, 'session': S, 'harness': ANY, 'total_cost_usd': N0,
+                  'credits': N0, 'duration_ms': N0, 't': N0}, ('session', 't'))
+REPO_ROW = _obj({'name': S, 'branch': S, 'commit': S, 'when': I0, 'message': S, 'dirty': I, 'ahead': I,
+                 'behind': I}, ('name', 'branch', 'commit', 'when', 'message', 'dirty', 'ahead', 'behind'))
+TASK_SHORT_O = _obj(TASK_SHORT_P, ('id', 'cycle', 'status'))
+ISSUE_SHORT_O = _obj(ISSUE_SHORT_P, ('id', 'type', 'status'))
+CODE_RESULT = _obj({'code': I, 'stdout': S, 'stderr': S, 'secs': N}, ('code', 'stdout', 'stderr', 'secs'))
+
+OUT = {
+    'loop.live': _obj({
+        'id': S, 'root': S, 'name': S, 'loop': LOOP_ROW, 'dispatch': _t('object'),
+        'cycle': _obj(CYCLE_SHORT_P, null=True), 'cycle_tasks': _arr(TASK_SHORT_O),
+        'sessions': _arr(_obj(SESSION_ROW, ('name', 'status'))),
+        'escalations': _arr(_obj({**ISSUE_SHORT_P, 'description': S0}, ('id', 'type', 'status'))),
+        'backlog': _arr(ISSUE_SHORT_O), 'audits': _arr(_obj({'id': I, 'created_at': S}, ('id',))),
+        'counts': _obj({'cycles': I, 'tasks': I, 'task_status': _t('object'), 'issues': I,
+                        'issue_status': _t('object'), 'backlog_open': I, 'audits': I, 'last_audit_at': S0,
+                        'usage_sessions': I, 'cost': N, 'credits': N, 'cycle_cost': N},
+                       ('cycles', 'tasks', 'issues', 'audits', 'cost', 'credits')),
+        'last_session_at': N0, 'first_at': N0, 'first_session_at': N0, 'repos': _arr(REPO_ROW),
+    }, ('id', 'root', 'name', 'loop', 'dispatch', 'cycle', 'cycle_tasks', 'sessions', 'escalations', 'backlog',
+        'audits', 'counts', 'last_session_at', 'first_at', 'first_session_at', 'repos')),
+    'loop.schema': _obj({'user_version': I, 'supported': B, 'missing': _t('object')},
+                        ('user_version', 'supported', 'missing')),
+    'cycles.list': _obj({'total': I, 'offset': I, 'rows': _arr(_obj(
+        {**CYCLE_SHORT_P, 'ntasks': I, 'cost': N, 'credits': N, 'imported': B},
+        ('id', 'status', 'ntasks', 'cost', 'credits', 'imported')))},
+        ('total', 'offset', 'rows')),
+    'cycles.get': _obj({**CYCLE_SHORT_P, 'report': S0, 'tasks': _arr(TASK_SHORT_O), 'usage': _arr(USAGE_ROW),
+                        'imported': B}, ('id', 'status', 'tasks', 'usage', 'imported')),
+    'tasks.get': _obj({**TASK_SHORT_P, 'instructions': S, 'report': S0}, ('id', 'cycle', 'status')),
+    'issues.list': _obj({'total': I, 'offset': I, 'rows': _arr(ISSUE_SHORT_O)}, ('total', 'offset', 'rows')),
+    'issues.get': _obj({**ISSUE_SHORT_P, 'description': S0, 'urgent_if': S0, 'branch': S0, 'resolution': S0},
+                       ('id', 'type', 'status')),
+    'audits.list': _obj({'rows': _arr(_obj({'id': I, 'created_at': S, 'period': S, 'summary': S}, ('id',)))},
+                        ('rows',)),
+    'audits.get': _obj({'id': I, 'period': S, 'summary': S, 'created_at': S}, ('id',)),
+    'sessions.get': _obj({'name': S, 'session': _obj(SESSION_ROW, ('name', 'status'), null=True),
+                          'usage': _arr(USAGE_ROW), 'task': _obj(TASK_SHORT_P, null=True),
+                          'kind': {'type': ['string', 'null'], 'enum': [*KINDS, None]},
+                          'commits': _arr(_obj({'repo': S, 'sha': S, 'subject': S, 'time': I0},
+                                               ('repo', 'sha', 'subject', 'time'))),
+                          'exit_code': I0, 'cancelled': B, 'cancelled_at': S, 'user': S0,
+                          'branches': _arr(_obj({'repo': S, 'branch': S, 'sha': S0, 'subject': S0,
+                                                 'time': I0}, ('repo', 'branch', 'sha', 'subject', 'time')))},
+                         ('name', 'session', 'usage', 'task')),
+    'sessions.worktrees': _obj({'name': S, 'working_directory': S, 'repos': _arr(_obj({
+        'repo': S, 'path': S, 'branch': S0, 'head': S0, 'main_branch': S, 'main_commit': S0,
+        'commits': _arr(_obj({'sha': S, 'subject': S, 'time': I0}, ('sha', 'subject', 'time'))),
+        'ahead': I0, 'commits_truncated': B, 'behind': I0,
+        'files': _arr(S), 'files_total': I, 'files_truncated': B,
+        'diffstat': _obj({'files': I, 'insertions': I, 'deletions': I, 'truncated': B,
+                          'rows': _arr(_obj({'path': S, 'insertions': I0, 'deletions': I0},
+                                            ('path', 'insertions', 'deletions')))},
+                         ('files', 'insertions', 'deletions', 'rows', 'truncated'), null=True),
+    }, ('repo', 'path', 'branch', 'head', 'main_branch', 'main_commit', 'commits', 'ahead',
+        'commits_truncated', 'behind', 'files', 'files_total', 'files_truncated', 'diffstat')))},
+        ('name', 'working_directory', 'repos')),
+    'sessions.log': _obj({'exists': B, 'truncated': B, 'events': _arr(_obj(
+        {'k': _t('string'), 't': S, 'cost': ANY, 'ms': ANY, 'turns': ANY}, ('k', 't')))}, ('exists', 'events')),
+    'sessions.terminal_read': _obj({'data': S, 'offset': I, 'alive': B0, 'code': I0},
+                                   ('data', 'offset', 'alive', 'code')),
+    'sessions.timeline': _obj({'from': N, 'to': N, 'start': N, 'total': I, 'rows': _arr(_obj(
+        {'n': S, 'role': ANY, 'cycle': ANY, 's': N, 'e': N, 'active': B, 'harness': ANY},
+        ('n', 's', 'e', 'active')))}, ('from', 'to', 'start', 'total', 'rows')),
+    'metrics.buckets': _obj({
+        'by': {'type': 'string', 'enum': list(BUCKETS)}, 'keys': _arr(ANY),
+        'buckets': _arr(_obj({'accepted': I, 'failed': I, 'progress': I, 'cost': N, 'credits': N},
+                             ('accepted', 'failed', 'progress', 'cost', 'credits'))),
+        'roles': _arr(_arr(ANY)), 'total': N, 'credits': N, 'sessions': I,
+    }, ('by', 'keys', 'buckets', 'roles', 'total', 'credits', 'sessions')),
+    'docs.get': _obj({'name': {'type': 'string', 'enum': list(DOCS)}, 'text': S}, ('name', 'text')),
+    'repos.status': _obj({'repos': _arr(REPO_ROW)}, ('repos',)),
+    'status.report': CODE_RESULT,
+    'metrics.report': CODE_RESULT,
+}
+OUT['sessions.log']['properties']['events']['items']['properties']['k'] = {
+    'type': 'string', 'enum': ['text', 'say', 'tool', 'result']}
+
+
+def _in(props=None, required=()):
+    o = {'type': 'object', 'properties': props or {}}
+    if required:
+        o['required'] = list(required)
+    return o
+
+
+ID_I = {'type': 'integer'}
+ID_S = {'type': 'string'}
+PAGE_P = {'offset': {'type': 'integer'}, 'limit': {'type': 'integer'}}
+
+IN = {
+    'loop.live': _in(),
+    'loop.schema': _in(),
+    'cycles.list': _in({'q': S, **PAGE_P}),
+    'cycles.get': _in({'id': ID_I}, ('id',)),
+    'tasks.get': _in({'id': ID_S}, ('id',)),
+    'issues.list': _in({'type': {'type': 'string', 'enum': ['escalation', 'backlog', 'all']},
+                        'status': {'type': 'string', 'enum': ['open', 'answered', 'resolved', 'all']},
+                        'severity': {'type': 'string', 'enum': ['low', 'high', 'blocking', 'all']},
+                        'assignee_role': S, 'assigner_role': S, 'q': S, **PAGE_P}),
+    'issues.get': _in({'id': ID_S}, ('id',)),
+    'audits.list': _in({'limit': {'type': 'integer'}}),
+    'audits.get': _in({'id': ID_I}, ('id',)),
+    'sessions.get': _in({'name': ID_S}, ('name',)),
+    'sessions.worktrees': _in({'name': ID_S, 'max_commits': {'type': 'integer'},
+                               'max_files': {'type': 'integer'}}, ('name',)),
+    'sessions.log': _in({'name': ID_S, 'tail_bytes': {'type': 'integer'}}, ('name',)),
+    'sessions.terminal_read': _in({'name': ID_S, 'offset': {'type': 'integer'},
+                                   'max_bytes': {'type': 'integer'}}, ('name',)),
+    'sessions.timeline': _in({'from': {'type': 'number'}, 'to': {'type': 'number'},
+                              'limit': {'type': 'integer'}}),
+    'metrics.buckets': _in({'by': {'type': 'string', 'enum': list(BUCKETS)},
+                            'from': {'type': 'number'}, 'to': {'type': 'number'}}),
+    'docs.get': _in({'name': {'type': 'string', 'enum': list(DOCS)}}, ('name',)),
+    'repos.status': _in(),
+    'status.report': _in(),
+    'metrics.report': _in({'cycle': {'type': 'integer'}}),
+}
+
+DESCRIPTIONS = {
+    'loop.live': 'Live summary of the loop: state, current cycle and its tasks, sessions, open escalations '
+                 'and backlog, latest audits, counts and cost, repos.',
+    'loop.schema': "The loop database's schema version, whether it is supported, and any missing columns.",
+    'cycles.list': 'One page of cycles, newest first, with task counts and cost. q: case-insensitive '
+                   'substring of headline or report. Defaults: offset=0, limit=20 (max 500).',
+    'cycles.get': 'One cycle with its report, tasks and usage records.',
+    'tasks.get': 'One task with its instructions and report.',
+    'issues.list': 'One page of issues, newest first, filtered by type, status, severity, assignee_role, '
+                   'assigner_role ("all" or omitted: any) and q (case-insensitive substring of title, '
+                   'description or resolution). Defaults: offset=0, limit=20 (max 500).',
+    'issues.get': 'One issue (escalation or backlog item) with its description and resolution.',
+    'audits.list': 'The latest audits, newest first, with the start of each summary. Default limit=20.',
+    'audits.get': 'One audit with its full summary.',
+    'sessions.get': 'One session: its loop.db record (with alive: true, false or null when unknown), its '
+                    'usage records and its task. Includes sessions known only from usage.jsonl. An '
+                    'operator session also has kind: one_shot, interactive, or null (no agent run '
+                    'through the launcher); exit_code: its agent\'s last exit code (null while it runs, '
+                    'before it has run, or when unknown); cancelled: true if it was ended with '
+                    '`10km session cancel`, then with cancelled_at, user and branches (each repo\'s kept '
+                    'branch and its last commit: the unmerged work); once removed from loop.db, also '
+                    'commits: the commits on each repo\'s main branch whose Loop-Session trailer names it.',
+    'sessions.worktrees': "A session's worktree of each repo: path, branch, the main branch and its commit, "
+                          'the commits on the branch not on main (newest first, at most max_commits, '
+                          'default 50; ahead counts them all), how many commits on main the branch lacks '
+                          '(behind), uncommitted files as `git status --porcelain` lists them (at most '
+                          'max_files, default 200) and a diffstat of the committed changes since the merge '
+                          'base. Read-only.',
+    'sessions.log': "The end of a session's agent.log, parsed into events (text, say, tool, result). "
+                    'Default tail_bytes=65536 (max 2000000).',
+    'sessions.terminal_read': "An interactive operator session's terminal output (terminal.log, raw bytes as "
+                              'the agent wrote them): at most max_bytes (default 8192, max 1048576) from '
+                              'offset (default 0), base64 in data, exactly the bytes after offset; offset: '
+                              'where to read from next; alive: whether the agent runs; code: its exit code '
+                              'once it has exited, else null. Read-only.',
+    'sessions.timeline': 'Session spans overlapping from..to (epoch seconds; default: everything up to now), '
+                         'from loop.db and usage.jsonl; the latest-starting limit spans (default 500).',
+    'metrics.buckets': 'Task outcomes and cost (dollars) and credits per cycle, hour (UTC), day or month '
+                       '(local time), with per-role totals. from/to: epoch seconds; default everything, '
+                       'or the last 7 days for by=hour.',
+    'docs.get': "One of the loop's plan documents (GOALS, PLAN or LEARNINGS) from the central loop worktree.",
+    'repos.status': "Each central repo's branch, last commit, uncommitted files and commits ahead/behind "
+                    'its upstream.',
+    'status.report': 'The output of `10km status` for this loop: {code, stdout, stderr, secs}; '
+                     'times out after 120 s.',
+    'metrics.report': 'The output of `10km metrics` for this loop (with --cycle <cycle> when given, a '
+                      'positive integer): {code, stdout, stderr, secs}; times out after 120 s.',
+}
+
+_JSON_TYPES = {'string': str, 'integer': int, 'number': (int, float), 'boolean': bool,
+               'object': dict, 'array': list}
+
+
+def _type_ok(v, t):
+    if v is None:
+        return t == 'null'
+    if isinstance(v, bool) and t in ('integer', 'number'):
+        return False
+    return t != 'null' and isinstance(v, _JSON_TYPES[t])
+
+
+def check_args(tool, schema, args):
+    """M19: arguments against a tool's inputSchema (one level); ToolError naming the argument."""
+    for k in schema.get('required', ()):
+        if args.get(k) is None:
+            raise ToolError(f'{tool}: missing required argument {k!r}')
+    for k, p in schema['properties'].items():
+        if k not in args or args[k] is None:
+            continue
+        v = args[k]
+        if not _type_ok(v, p['type']):
+            raise ToolError(f'{tool}: argument {k!r} must be of type {p["type"]}')
+        if 'enum' in p and v not in p['enum']:
+            raise ToolError(f'{tool}: argument {k!r} must be one of {", ".join(map(str, p["enum"]))}')
+        if p['type'] == 'integer' and v < 0:
+            raise ToolError(f'{tool}: argument {k!r} must not be negative')
+
+
+def _found(v, what, key):
+    """M46: an unknown id is a tool error."""
+    if v is None:
+        raise ToolError(f'No {what} {key!r} in this loop.')
+    return v
+
+
+def _handlers(d):
+    return {
+        'loop.live': lambda a: d.live(),
+        'loop.schema': lambda a: dict(zip(('user_version', 'supported', 'missing'), d.schema())),
+        'cycles.list': lambda a: d.cycles_page(a),
+        'cycles.get': lambda a: _found(d.cycle(a['id']), 'cycle', a['id']),
+        'tasks.get': lambda a: _found(d.task(a['id']), 'task', a['id']),
+        'issues.list': lambda a: d.issues_page(a),
+        'issues.get': lambda a: _found(d.issue(a['id']), 'issue', a['id']),
+        'audits.list': lambda a: {'rows': d.audits_list(a.get('limit') or LIST_CAP)},
+        'audits.get': lambda a: _found(d.audit(a['id']), 'audit', a['id']),
+        'sessions.get': lambda a: _found(d.session(a['name']), 'session', a['name']),
+        'sessions.worktrees': lambda a: d.worktrees(a['name'], min(MAX_COMMITS, a.get('max_commits', 50)),
+                                                    min(MAX_FILES, a.get('max_files', 200))),
+        'sessions.log': lambda a: d.agent_log(a['name'], tail=min(MAX_TAIL, max(1, a.get('tail_bytes') or 65536))),
+        'sessions.terminal_read': lambda a: d.terminal_read(a['name'], a.get('offset') or 0,
+                                                            min(MAX_TERMINAL, a.get('max_bytes', TERMINAL_DEFAULT))),
+        'sessions.timeline': lambda a: d.timeline(a),
+        'metrics.buckets': lambda a: d.metrics(a),
+        'docs.get': lambda a: {'name': a['name'], 'text': d.doc(a['name'])},
+        'repos.status': lambda a: {'repos': d.repos()},
+        'status.report': lambda a: d.status_report(),
+        'metrics.report': lambda a: d.metrics_report(a.get('cycle')),
+    }
+
+
+# tools/list order: the spec's table (§2 Tools), sessions.terminal_read (§4) after sessions.log.
+ORDER = ('loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
+         'audits.list', 'audits.get', 'sessions.get', 'sessions.worktrees', 'sessions.log',
+         'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets',
+         'docs.get', 'repos.status', 'status.report', 'metrics.report')
+
+
+def read_tools(data):
+    """The read tools over `data` (a LoopData), in tools/list order (M15, M41-M56).
+
+    Each is {name, description, inputSchema, outputSchema, handler, write: False};
+    handler(arguments) returns the structuredContent, or raises ToolError for an
+    isError result (M19, M20, M46).
+    """
+    hs = _handlers(data)
+    out = []
+    for name in ORDER:
+        def handler(arguments, name=name, h=hs[name]):
+            if not isinstance(arguments, dict):
+                raise ToolError(f'{name}: arguments must be an object')
+            check_args(name, IN[name], arguments)
+            return h(arguments)
+        out.append({'name': name, 'description': DESCRIPTIONS[name], 'inputSchema': IN[name],
+                    'outputSchema': OUT[name], 'handler': handler, 'write': False})
+    return out

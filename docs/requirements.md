@@ -5,6 +5,8 @@
 > with `grep -nwE 'R[0-9]+'`. IDs are stable: new requirements take the next
 > unused number, removed numbers are not reused, and nothing is renumbered.
 
+The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md](requirements-mcp.md) (IDs `Mn`).
+
 ## Agent Roles and Responsibilities
 **R1** Workers: Carry out tasks
 **R2** Planner: Prepares the next cycle of work by creating tasks

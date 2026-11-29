@@ -11,6 +11,7 @@ requirements are in [requirements.md](requirements.md); how a loop is used is in
 - `bin/`: entry points. Python entry points are thin wrappers over `tenkm`; Bash is
   only for light scripts.
 - `hooks/`: git hooks (Bash).
+- `scripts/`: developer tools, e.g. `scripts/isolated` (see Testing).
 - `prompts/`: role prompts. Each loop adapts these.
 - `config.env`: loop settings, sourced as shell; environment variables override.
 - `docs/`: requirements, usage, this file.
@@ -34,6 +35,7 @@ make test         # unit and script tests, in parallel: python3 tests/run.py
 make smoke        # end to end with a fake agent, in the container (needs Docker)
 make smoke-host   # the same end-to-end test on this host (Linux or macOS)
 make agent-test   # tests that run a real agent harness (spend credits)
+make conformance  # the official MCP SDK's client against `10km mcp` (MCP_SDK_PYTHON)
 ```
 
 Run the unit tests before every commit; run the smoke test when changing scripts,
@@ -46,6 +48,16 @@ the Dispatcher or the Curator flow.
   `python3 -m unittest discover tests` also works, serially.
 - Tests must be safe to run in parallel: temporary roots, no fixed ports or shared
   paths.
+- Inside a live loop session, run tests through `scripts/isolated`
+  (`scripts/isolated make test`, `scripts/isolated python3 tests/run.py test_msm`);
+  the loop's gates do. It runs the command with `LOOP_ROOT`, `MSM_DB`, `USAGE_LOG`,
+  `MSM_LOG` and `LOOP_SESSION` unset and `TMPDIR` a fresh temporary directory
+  (removed afterwards); `PYTHON39_BIN`, `MCP_SDK_PYTHON`, `MCP_WHEELS` and the rest
+  of the environment pass through. It removes from `PATH` every `*/central/*/bin`
+  directory and every directory holding an `msm` or `10km` executable, except this
+  repo's own `bin/`. It refuses to start (exit 2) if `LOOP_ROOT` or `MSM_DB` would
+  still be visible to the command; otherwise it exits with the command's exit code,
+  in the current directory. `tests/test_isolated.py` tests it.
 - Tests never launch a real agent harness. Every test module imports
   `tests/testenv.py` first, which drops the caller's loop and agent settings and
   selects `tests/config.env`, where every agent command fails (exit 97) unless the
@@ -55,9 +67,24 @@ the Dispatcher or the Curator flow.
 - The end-to-end test, `tests/smoke.sh`, needs Bash, git, jq and Python 3.9+. It
   runs in a temporary directory, removed on exit, and uses neither a live loop's
   settings nor your git config, so it is safe inside a loop session.
+- `10km mcp` (`tenkm/mcp.py`; requirements in `requirements-mcp.md`, cited as `Mn`)
+  is tested by `tests/test_mcp.py` (command, protocol, concurrency) and
+  `tests/test_mcp_read.py` (every read tool through the server, on every fixture
+  loop of `tests/mtvfixtures.py`, and the payload budget), which check results
+  against their `outputSchema` with `tests/schemacheck.py`, a small validator of
+  the schema subset the tools may use; the read side's data is checked against
+  mtv 0.1's golden files by `tests/test_loopdata.py`. `tests/mcpcalls.py` lists
+  the calls both the protocol test and `make conformance` make. `make conformance`
+  runs `tests/sdk_conformance.py` with the official MCP SDK (`MCP_SDK_PYTHON`,
+  test-only, no network); `make test` runs it too when `MCP_SDK_PYTHON` is set,
+  and skips it otherwise.
 - Requirement IDs map to tests or prompt phrases in `tests/conformance/`, one file
   per section of the requirements; `python3 tests/conformance.py` lists what is
   unmapped.
+- The `Mn` IDs of `docs/requirements-mcp.md` map the same way in
+  `tests/conformance_mcp/`, one file per `##` section (`###` subsections belong to
+  theirs); `python3 tests/conformance.py` reports them too. Only M1-M108 may be
+  pending: map a new `Mn` when you add it.
 - `loopstate.schema.json` is generated from the State block of the requirements:
   after changing that block run `python3 -m tenkm.schema` (a test checks it).
 - A loop's gates are plain commands, e.g.

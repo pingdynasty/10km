@@ -15,6 +15,17 @@
   10km dispatch                   one Dispatcher pass
   10km session start <username> [--no-agent] [-- message]
                                   start an operator session
+  10km session start <username> --detach -- <message>
+                                  start a one-shot session, its agent detached;
+                                  prints the session name
+  10km session start <username> --terminal [--cols N] [--rows N]
+                                  start an interactive session, its agent detached on a
+                                  terminal (terminal.log, terminal.in); prints the name
+  10km session run <name> --terminal
+                                  start an interactive session's exited agent again
+  10km session stop <name>        stop an operator session's agent; the session stays
+  10km session cancel <name>      end an operator session without merging it
+                                  (keeps its branches; uncommitted changes are lost)
   10km session create <role> [username]
                                   create a session (prints JSON)
   10km session done <name>        mark a session done
@@ -23,6 +34,7 @@
   10km launch-test [role] [--timeout SECONDS]
                                   launch a trivial agent outside the loop state
   10km gate worker|validation     run a tier's gates in the central worktrees
+  10km mcp [--read-only]          serve the loop over MCP on stdin and stdout
   10km msm ...                    the state machine
 """
 import json
@@ -31,7 +43,7 @@ import subprocess
 import sys
 
 from . import (config, control, dispatch, doctor, gate, init, launchtest, metrics, msm, notify,
-               sessions, status)
+               opsessions, sessions, status)
 
 
 def _session(argv, cfg):
@@ -54,16 +66,44 @@ def _session(argv, cfg):
         return 0
     if verb == "done":
         return msm.main(["session", "done", *args])
+    if verb in ("stop", "cancel"):  # M80, M81
+        if len(args) != 1:
+            print(f"usage: 10km session {verb} <name>", file=sys.stderr)
+            return 1
+        try:
+            return (opsessions.stop_agent if verb == "stop" else opsessions.cancel)(cfg, args[0])
+        except (opsessions.OpError, msm.MSMError) as e:
+            print(f"{e.code}: {e.message}", file=sys.stderr)
+            return e.code
+    if verb == "run":  # M94
+        if len(args) != 2 or args[1] != "--terminal":
+            print("usage: 10km session run <name> --terminal", file=sys.stderr)
+            return 1
+        try:
+            return opsessions.restart_interactive(cfg, args[0])
+        except (opsessions.OpError, msm.MSMError) as e:
+            print(f"{e.code}: {e.message}", file=sys.stderr)
+            return e.code
+    if verb == "start" and "--terminal" in args:  # M90
+        return _start_terminal(cfg, args)
     if verb == "start":
         message = []
         if "--" in args:
             i = args.index("--")
             args, message = args[:i], args[i + 1:]
         no_agent = "--no-agent" in args
-        args = [a for a in args if a != "--no-agent"]
-        if len(args) != 1:
-            print("usage: 10km session start <username> [--no-agent] [-- message]", file=sys.stderr)
+        detach = "--detach" in args
+        args = [a for a in args if a not in ("--no-agent", "--detach")]
+        if len(args) != 1 or (no_agent and detach):
+            print("usage: 10km session start <username> [--no-agent | --detach] [-- message]",
+                  file=sys.stderr)
             return 1
+        if detach:  # M86, M87
+            try:
+                return opsessions.start_one_shot(cfg, args[0], " ".join(message))
+            except opsessions.OpError as e:
+                print(f"{e.code}: {e.message}", file=sys.stderr)
+                return e.code
         try:
             s = sessions.create(cfg, "operator", args[0])
         except sessions.SessionError as e:
@@ -74,8 +114,7 @@ def _session(argv, cfg):
         if no_agent:
             return 0
         loop = os.path.join(s["working_directory"], "loop")
-        intro = (f"You are the operator's agent in the 10km operator session {s['name']}, in "
-                 f"its loop worktree {loop}. Read prompts/session.md there and follow it.")
+        intro = opsessions.intro(s)
         if message:
             intro += f"\n\nThe operator's instructions: {' '.join(message)}"
         return run_operator_agent(cfg, loop, intro, session=s["name"], one_shot=bool(message))
@@ -83,21 +122,39 @@ def _session(argv, cfg):
     return 1
 
 
+TERMINAL_USAGE = "usage: 10km session start <username> --terminal [--cols N] [--rows N]"
+
+
+def _start_terminal(cfg, args):
+    """`10km session start <username> --terminal [--cols N --rows N]` (M90)."""
+    size = {"--cols": opsessions.DEFAULT_COLS, "--rows": opsessions.DEFAULT_ROWS}
+    rest, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a in size:
+            if i + 1 == len(args) or not args[i + 1].isdigit():
+                print(TERMINAL_USAGE, file=sys.stderr)
+                return 1
+            size[a] = int(args[i + 1])
+            i += 2
+            continue
+        if a != "--terminal":
+            rest.append(a)
+        i += 1
+    if len(rest) != 1 or rest[0].startswith("-"):
+        print(TERMINAL_USAGE, file=sys.stderr)
+        return 1
+    try:
+        return opsessions.start_interactive(cfg, rest[0], size["--cols"], size["--rows"])
+    except opsessions.OpError as e:
+        print(f"{e.code}: {e.message}", file=sys.stderr)
+        return e.code
+
+
 def run_operator_agent(cfg, cwd, message="", session=None, one_shot=False):
     """Run OPERATOR_AGENT in cwd with FIRST_MESSAGE set to message (may be empty).
     ONE_SHOT=1 asks for a non-interactive run."""
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("LOOP_SESSION", "SESSION", "FIRST_MESSAGE", "ONE_SHOT")}
-    loop = cfg.repo_path("loop")
-    env.update(LOOP_ROOT=cfg.root, MSM_DB=cfg.db, MSM_LOG=cfg.action_log,
-               PATH=os.pathsep.join([os.path.join(loop, "bin"), env.get("PATH", "")]),
-               PYTHONPATH=os.pathsep.join(p for p in (loop, env.get("PYTHONPATH")) if p))
-    if session:
-        env.update(LOOP_SESSION=session, SESSION=session)
-    if message:
-        env["FIRST_MESSAGE"] = message
-    if one_shot:
-        env["ONE_SHOT"] = "1"
+    env = opsessions.operator_env(cfg, session, message, one_shot)
     command = cfg.agent_command("operator")
     if not command:
         print("no agent command for the operator: set OPERATOR_AGENT in host.env",
@@ -212,7 +269,10 @@ def main(argv=None):
         return doctor.main(cfg, args)
     if command == "launch-test":
         return launchtest.main(cfg, args)
-    print(__doc__, file=sys.stderr)
+    if command == "mcp":
+        from . import mcp
+        return mcp.main(cfg, args)
+    print(f"unknown command {command}\n{__doc__}", file=sys.stderr)  # M6
     return 1
 
 

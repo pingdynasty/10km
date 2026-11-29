@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
@@ -100,6 +101,15 @@ def wait_for(predicate, timeout=DEADLINE, interval=0.1):
             return True
         time.sleep(interval)
     return bool(predicate())
+
+
+def release_file(case):
+    """A path, outside any loop, for tests/fake-agent's wait mode (FAKE_RELEASE): the
+    agent holds until the test creates it, so a test can see it running without
+    racing a fixed delay (LEARNINGS.md: wait on a condition, not on time)."""
+    directory = tempfile.mkdtemp()
+    case.addCleanup(shutil.rmtree, directory, True)
+    return os.path.join(directory, "release")
 
 
 def read(path):

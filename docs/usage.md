@@ -165,6 +165,28 @@ There are three kinds:
 
 Write one-shot instructions to be complete: what to change, in which repo, what is approved (for example a `docs/requirements.md` change), which escalations to answer and with what decision, "mark the session done" at the end (or run `10km session done <session>` yourself), and "do not resume the loop" if the loop should stay stopped. For long instructions, put them in a file and pass `"$(cat file)"`. Start one session per topic, after the previous one is done; two sessions that change the same files conflict when the Curator merges them. A status report ([prompts/status.md](../prompts/status.md): state, deliverables, recent cycles, audits, cost and open escalations) changes nothing but marking its session done.
 
+**Detached one-shot.** The same, but the agent runs in the background, through `LAUNCHER` as the loop's agents do, and the command returns at once, printing only the session name. The agent's output goes to `<root>/<session>/agent.log`, its handle to the session record, and its usage to `usage.jsonl` (role `operator`) once it has exited. The Dispatcher never times out, stops or counts it, and `pause --now` and `stop --now` leave it alone.
+
+```sh
+10km session start <username> --detach -- "<instructions>"   # prints the session name
+10km session stop <session>      # stop its agent (within KILL_GRACE); the session stays active
+10km session cancel <session>    # end the session without merging it
+```
+
+`--detach` needs instructions. After `session stop`, the session and its commits stay: mark it done, or work on in its worktrees. `session cancel` stops the agent, then removes the session's worktrees, directory and record, so no Curator sees or merges it; it keeps the session's branches and prints each with its last commit, so the work can be recovered. Uncommitted changes are lost. It is recorded in the action log, and in `<root>/.10km/cancelled/<session>.json` (user, kind, time, and each branch with its last commit), so `sessions.get` still reports the session, as cancelled. Both work on operator sessions only; `cancel` also takes a done session, unless a Curator (which may be merging it) is running. A detached one-shot agent's exit code is recorded in `<root>/<session>/agent.json` when it exits (128 + n if signal n ended it, as when `session stop` stops it).
+
+**Interactive, detached.** The agent runs as in your terminal (no `ONE_SHOT`), but on a pseudo-terminal held by a small host process that `LAUNCHER` starts in the background, so it outlives the command and anything watching it, such as mtv's session page. The command returns at once, printing only the session name. Everything the agent writes goes to `<root>/<session>/terminal.log` as raw bytes (escape sequences included); what is written to the FIFO `<root>/<session>/terminal.in` reaches the agent as typed input, and a line `<cols> <rows>` written to the FIFO `terminal.ctl` resizes its terminal. When the agent exits, the host exits too and records the exit code in `terminal.json`; the session stays active. The handle, usage line, Dispatcher and `pause --now` behave as for a detached one-shot, and `session stop` and `session cancel` work the same.
+
+```sh
+10km session start <username> --terminal [--cols 120 --rows 36]   # prints the session name
+printf 'hello\r' > <root>/<session>/terminal.in   # type, Enter included
+tail -c +1 -f <root>/<session>/terminal.log         # watch, raw
+echo "100 30" > <root>/<session>/terminal.ctl       # resize
+10km session run <session> --terminal               # a new agent, once the last has exited
+```
+
+`session run --terminal` is refused while the agent runs (stop it first) and for sessions not started with `--terminal`; the new agent starts at the terminal's last size, after a separator line in the same terminal.log. Writing to `terminal.in` with no host running blocks a plain `printf … >`; the MCP tools fail instead.
+
 **Manual.** No agent: you, or an agent you run yourself, work in the worktrees by hand.
 
 ```sh
@@ -205,6 +227,151 @@ temporary directory (kept) with its own `LOOP_ROOT` and `MSM_DB`, and prints the
 exit code, time and log (`--timeout SECONDS`, default 600). `10km gate` waits until
 the gates finish and keeps its logs in `<root>/.10km/evidence/operator/`; such a
 run never counts as a session's gate.
+
+### Over MCP
+
+`10km mcp [--read-only]` serves the loop's state as an MCP server on stdin and
+stdout, for mtv's console or any MCP-capable agent. The requirements are in
+[requirements-mcp.md](requirements-mcp.md).
+
+**Running it.** It finds its loop from where it is installed and reads host.env and
+config.env itself, so a client sets no `PATH` or `LOOP_ROOT` and sources nothing; it
+just runs the command, with stdio as the only transport:
+
+| Loop | Command |
+|---|---|
+| local | `<root>/central/loop/bin/10km mcp` |
+| container | `docker exec -i <name> /home/monkey/loop/central/loop/bin/10km mcp` |
+| remote | `ssh <host> docker exec -i <name> /home/monkey/loop/central/loop/bin/10km mcp` |
+
+`-i` keeps stdin open; without it the server sees stdin closed and exits at once. Its
+stdout carries MCP messages only; logs go to stderr. It exits when stdin closes, once
+it has answered the requests it had read. Add `--read-only` to serve the read tools
+only.
+
+**Protocol.** MCP revision 2026-07-28 and no other: newline-delimited JSON-RPC 2.0,
+stateless (no `initialize` or `ping`), with the methods `server/discover`,
+`tools/list` and `tools/call`. Every request carries
+`io.modelcontextprotocol/protocolVersion` and
+`io.modelcontextprotocol/clientCapabilities` in its `_meta` (without them: -32602);
+`io.modelcontextprotocol/clientInfo` is optional, and its name is the `<client>` in
+resolutions (below). A request for another revision gets -32022
+(`UnsupportedProtocolVersionError`) with `data: {supported: ["2026-07-28"],
+requested}`. Requests may be pipelined: each tool call runs on its own, so a slow
+`repos.status` doesn't hold up `loop.changes`, and write tools run one at a time in
+the order they arrive. State between calls is in arguments: the `loop.changes` token
+and terminal offsets.
+
+**An older 10km.** A 10km from before `mcp` exits non-zero with its usage on stderr,
+writing nothing to stdout. A client should treat exactly that, an exit before any
+output, as "this loop's 10km needs updating" (merge 10km's `main` into the loop's
+branch in an operator session, as in [Create](#create)), not look for a message: this
+10km prints `unknown command <name>` for a command it doesn't know, older ones don't.
+
+**Who the caller is.** Whoever started the server, with its environment; the server
+has no authentication of its own, so whoever can run it, or `docker exec` into the
+container, has its tools. With `LOOP_SESSION` unset the caller is the operator; with
+it set, the server acts as that session: the same read tools, and write tools that
+run msm as that session under msm's own rules (an expired session can change
+nothing, and an agent can't change a stopped loop, so it can't resume it). An MCP
+client acting for the operator should start the server with `LOOP_SESSION` unset.
+With `--read-only`, the write tools are not listed and calling one is an unknown
+tool (-32602), so nothing can change the loop; `sessions.terminal_read` and the other
+reads still work.
+
+Its read tools, in the order `tools/list` gives them (each result is JSON in
+`structuredContent`, with a one-line text summary; defaults suit an agent's
+context, and clients may pass larger limits):
+
+| Tool | Parameters | Returns |
+|---|---|---|
+| `loop.live` | | the live summary: state, current cycle and tasks, sessions, open escalations and backlog, latest audits, counts and cost, repos |
+| `loop.changes` | `since?` | `{token, changed}`: pass the token back as `since` to learn whether to re-read (it changes with loop.db, its WAL, usage.jsonl and dispatch.json, and at least every 15 s; agent.log and terminal.log are not covered) |
+| `loop.schema` | | `{user_version, supported, missing}` |
+| `cycles.list` | `q?, offset=0, limit=20` | a page of cycles, newest first |
+| `cycles.get` | `id` | one cycle, its report, tasks and usage |
+| `tasks.get` | `id` | one task, its instructions and report |
+| `issues.list` | `type?, status?, severity?, assignee_role?, assigner_role?, q?, offset=0, limit=20` | a page of issues, newest first |
+| `issues.get` | `id` | one issue |
+| `audits.list` | `limit=20` | `{rows}`: the latest audits |
+| `audits.get` | `id` | one audit |
+| `sessions.get` | `name` | one session: its record, usage and task; for an operator session, its `kind` (`one_shot`, `interactive`, or null without a detached agent), `exit_code` (the agent's last exit code; null while it runs, before it has run, or when unknown), `cancelled` (true after `session cancel`, with `cancelled_at`, `user` and `branches`: each repo's kept branch and its last commit) and, once removed from loop.db, `commits`: those on each main branch whose `Loop-Session:` trailer names it |
+| `sessions.worktrees` | `name, max_commits=50, max_files=200` | per repo, the session's worktree: path, branch, main branch and commit, commits not on main (`ahead`, `behind`), uncommitted files (`git status --porcelain`) and a diffstat since the merge base |
+| `sessions.log` | `name, tail_bytes=65536` | the end of its agent.log, as events |
+| `sessions.terminal_read` | `name, offset=0, max_bytes=8192` | `{data, offset, alive, code}`: an interactive session's terminal.log from `offset`, base64, exactly the bytes after it (at most `max_bytes`, up to 1 MB); `offset` to read from next; whether the agent runs; its exit code once it has exited |
+| `sessions.timeline` | `from?, to?, limit=500` | session spans (epoch seconds) |
+| `metrics.buckets` | `by=cycle\|hour\|day\|month, from?, to?` | task outcomes, cost and credits per bucket |
+| `docs.get` | `name=GOALS\|PLAN\|LEARNINGS` | `{name, text}` from `central/loop` |
+| `repos.status` | | `{repos}`: each central repo's branch, last commit, uncommitted files, ahead/behind |
+| `status.report` | | `10km status`'s `{code, stdout, stderr, secs}` |
+| `metrics.report` | `cycle?` | `10km metrics [--cycle <cycle>]`'s `{code, stdout, stderr, secs}` |
+
+`q` is a case-insensitive substring match. An unknown id, or bad arguments (an
+argument a tool doesn't take included), give a result with `isError: true` and the
+reason. A limit above its cap (500 rows a page, 3000 spans, 2 MB of agent.log, 1 MB
+of terminal) is reduced to the cap. On a loop that has never run, the reads that
+need loop.db say it has no database yet.
+
+The write tools run the same commands an operator would, from the server's own
+`bin/`, with the server's environment, one at a time:
+
+| Tool | Runs |
+|---|---|
+| `issues.answer(id, resolution, operator?)` | `msm issue update <id> {"status":"answered","resolution":…}` |
+| `issues.resolve(id, resolution, operator?)` | `msm issue update <id> {"status":"resolved","resolution":…}` |
+| `issues.create_backlog(title, description?, severity=low)` | `msm issue create` for a Planner backlog item |
+| `loop.stop(reason?)`, `loop.kill(reason?)` | `10km pause [reason]`, `10km pause --now [reason]` |
+| `loop.resume()`, `loop.dispatch()` | `10km resume`, `10km dispatch` |
+| `loop.start()` | `10km start`, detached, so run-loop outlives the server |
+| `sessions.start_one_shot(user, message)` | `10km session start <user> --detach -- <message>` |
+| `sessions.start_interactive(user, cols=120, rows=36)` | `10km session start <user> --terminal --cols <cols> --rows <rows>` |
+| `sessions.restart_interactive(name)` | `10km session run <name> --terminal` |
+| `sessions.terminal_write(name, data)` | no command: writes base64-decoded `data` to the session's `terminal.in`; an error when the agent isn't alive |
+| `sessions.terminal_resize(name, cols, rows)` | no command: writes `<cols> <rows>` to the session's `terminal.ctl`; an error when the agent isn't alive |
+| `sessions.stop_agent(name)`, `sessions.cancel(name)` | `10km session stop <name>`, `10km session cancel <name>` |
+| `sessions.done(name)` | `10km session done <name>` |
+
+With `LOOP_SESSION` set they act as that session, under msm's rules (see *Who the
+caller is*). `operator` adds `(by <operator> via <client>)` to the resolution, after
+a blank line, the client being the caller's `clientInfo` name (`unknown` without
+one). An empty `resolution` or `title` runs nothing. Each returns `{code, stdout,
+stderr, secs}`; a non-zero code is an error result with the same fields. A command
+still running after 120 s is killed, with the processes it started, and `code` is
+null. In 10km's container (`TENKM_CONTAINER=1`), run-loop is the main process, so
+`loop.start` refuses.
+
+#### Operator sessions from an MCP client
+
+mtv's console drives [operator sessions](#2-in-an-operator-session-files-and-repos)
+with these tools; any client can do the same. Every session they start has an agent
+running through `LAUNCHER`, detached from the server, so it keeps running when the
+client or the server exits.
+
+- **One-shot**: `sessions.start_one_shot(user, message)`; the result's `stdout` is
+  the session name. Follow the agent with `sessions.log(name)` (its agent.log) and
+  `sessions.get(name)` (`alive`, `exit_code`).
+- **Interactive**: `sessions.start_interactive(user, cols, rows)`, then a loop of
+  `sessions.terminal_read(name, offset)`, passing back the `offset` it returns,
+  which gives the terminal's raw bytes (base64) and `alive`/`code`. Type with
+  `sessions.terminal_write(name, data)` (base64 bytes: `\r` for Enter, `\x03` for
+  Ctrl-C, escape sequences for arrows), and resize with
+  `sessions.terminal_resize(name, cols, rows)`. Reading from offset 0 replays the
+  terminal from the start, so a client can reattach at any time. Once the agent has
+  exited (`alive` false, `code` its exit code), `sessions.restart_interactive(name)`
+  starts a new one, after a separator line.
+- **Both**: `sessions.worktrees(name)` shows each repo's branch, commits ahead and
+  behind main, uncommitted files and diffstat. `sessions.stop_agent(name)` stops the
+  agent within `KILL_GRACE` and leaves the session active; `sessions.done(name)`
+  hands its commits to the Curator (uncommitted files are lost);
+  `sessions.cancel(name)` ends it unmerged, keeping its branches. Afterwards
+  `sessions.get(name)` still answers: `cancelled: true` with `cancelled_at` and the
+  kept `branches`, or, once a Curator has merged and removed it, the `commits` on
+  each main branch whose `Loop-Session:` trailer names it.
+
+`kind` on `sessions.get` says which it is (`one_shot`, `interactive`, or null for a
+session started in a terminal or with `--no-agent`). Under `--read-only` only the
+reads are there: `sessions.get`, `sessions.worktrees`, `sessions.log` and
+`sessions.terminal_read`.
 
 ## Metrics and logs
 

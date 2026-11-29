@@ -81,7 +81,8 @@ class TestHarnessSessionName(unittest.TestCase):
                                 FIRST_MESSAGE="hi")
         self.assertNamed(argv, "operator1-mars")
         self.assertEqual(argv[-2:], ["-p", "hi"])
-        self.assertEqual(self.run_default("operator"), [])
+        # Kickoff is not named; it runs, as every operator agent, without permission checks (M79).
+        self.assertEqual(self.run_default("operator"), ["--dangerously-skip-permissions"])
 
 
 class IssueCase(MsmCase):

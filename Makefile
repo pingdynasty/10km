@@ -1,12 +1,19 @@
 # Tests for 10km. See the Testing section of docs/contributing.md.
 IMAGE ?= 10km
 
-.PHONY: test agent-test scenarios smoke smoke-host
+.PHONY: test agent-test conformance scenarios smoke smoke-host
 
 # Unit, script and fake-agent tests, in parallel (JOBS=N; default: CPU count).
 JOBS ?=
 test:
 	python3 tests/run.py $(if $(JOBS),-j $(JOBS))
+
+# The official MCP SDK's client against `10km mcp` (M107). MCP_SDK_PYTHON: the
+# Python of a virtualenv with the SDK (test-only, no network).
+conformance:
+	@if [ -z "$(MCP_SDK_PYTHON)" ]; then \
+	  echo "make conformance: MCP_SDK_PYTHON is not set; set it to the Python of a virtualenv with the official MCP SDK (mcp 2.3.0+, MCP 2026-07-28)" >&2; exit 2; fi
+	"$(MCP_SDK_PYTHON)" tests/sdk_conformance.py
 
 # Opt-in tests that run a real agent harness and spend credits (tests/agent/).
 agent-test:
