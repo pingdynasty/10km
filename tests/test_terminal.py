@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from testenv import SUFFIX, wait_for  # noqa: E402
 from test_opsessions import OneShotCase  # noqa: E402
-from tenkm import config, mcp, mcpwrite, opsessions  # noqa: E402
+from tenkm import config, mcp, mcpwrite, opsessions, sessions  # noqa: E402
 from tenkm.mcptools import ToolError  # noqa: E402
 
 FAKE = os.path.join(testenv.TESTS, "fake-terminal-agent")
@@ -334,6 +334,27 @@ class TestTerminalTools(TerminalCase):
         self.assertEqual((got["alive"], got["code"]), (False, 4))
         with self.assertRaises(ToolError):
             self.read("operator-nobody-abcd1234")
+
+    def test_a_done_session_s_agent_is_alive_until_it_exits(self):  # M97
+        name = self.started()
+        self.loop.msm("session", "done", name, session=name)   # as its agent does
+        self.assertEqual(self.record(name)["status"], "done")
+        got = self.read(name)
+        self.assertEqual((got["alive"], got["code"]), (True, None))   # still at its prompt
+        self.assertIs(self.data().session(name)["session"]["alive"], True)   # sessions.get agrees
+        self.type(name, b"exit 5\r")
+        self.assertTrue(wait_for(lambda: self.exited(name)))
+        got = self.read(name)
+        self.assertEqual((got["alive"], got["code"]), (False, 5))
+
+    def test_closing_a_done_session_stops_its_agent(self):  # R345
+        name = self.started()
+        self.loop.msm("session", "done", name, session=name)   # then it stays at its prompt
+        self.assertTrue(self.alive(name))
+        cfg = config.Config({"LOOP_ROOT": self.loop.root, "MSM_DB": self.loop.db, "KILL_GRACE": "2"})
+        sessions.close(cfg, name)                               # as the Curator's scripts do
+        self.assertIs(self.alive(name), False)                  # not left running without its worktree
+        self.assertEqual((self.record(name)["status"], self.record(name)["closed"]), ("done", 1))
 
     def test_write_and_resize(self):  # M98 M99
         name = self.started()

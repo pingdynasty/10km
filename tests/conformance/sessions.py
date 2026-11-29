@@ -49,6 +49,8 @@ MAP = {
              "tests/test_curate_scripts.py:TestCleanup.test_rerun_after_a_crash_mid_cleanup_finishes",
              "tests/test_loop.py:TestDispatch.test_failed_prompt_write_closes_the_session"],
     "R345": [H + "TestClosing.test_an_active_session_is_expired_and_its_task_returned",
+             "tests/test_terminal.py:TestTerminalTools.test_closing_a_done_session_stops_its_agent",
+             "tests/test_loop.py:TestSessions.test_a_bad_handle_never_stops_the_closing",
              "tests/test_opsessions.py:TestCancel.test_removes_the_session_keeps_its_branches"],
     "R346": [H + "TestClosing.test_closing_records_a_missing_usage_line",
              H + "TestClosing.test_closing_keeps_the_record_with_its_costs"],

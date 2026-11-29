@@ -202,6 +202,17 @@ class TestSessions(LoopCase):
             [row] = m.list("session")
         self.assertEqual((row["name"], row["closed"], row["status"]), (s["name"], True, "expired"))
 
+    def test_a_bad_handle_never_stops_the_closing(self):  # R345
+        for handle in ("process:42", "process:abc:x", "..x:1"):
+            s = sessions.create(self.cfg, "operator", "mars")
+            with self.m() as m:
+                m.db.execute("UPDATE sessions SET handle = ? WHERE name = ?", (handle, s["name"]))
+            sessions.close(self.cfg, s["name"])          # reports it on stderr, and closes
+            self.assertFalse(os.path.exists(s["working_directory"]))
+            with self.m() as m:
+                row = m.one("SELECT closed FROM sessions WHERE name = ?", s["name"])
+            self.assertEqual(row["closed"], 1, handle)
+
     def test_git_failure_rolls_back(self):
         subprocess.run(["git", "-C", self.cfg.repo_path("project"), "config",
                         "tenkm.mainBranch", "no-such-branch"], check=True)

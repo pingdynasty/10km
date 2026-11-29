@@ -1,8 +1,9 @@
 """tenkm.sessions: create (R114-R135) and close sessions (H1-H6)."""
 import os
 import shutil
+import sys
 
-from . import faults, gitutil, init, msm, usage
+from . import faults, gitutil, init, launchers, msm, usage
 from .locks import lock
 
 EAGAIN = 4  # the session's branch name is already taken
@@ -110,6 +111,8 @@ def close_all(cfg, names, protected=(), cancelled=False):
     if not names:
         return
     present = [n for n in names if records[n] is not None]
+    for name in present:  # R345: a done session's agent may still run (an operator's, at its prompt)
+        _stop_running(cfg, name, records[name]["handle"])
     for name in present:
         usage.safe_record(cfg, dict(records[name]))
     with msm.transaction(cfg.db) as m:  # while the files exist (H2)
@@ -132,6 +135,26 @@ def close_all(cfg, names, protected=(), cancelled=False):
         for name in present:
             if m.one("SELECT 1 FROM sessions WHERE name = ?", name):
                 m.session_close(name, cancelled=cancelled)
+
+
+def _stop_running(cfg, name, handle):
+    """Stop a session's agent if its launcher says it still runs. Closing goes on
+    either way: a handle that can't be read or an agent that can't be stopped is
+    reported on stderr and left to the operator, so one bad handle (any session may
+    set its own) never stops the Curator's scripts."""
+    if not handle:
+        return
+    try:
+        launcher = launchers.for_handle(handle)
+        if launcher is None or not launcher.alive(cfg, handle):
+            return
+        if launcher.stop(cfg, handle):
+            return
+        problem = "the launcher could not stop it"
+    except Exception as e:  # noqa: BLE001: as the Dispatcher's record_usage
+        problem = f"{type(e).__name__}: {e}"
+    print(f"closing {name}: its agent may still run ({problem}; handle {handle}); "
+          "stop it by hand", file=sys.stderr)
 
 
 def kept_log(cfg, session):

@@ -406,7 +406,7 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
         ("sessions.stop_agent", _obj({"name": S}, ("name",)),
          session_command("sessions.stop_agent", "stop"),
          "Stop an operator session's agent: runs `10km session stop <name>`, which stops it "
-         "within KILL_GRACE. The session stays active with its commits; its uncommitted "
+         "within KILL_GRACE. The session keeps its status and its commits; its uncommitted "
          "changes stay in its worktrees. The stopped run can't be resumed."),
         ("sessions.cancel", _obj({"name": S}, ("name",)),
          session_command("sessions.cancel", "cancel"),
