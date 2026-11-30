@@ -44,6 +44,7 @@ class ConfigCase(ScriptCase):
             return json.load(f)
 
 
+@testenv.slow
 class TestConfigCommand(ConfigCase):
     def test_set_get_unset_with_either_key_form(self):  # R370 R371
         self.assertEqual(self.get("no.such.setting"), "NO_SUCH_SETTING is not set")
@@ -316,6 +317,7 @@ class TestCheckFailure(LoopCase):
                          [("Budget check failed", "critical", "budget-check-failed")])
 
 
+@testenv.slow
 class TestBudgetCheck(ConfigCase):
     def setUp(self):
         super().setUp()

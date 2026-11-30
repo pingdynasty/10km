@@ -74,6 +74,7 @@ class TestDoctor(OperatorCase):
                              env={}, capture_output=True, text=True).stdout
         self.assertEqual(got, self.loop.env["PATH"])
 
+    @testenv.slow
     def test_agents_are_looked_up_on_agent_path(self):  # R388 R386
         tools = testenv.pinned_tools(self)
         p = self.tenkm("doctor", WORKER_AGENT="pinned-tool")
