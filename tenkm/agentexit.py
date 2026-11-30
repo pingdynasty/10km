@@ -1,13 +1,15 @@
 """tenkm.agentexit: records a one-shot operator agent's exit code
 (docs/requirements-mcp.md, Operator Sessions: M110).
 
-    python3 -I agentexit.py <session dir> <grace>
+    python3 -I agentexit.py <session dir> <grace> <bash>
     (the agent command in TENKM_ONE_SHOT_AGENT)
 
 10km starts it through LAUNCHER in place of OPERATOR_AGENT (tenkm/opsessions.py),
 with the agent's environment, directory and agent.log. It runs the agent command
-with bash as its child, in the launcher's process group (so the launcher's
-`alive` and `stop` see and reach both), and when the agent exits writes
+with <bash> (config.bash() of the 10km that launched it: bash on its PATH, else
+/bin/bash; the agent's PATH may hold none) as its child, in the launcher's process
+group (so the launcher's `alive` and `stop` see and reach both), and when the
+agent exits writes
 <session dir>/agent.json, atomically: {code, started_at, exited_at}, `code`
 being the agent's exit status, 128 + n for signal n, as tenkm/termhost.py
 records it. It writes nothing to agent.log, whose end usage.jsonl parses.
@@ -46,7 +48,7 @@ def code_of(returncode):
     return 128 - returncode if returncode < 0 else returncode
 
 
-def run(directory, command, grace):
+def run(directory, command, grace, bash="bash"):
     status = {"code": None, "started_at": now(), "exited_at": None}
     stopping = []
 
@@ -57,7 +59,7 @@ def run(directory, command, grace):
     # A handler, not SIG_IGN: the agent gets the default action again when it execs.
     signal.signal(signal.SIGTERM, on_term)
     env = {k: v for k, v in os.environ.items() if k != AGENT_VAR}
-    agent = subprocess.Popen(["bash", "-c", command], env=env)
+    agent = subprocess.Popen([bash, "-c", command], env=env)
     status["agent_pid"] = agent.pid
     save(directory, status)
     killed = False
@@ -79,10 +81,11 @@ def run(directory, command, grace):
 
 
 def main(argv):
-    if len(argv) != 2 or not os.environ.get(AGENT_VAR):
-        print(f"usage: {AGENT_VAR}=<command> agentexit.py <session dir> <grace>", file=sys.stderr)
+    if len(argv) != 3 or not os.environ.get(AGENT_VAR):
+        print(f"usage: {AGENT_VAR}=<command> agentexit.py <session dir> <grace> <bash>",
+              file=sys.stderr)
         return 2
-    code = run(argv[0], os.environ[AGENT_VAR], float(argv[1]))
+    code = run(argv[0], os.environ[AGENT_VAR], float(argv[1]), argv[2])
     return code if 0 <= code < 256 else 1
 
 

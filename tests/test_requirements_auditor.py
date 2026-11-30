@@ -12,6 +12,7 @@ from test_scripts import ScriptCase  # noqa: E402
 from tenkm import config, control, dispatch, notify, sessions  # noqa: E402
 
 
+@testenv.slow
 class TestAuditorLaunch(LoopCase):
     def due(self, **overrides):
         return self.reload(AUDIT_TIME="", AUDIT_CYCLES_LIMIT="1", **overrides)
@@ -69,6 +70,7 @@ class TestKickoff(ScriptCase):
             cwd = f.read().strip()
         return cwd, testenv.read_env(out + ".env"), testenv.read(out + ".msg")
 
+    @testenv.slow
     def test_kickoff_creates_the_database_and_runs_in_central_without_a_session(self):
         """R287 R289 R290."""
         os.remove(self.loop.db)
@@ -100,6 +102,18 @@ class TestKickoff(ScriptCase):
                 self.assertEqual(control.offer_start(config.load(), True, ask), 0)
             self.assertEqual(start.called, starts, answer)
 
+    @testenv.slow
+    def test_kickoff_agent_gets_agent_path(self):  # R384
+        pinned = testenv.pinned_tools(self) + os.pathsep + os.environ["PATH"]
+        out = os.path.join(self.tmp, "kickoff")
+        p = self.loop.run("10km", "kickoff", env={
+            "AGENT_PATH": pinned,
+            "OPERATOR_AGENT": f'pinned-tool > {out}.tool; printf %s "$PATH" > {out}.path'})
+        self.assertExit(p, 0)
+        self.assertEqual(testenv.read(out + ".tool"), "pinned\n")
+        self.assertEqual(testenv.read(out + ".path"), pinned)  # nothing in front
+
+    @testenv.slow
     def test_kickoff_is_interactive_or_one_shot(self):  # R288
         _, env, _ = self.kickoff()
         self.assertNotIn("ONE_SHOT", env)
@@ -119,6 +133,7 @@ class TestNotification(LoopCase):
                                 capture_output=True, text=True, check=True).stdout
         self.assertEqual(status, "")
 
+    @testenv.slow
     def test_routine_passes_notify_nothing(self):  # R300
         """Launches, time-outs and escalations are not notified (fatal errors are:
         test_loop.TestDispatch)."""

@@ -7,6 +7,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from test_scenarios import ScenarioCase  # noqa: E402
 
+SLOW = True  # whole loops end to end with the fake agent: in make test-all only
+
 
 class TestIdleStop(ScenarioCase):
     def test_idle_limit_of_empty_cycles_stops_the_loop(self):

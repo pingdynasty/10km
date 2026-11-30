@@ -9,7 +9,8 @@ a Curator validates and merges, an Auditor improves the loop.
   and the requirements disagree, raise it; don't change the requirements without
   the operator.
 - [docs/contributing.md](docs/contributing.md): layout, conventions, testing,
-  commits. Run the unit tests (`make test`) before every commit.
+  commits. Run the quick tests (`make test`) before every commit, and all of them
+  (`make test-all`) before a pull request, or let CI run them.
 - [docs/usage.md](docs/usage.md): how operators run and work with a loop.
 
 ## Interacting with the loop
@@ -18,6 +19,27 @@ If you are asked to do work on a running loop, do it in a session. You probably
 want to use `10km session start --no-agent` and close it with `10km session done`.
 Exceptions include creating backlog items and answering escalations, which can be 
 done directly with `msm issue`.
+
+## Settings
+
+`10km config list` shows every 10km setting and where it comes from, `config.json`
+or `defaults.env` (`10km config show`: those agents get, as `NAME=value`, for a
+shell); the operator changes them with `10km config set`, and the environment sets
+none of them. The loop's gates and project setup are in `loop.env` (variable
+assignments only), which 10km sources only to build an agent's environment at its
+launch; `gate` reads the gates from there. A change applies to whatever is launched
+next; a running agent keeps the environment it was launched with (`AGENT_PATH` as
+its `PATH`, what `loop.env` sets, and, for the Dispatcher's agents, every 10km
+setting but the commands, as `10km config show` prints them, for its prompts). See [docs/usage.md](docs/usage.md), "Settings".
+
+## Budget
+
+When the loop reaches its budget (`budget.total`), the Dispatcher stops it and raises a
+blocking escalation. To go on, in this order: raise or remove the budget
+(`10km config set budget.total <amount>`, or `10km config unset budget.total`), resolve
+the escalation (`msm issue update <id> '{"status": "resolved", "resolution": "..."}'`),
+then `10km resume`. Resolving it first, while spend still reaches the budget, only brings
+a new one. `10km status` shows the budget and what has been spent.
 
 ## Customising the loop
 

@@ -22,6 +22,8 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from . import config
+
 EINVAL, EPERM, ENOENT = 1, 2, 3
 
 ROLES = ("planner", "worker", "curator", "auditor", "operator")
@@ -296,11 +298,14 @@ class MSM:
                                   "answer it before resuming")
 
     def loop_stop(self, reason):
-        """Stop the loop; the reason is required (R41, R76)."""
+        """Stop the loop; the reason is required (R41, R76). A stopped loop is left as it
+        is: the first stop's reason stands (R382)."""
         self.check_caller()
         if not isinstance(reason, str) or not reason.strip():
             raise MSMError(EINVAL, "loop stop: a reason is required")
-        self.loop()
+        loop = self.loop()
+        if loop["stopped"]:
+            return to_dict(loop)
         self.set_loop(stopped=1, reason=reason)
         self.log("loop stop", reason=reason)
         return to_dict(self.loop())
@@ -517,13 +522,19 @@ class MSM:
             if not isinstance(t, dict) or set(t) != {"shortname", "instructions", "branch"} \
                     or not all(isinstance(v, str) for v in t.values()):
                 raise MSMError(EINVAL, "each task needs exactly shortname, instructions, branch")
-        limit = os.environ.get("MAX_TASKS_PER_CYCLE", "")
-        if limit.isdigit() and int(limit) > 0 and len(tasks) > int(limit):  # R326
+        # R326: the setting as 10km reads it (config.json over the defaults), never
+        # from the environment.
+        settings = config.load()
+        if settings.get("TENKM_STORE_ERROR"):  # the defaults apply; say so (R373)
+            print(f"msm: warning: {settings['TENKM_STORE_ERROR']}: MAX_TASKS_PER_CYCLE "
+                  "is its default", file=sys.stderr)
+        limit = settings.int("MAX_TASKS_PER_CYCLE", 0)
+        if limit > 0 and len(tasks) > limit:
             raise MSMError(EINVAL, f"a cycle has at most MAX_TASKS_PER_CYCLE = {limit} tasks, "
                                    f"not {len(tasks)}")
         loop = self.loop()
-        if loop["phase"] != "plan" or loop["stopped"]:
-            raise MSMError(EPERM, "cycle create needs phase = plan and not stopped")
+        if loop["phase"] != "plan":  # R69; also while stopped, so a Planner finishes (R380)
+            raise MSMError(EPERM, "cycle create needs phase = plan")
         t = now()
         cur = self.current_cycle()
         if cur is not None and cur["status"] == "open":

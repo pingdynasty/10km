@@ -23,6 +23,8 @@ import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from test_scripts import ScriptCase  # noqa: E402
 from tenkm import msm  # noqa: E402
 
+SLOW = True  # whole loops end to end with the fake agent: in make test-all only
+
 
 def alive(pid):
     """True while process pid exists (agents are not our children: no zombies)."""
@@ -251,9 +253,11 @@ class TestRejection(ScenarioCase):
         """R34, R221, R222, R225, R226, R233, R234, R236, R237, R239, R240, R242,
         R175, R206, R251, R83, R111, R141."""
         self.loop.start()
+        with open(os.path.join(self.loop.repo("loop"), "loop.env"), "w") as f:
+            f.write('WORKER_GATES=""\nVALIDATION_GATES="test ! -e broken.txt"\n')  # agents get it
+        self.loop.git(self.loop.repo("loop"), "commit", "-qam", "gates")  # as kickoff does
         self.drive(self.cycle_planned(2), FAKE_TASKS="one two bad", MAX_TASKS_PER_CYCLE="3",
-                   FAKE_WORKER1="conflict", FAKE_WORKER2="conflict", FAKE_WORKER3="broken",
-                   VALIDATION_GATES="test ! -e broken.txt")
+                   FAKE_WORKER1="conflict", FAKE_WORKER2="conflict", FAKE_WORKER3="broken")
         tasks = self.tasks(1)
         self.assertEqual(tasks["bad"]["status"], "rejected")
         self.assertIsNotNone(tasks["bad"]["curated_at"])
@@ -287,6 +291,7 @@ class TestStopAndResume(ScenarioCase):
         self.drive(lambda: self.committed("b") and self.tasks(1)["a"]["status"] == "done",
                    **settings)
         self.drive(lambda: not self.active(), WORKER_TIMEOUT="1", **settings)
+        testenv.unset_settings(self.loop.root, "WORKER_TIMEOUT")  # as the operator would
         workers = {s["name"][:len("cycle1-workerN")]: s for s in self.loop.sessions("worker")}
         self.assertEqual({k: s["status"] for k, s in workers.items()},
                          {"cycle1-worker1": "done", "cycle1-worker2": "expired"})

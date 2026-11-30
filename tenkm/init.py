@@ -24,7 +24,7 @@ import shutil
 import subprocess
 
 from . import gitutil, msm
-from .config import CODE_ROOT
+from .config import CODE_ROOT, LOOP_TEMPLATE
 
 
 def create_loop_repo(dest, source=CODE_ROOT, branch="main"):
@@ -32,13 +32,17 @@ def create_loop_repo(dest, source=CODE_ROOT, branch="main"):
 
     From a git checkout, copy only the tracked files as they are in the working
     copy; else (the container's /opt/10km) the whole tree, less .git, caches,
-    databases and editor files."""
+    databases and editor files. Its loop.env is the template's, as `10km create`
+    writes it: a fork's own gates are not copied."""
     tracked = _tracked_files(source)
     if tracked is None:
         shutil.copytree(source, dest, symlinks=True,
                         ignore=shutil.ignore_patterns(".git", "__pycache__", "*.db*", ".#*", "*~"))
     else:
         _copy_files(source, dest, tracked)
+    template = os.path.join(source, "tenkm", "loop.env.template")
+    shutil.copyfile(template if os.path.exists(template) else LOOP_TEMPLATE,
+                    os.path.join(dest, "loop.env"))
     env = dict(os.environ)
     env.setdefault("GIT_AUTHOR_NAME", "10km")
     env.setdefault("GIT_AUTHOR_EMAIL", "10km@localhost")
@@ -76,12 +80,30 @@ def _copy_files(source, dest, paths):
             shutil.copy2(src, dst, follow_symlinks=False)
 
 
+HEARTBEAT = "dispatch.json"  # in the state dir: tenkm.dispatch.HEARTBEAT
+
+
+def never_ran(cfg):
+    """No database, action log or heartbeat: the loop has never run, here or
+    with another MSM_DB."""
+    beat = os.path.join(cfg.state_dir, HEARTBEAT)
+    return not any(os.path.exists(p) for p in (cfg.db, cfg.action_log, beat))
+
+
+def has_run_message(cfg):
+    return f"No database at {cfg.db}, but this loop has run before: check MSM_DB"
+
+
 def run(cfg):
-    """Create the database if needed and register the central repos. Safe to rerun."""
+    """Create the database if needed and register the central repos. Safe to rerun.
+    Refuses (ENOENT) to create the database of a loop that has run before: a new,
+    empty one would split its state."""
     loop = cfg.repo_path("loop")
     if not os.path.exists(os.path.join(loop, ".git")):
         raise msm.MSMError(msm.ENOENT, f"no loop repo at {loop}; run 10km from a loop "
                                        "directory, or set LOOP_ROOT")
+    if not os.path.exists(cfg.db) and not never_ran(cfg):
+        raise msm.MSMError(msm.ENOENT, has_run_message(cfg))
     report = {}
     with msm.transaction(cfg.db, create=True) as m:
         if m.one("SELECT name FROM sqlite_master WHERE name = 'loop'"):
@@ -89,7 +111,15 @@ def run(cfg):
         else:
             m.init()
             report["database"] = "created"
-    hooks = os.path.join(loop, "hooks")
+    report.update(register(cfg))
+    return report
+
+
+def register(cfg):
+    """Record each central repo's branch (tenkm.defaultBranch) and install the loop's
+    hooks, where not already set; the database isn't opened. {repo: main branch}."""
+    hooks = os.path.join(cfg.repo_path("loop"), "hooks")
+    report = {}
     for repo in cfg.repos():
         path = cfg.repo_path(repo)
         if not gitutil.ok(path, "config", "--get", "tenkm.defaultBranch"):

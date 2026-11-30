@@ -14,9 +14,19 @@ checkout it runs from (yours, or your fork's):
   `local/main` into the loop's branch in an operator session; `prompts/session.md`
   says how, and agents never push to either. From a shallow source, updates come
   from `origin`, after `git fetch --unshallow origin` once.
-- `host.env` gets the preset's agent commands (`claude`, `kiro`, `codex`), or none.
-  It also sets up your shell when you source it (`. <dir>/host.env`): `LOOP_ROOT`,
-  unless set, and the loop's `central/loop/bin` on `PATH`.
+- `central/loop/loop.env`, the loop's own settings, is 10km's template, with no gates
+  yet (both tiers set empty), committed on the loop's branch (see
+  [Settings](#settings)).
+- `.10km/config.json`, your settings, gets the preset's agent commands (`--agent`:
+  `claude`, `kiro`, `codex`, `pi`, `hermes`), or none, and `AGENT_PATH`, the `PATH`
+  agents start with: the loop's `central/loop/bin` (so agents find its `msm`, `10km`
+  and `gate`), then the directory of the Python running `10km create` if the
+  `python3` on its `PATH` is another one, then the `PATH` it ran with. Run it from
+  the shell your agent harness and tools work in.
+- `host.env` is for your shell only: `. <dir>/host.env` sets `LOOP_ROOT`, unless set,
+  and puts the loop's `central/loop/bin` on `PATH`, and the directory of the Python
+  that ran `10km create` if the `python3` on `PATH` is another one. 10km never reads
+  it.
 - The database is created, so `10km status` and `10km doctor` work before kickoff.
 
 ## Kickoff
@@ -33,42 +43,128 @@ config. It commits to main and leaves the loop stopped; when the agent exits,
 To add a repo later, clone it into `central/`, set its `tenkm.defaultBranch` and
 author with `git config`, and run `10km init`.
 
-## Configuration
+## Settings
 
-Settings are in `config.env` in the central loop worktree, sourced as shell. Repos and
-their settings (branch, author, remotes) are not: they are the git repos in `central/`,
-configured with `git config`. An environment variable of the same name overrides a
-setting. Change them in a session's loop worktree: they take effect once a Curator has
-merged them into main; or at once with `10km config set` (below). The ones operators usually set:
+Repos and their settings (branch, author, remotes) are the git repos in `central/`,
+configured with `git config`. Every other setting has one home:
+
+| File | Holds | Changed by |
+|---|---|---|
+| `defaults.env`, in 10km's code | 10km's defaults, for every 10km setting, as `KEY=value` lines | 10km's updates only |
+| `central/loop/loop.env`, in the loop repo | the loop's own settings: `WORKER_GATES`, `VALIDATION_GATES`, `GATE_WAIT`, and the setup the project needs (variables its gates and agents use, such as a tool's location, and additions to `PATH`), sourced as shell into agents' environment at their launch | agents and you, in a session (or kickoff); applies once a Curator merges it |
+| `<root>/.10km/config.json` | the 10km settings you set: time-outs, limits, audit schedule, history, `NOTIFY_CMD`, `LAUNCHER`, `BUDGET_TOTAL`, `PROJECT_NAME`, the agent commands, `AGENT_PATH` | you, with `10km config set` or `10km doctor --fix` (agents' sessions are refused) |
+
+A change applies from the next launch of anything: an agent, a Dispatcher pass, a
+`10km` command or a gate, even under a running `run-loop` or `10km mcp`. Running
+agents keep the environment they were launched with (below), and so their gates;
+the `10km` commands they run read the current settings.
+
+10km's own processes (each Dispatcher pass, `msm`, `gate`, `10km` commands, `10km
+mcp`) read the settings from the files when they start: `config.json` over
+`defaults.env`. The environment sets no setting: a `BUDGET_TOTAL` or `LOOP_AGENT`
+you export is ignored (use `10km config set`). It says only which loop it is:
+`LOOP_ROOT`, and where its state is: `MSM_DB`, `MSM_LOG` and `USAGE_LOG`, which keep
+their defaults (`.10km/loop.db`, with `actions.log` and `usage.jsonl` next to it)
+unless the environment sets them. 10km reads no setting from `loop.env`: it is
+sourced only when an agent is launched, to build its environment, and its gates
+reach `gate` only that way. `loop.env` holds no other 10km setting: `10km doctor`
+warns, because there it would do nothing but reach agents' environment. `host.env`
+is only your shell's convenience.
+
+`loop.env` is sourced as shell (`bash`, with `set -a`): quote values with spaces or
+several lines (`WORKER_GATES="make test"`), as the template does. Put only variable
+assignments in it (`NAME="value"`, `$OTHER` allowed, `PATH="/opt/tool/bin:$PATH"` to
+add to `PATH`), no commands or command substitutions (`$(...)`): it is sourced at
+every launch, and on a time-out 10km stops only the shell it started, not commands
+that shell started. Set each gate tier, empty for none: a tier `loop.env` doesn't
+set is unset in agents' environment, and `gate` then fails closed (exit 2, saying
+so) rather than pass with no gates. If `loop.env` fails, or takes over 10 seconds,
+that is a configuration error (the Dispatcher's log; stderr for an operator
+session's launch; `10km doctor`): the agent is launched without it, so its gates
+are unset and fail closed.
+
+### What agents get
+
+Every agent 10km launches (the Dispatcher's, `launch-test`'s, kickoff's and operator
+sessions') gets an environment built at its launch, each step overriding the last:
+
+1. the environment of the command that launches it (for the Dispatcher's agents,
+   whatever started `run-loop` or `10km dispatch`), without `WORKER_GATES`,
+   `VALIDATION_GATES` and `GATE_WAIT`: the gates come only from `loop.env`, so an
+   exported gate never reaches an agent;
+2. `PATH` = `AGENT_PATH`, if it is set;
+3. everything `loop.env` sets or changes, sourced with that `PATH`: its gates, its
+   project variables, and `PATH` if it adds to it;
+4. for the Dispatcher's agents, what `10km config show` prints: every 10km setting
+   at its effective value (`BACKLOG_SIZE`, `BUDGET_TOTAL`, ..., each role's time-out
+   as the Dispatcher applies it), so prompts read any of them as `$NAME`, except
+   commands, which may hold secrets (`NOTIFY_CMD`, `LAUNCHER` and the agent commands,
+   `*_AGENT`), and `AGENT_PATH` (step 2). Operator and kickoff sessions don't get
+   these: they read and change settings with `10km config`;
+5. the session's variables: `LOOP_SESSION`, `SESSION`, `LOOP_ROOT`, `MSM_DB`,
+   `MSM_LOG`, `USAGE_LOG`, `PROMPT_FILE`, `FIRST_MESSAGE`, `ONE_SHOT`, as the role
+   needs (for `launch-test`'s agent, `LOOP_ROOT` and the state paths are in its
+   temporary directory).
+
+Nothing is put in front of `PATH` after that: agents find the loop's `msm`, `10km`,
+`gate` and `curate-*` through `AGENT_PATH` (which `10km create` starts with the loop's
+`central/loop/bin`) or `loop.env`. The settings of step 4 are copies for the agent's
+prompts: 10km and `msm` don't read them, and a `10km` command an agent runs reads
+the current files. The gates and notification commands an agent runs get its
+environment, so `gate` runs the gates it was launched with. To give agents a tool,
+add its directory to `AGENT_PATH`, or to `PATH` in `loop.env`. The Dispatcher's own
+notification commands, and your `10km notify`'s, run in that process's environment,
+without `loop.env`. `10km start` passes `run-loop` your whole environment; run it,
+and `10km dispatch`, from your own shell: in a session (`LOOP_SESSION` set) both
+refuse, as `run-loop` and the Dispatcher act for you, not for a session. 10km runs
+agent commands, gates and notification commands with the `bash` on its own process's
+`PATH`, else `/bin/bash`, as `AGENT_PATH` may not hold bash; for `gate` and an
+agent's `notify`, which run in the agent's environment, that `PATH` is the agent's.
+A gate or notification command that can't be started fails. 10km runs its own
+commands (`run-loop` from `10km start`, each Dispatcher pass) with the Python it
+runs on, not the `python3` on `PATH`.
+
+Environment variables 10km itself doesn't set (credentials, `AWS_PROFILE`, a proxy)
+reach agents and gates only from the environment of whatever starts them: for the
+Dispatcher's agents, the shell or service that runs `10km start` (or `run-loop`, or
+`10km dispatch` from cron). 10km doesn't read `host.env`, so export them there and
+source it before `10km start`, or set them in that service's environment. Keep keys
+out of `loop.env`: it is in the loop repo, and agents read it.
+
+### Common settings
+
+`10km config list` shows every 10km setting with its value and where it comes from;
+`defaults.env` describes each, `loop.env`'s template the gates. The ones operators usually set:
 
 | Setting | Meaning |
 |---|---|
-| `WORKER_GATES` | Commands Workers run (`gate worker`) before done; one per line, or `repo: command`. |
-| `VALIDATION_GATES` | Commands the Curator runs (`gate validation`); same format. |
-| `NOTIFY_CMD` | Notification commands, one per line, run with `TENKM_PRIORITY`, `TENKM_TITLE`, `TENKM_BODY` and `TENKM_PROJECT` set. Empty: append to `NOTIFICATIONS.md` in the central loop worktree. |
-
-Settings for this host, rather than for the loop (agent commands, tool locations, gate inputs, `PATH`), go in `<root>/host.env`, outside the repos. It is sourced before `config.env`, so its values win over `config.env`'s, and what it sets is exported to agents, gates and the commands they run. Write each setting as `X="${X-value}"` so the environment can still override it. Agents don't change it, and don't put keys in it: agents can read it.
-
-| Setting (`host.env`) | Meaning |
-|---|---|
+| `WORKER_GATES` | (`loop.env`) Commands Workers run (`gate worker`) before done; one per line, or `repo: command`. Empty: no gates; unset: `gate` fails closed. |
+| `VALIDATION_GATES` | (`loop.env`) Commands the Curator runs (`gate validation`); same format. |
+| `NOTIFY_CMD` | Notification commands, one per line, run with `TENKM_PRIORITY`, `TENKM_TITLE`, `TENKM_BODY` and `TENKM_PROJECT` set, in the environment of whoever notifies (an agent's, yours, the Dispatcher's). A notification with a key (the Dispatcher's) is sent once: a retry goes only through the commands that failed. Empty: append to `NOTIFICATIONS.md` in the central loop worktree. |
 | `LOOP_AGENT` | Agent command for every role, run with `SESSION`, `PROMPT_FILE` and `FIRST_MESSAGE` set. |
 | `PLANNER_AGENT`, `WORKER_AGENT`, `CURATOR_AGENT`, `AUDITOR_AGENT` | Per-role overrides of `LOOP_AGENT`, e.g. to choose a model. |
 | `OPERATOR_AGENT` | The operator's agent, for kickoff and operator sessions; run with `FIRST_MESSAGE` and, for one-shot instructions, `ONE_SHOT=1`. It doesn't fall back to `LOOP_AGENT`. |
+| `AGENT_PATH` | The `PATH` every agent starts with, whatever shell started `run-loop` or the command: the loop's `central/loop/bin` first, then where the harness and tools are. `10km create` sets it; change it when tools move. Unset: agents get the `PATH` of whatever started them. `10km doctor` warns when it is unset or doesn't find the loop's own `msm` and `10km` first; `10km doctor --fix` sets a missing one as `10km create` does, from the `PATH` you run it with. |
+| `PROJECT_NAME` | The name in notifications (`TENKM_PROJECT`) and `10km status`. Empty: the first project repo. |
 
 [tenkm/presets.py](../tenkm/presets.py) has commands for Claude Code, kiro-cli, codex, pi and Hermes. There is no default: with no command set, launches fail and `10km doctor` says so. Usage figures (`10km metrics`) come only from harnesses that print them: Claude Code with `--output-format json`, kiro-cli with `--output-format stream-json`.
 
-### Changing settings at once: `10km config`
+### `10km config`
 
-`10km config` reads and changes settings without a session or a merge: it keeps your settings in `<root>/.10km/config.json`, outside the repos, so a change applies to the next command and Dispatcher pass, whether the loop runs or is stopped.
+`10km config` reads every setting and changes yours without a session or a merge:
+your settings are in `<root>/.10km/config.json`, outside the repos, so a change
+applies to whatever is launched next (a command, a Dispatcher pass, an agent),
+whether the loop runs or is stopped; running agents keep the values they started with.
 
 ```sh
 10km config get budget.total        # the effective value and where it comes from
 10km config set budget.total 120    # write it to .10km/config.json
-10km config unset budget.total      # remove it from config.json
-10km config list                    # every setting `set` accepts, as `get` shows it
+10km config unset budget.total      # remove it from config.json: back to its default
+10km config list                    # every setting, as `get` shows it
+10km config show                    # the settings agents get, NAME=value, for a shell
 ```
 
-A key is a setting's name (`BUDGET_TOTAL`) or its dotted lower-case form (`budget.total`, dots for underscores). Precedence, highest first: the environment, `config.json`, `host.env`, `config.env`. `set` accepts the settings `config.env` sets, the per-role time-outs and `BUDGET_TOTAL`; it refuses the state paths (`MSM_DB`, `MSM_LOG`, `USAGE_LOG`), the agent commands (they go in `host.env`) and unknown keys. `get` and `list` show each value with its source: `environment`, `config.json`, `host.env` or `config.env`, with the file's path. Writes are atomic (a temporary file renamed over `config.json`), and the file is mode 0600: it is yours, and may hold `NOTIFY_CMD`'s webhook. Every `10km` command and Dispatcher pass started after a change reads it, including those a running `run-loop` or `10km mcp` starts; `msm` reads no settings files. `config.json`'s settings are exported to agents' environment only where they override one `host.env` sets (what `host.env` sets is exported at its effective value, and marked in `LOOP_EXPORTED` so that child processes read the files again rather than take it for the environment's). `set` and `unset` are yours: from an agent's session (`LOOP_SESSION` naming a non-operator session) they are refused; `get` and `list` work for anyone. Settings in `config.json` that `set` wouldn't accept (put there by hand) are ignored and reported; `unset` removes them. A `config.json` that can't be read is ignored and reported (`10km doctor`, the Dispatcher's log), and `set` refuses to replace it until you fix or remove it.
+A key is a setting's name (`BUDGET_TOTAL`) or its dotted lower-case form (`budget.total`, dots for underscores). `get` and `list` show each value with its source, `config.json` or `defaults.env`, with the file's path; they work for anyone (operator sessions read settings with them). For a gate setting, `get` says it is in `loop.env`, and for a state path that it comes from the environment: 10km reads neither as a setting. `show`, also open to anyone, prints what the Dispatcher's agents get in their environment ([What agents get](#what-agents-get), step 4), one setting per line, as `NAME=value` at its effective value (time-outs and `MAX_TASKS_PER_CYCLE` as the Dispatcher applies them), shell-quoted and without its source, so `eval "$(10km config show)"`, or sourcing its output saved to a file, sets exactly those values, values over several lines included. It leaves out commands, which may hold secrets (`NOTIFY_CMD`, `LAUNCHER`, every `*_AGENT`), and `AGENT_PATH`: `list` shows those. `set` and `unset` are yours: from an agent's session (`LOOP_SESSION` naming a non-operator session) they are refused. That is a check of the session, as msm checks its callers, not a security boundary: an agent running as your user can write the file. `set` refuses the loop's own settings (change `loop.env` in a session), the state paths and unknown keys. Writes are atomic (a temporary file renamed over `config.json`), and the file is mode 0600: it is yours, and may hold `NOTIFY_CMD`'s webhook. `msm` reads one setting, `MAX_TASKS_PER_CYCLE`, from the files as `10km` does (from the loop `LOOP_ROOT` names), and warns on stderr, using the default, when `config.json` can't be read. Settings in `config.json` that `set` wouldn't accept (put there by hand) are ignored and reported; `unset` or `10km doctor --fix` removes them. A `config.json` that can't be read is ignored and reported (`10km doctor`, the Dispatcher's log), and `set` refuses to replace it until you fix or remove it.
 
 ### Budget
 
@@ -77,11 +173,11 @@ A key is a setting's name (`BUDGET_TOTAL`) or its dotted lower-case form (`budge
 Each Dispatcher pass checks it:
 
 - At 90% of the budget, it raises a high escalation to you, `ESCn: Budget nearly reached: 108 of 120 credits spent (90%)`, once for each budget total: resolving it doesn't bring it back, and raising the total allows one at the new total's 90%.
-- At the budget, it stops the loop (reason `budget reached: ...`; a loop already stopped keeps its reason, with the budget added), raises a blocking escalation to you, `ESCn: Budget reached: 123.4 of 120 credits spent`, unless one is open or one was raised with the current stop, and notifies you (critical) once for it.
+- At the budget, it stops the loop (reason `budget reached: ...`; a loop already stopped keeps its first reason), raises a blocking escalation to you, `ESCn: Budget reached: 123.4 of 120 credits spent`, unless one is open, and notifies you (critical) once for it. This happens whether or not the loop is stopped, and `10km resume` is refused while the escalation is open.
 
 Only escalations the Dispatcher raised (no `assigner_session`) count. If the check itself fails, the pass goes on and the Dispatcher notifies you once.
 
-To go on, raise or remove the budget, resolve the escalation and resume:
+To go on, raise or remove the budget first, then resolve the escalation and resume (resolving it while spend still reaches the budget only brings a new one):
 
 ```sh
 10km config set budget.total 200    # or: 10km config unset budget.total
@@ -89,9 +185,9 @@ msm issue update <id> '{"status": "resolved", "resolution": "Budget raised to 20
 10km resume
 ```
 
-Raising the budget and resolving the escalation can come in either order. `10km resume` is refused while the escalation is open. If the budget is still reached when you resume, the next pass stops the loop again, with a new escalation. A `BUDGET_TOTAL` that isn't a number above 0 isn't checked: the Dispatcher notifies you once, and `10km status` says so. `10km status` shows the budget when one is set: `Budget: 108 of 120 credits spent (90%)`.
+`10km resume` is refused while the escalation is open. If you resolve it before raising the budget, the next pass raises a new one; if you resume between the two, the next pass stops the loop again, with a new escalation. A `BUDGET_TOTAL` that isn't a number above 0 isn't checked: the Dispatcher notifies you once, and `10km status` says so. `10km status` shows the budget when one is set: `Budget: 108 of 120 credits spent (90%)`.
 
-Also in `config.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `GATE_WAIT` (how long `gate` waits before exiting 3; keep it under the agent's tool-call limit), `LAUNCHER`, `PROJECT_NAME`, `MSM_DB`, `MSM_LOG`, `USAGE_LOG`, `HISTORY_LOGS`, `HISTORY_LOG_MAX` and `BUDGET_TOTAL`. Each is described in the file.
+The other settings, each described in `defaults.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `LAUNCHER`, `HISTORY_LOGS`, `HISTORY_LOG_MAX` and `BUDGET_TOTAL` (`10km config set`); `GATE_WAIT` (how long `gate` waits before exiting 3, default 540; keep it under the agent's tool-call limit; `loop.env`); `MSM_DB`, `MSM_LOG` and `USAGE_LOG` (where the state is, not settings: the environment).
 
 ## Interacting with a loop
 
@@ -170,7 +266,7 @@ Search first (`msm issue list '{"status": "open"}'`) and update a similar item i
 msm loop get                # stopped or not, the reason, phase and cycle
 ```
 
-Without `--now`, running agents finish their work; with it, they and their gate runs are stopped and their sessions expired (operator sessions are left alone). After `pause` the Dispatcher still runs, so it expires timed-out sessions and records usage; after `stop` nothing does until `10km start`. `run-loop` logs to `<root>/.10km/run-loop.log`; only one runs per loop. In the container `run-loop` is the main process, so `10km stop` ends the container: use `pause` there.
+Without `--now`, running agents finish their work: msm accepts their changes (a Planner's cycle, a Curator's pass, tasks, issues, audits, marking their sessions done) and moves the phase as usual, but the Dispatcher launches no new agent until you resume, then the next phase's; with it, they and their gate runs are stopped and their sessions expired (operator sessions are left alone). After `pause` the Dispatcher still runs, so it expires timed-out sessions and records usage; after `stop` nothing does until `10km start`. `run-loop` logs to `<root>/.10km/run-loop.log`; only one runs per loop. In the container `run-loop` is the main process, so `10km stop` ends the container: use `pause` there.
 
 `run-loop` is optional: anything that runs `10km dispatch` every `DISPATCH_INTERVAL` seconds will do, such as cron (`* * * * * LOOP_ROOT=<root> <root>/central/loop/bin/dispatch >> <root>/.10km/dispatch.log 2>&1`), a systemd timer or launchd. Then use `pause` and `resume`, and start or stop the scheduler yourself. `10km status` shows the last Dispatcher pass, and flags it OVERDUE when passes stop coming while the loop runs.
 
@@ -180,7 +276,7 @@ Without `--now`, running agents finish their work; with it, they and their gate 
 
 An operator session is a session like an agent's: its own directory, `<root>/operator-<username>-<suffix>/`, with a worktree of every repo on a branch of the same name. Changes made there reach main the way agents' work does: when the session is marked done, the next Dispatcher pass launches a Curator, whatever the phase, which merges and validates it. Operator sessions never time out. The Curator escalates rather than drop operator work.
 
-Use a session to change goals, the plan, prompts, `config.env`, `docs/requirements.md` or code. Don't edit or commit in `central/`: those worktrees belong to the Curator.
+Use a session to change goals, the plan, prompts, `loop.env`, `docs/requirements.md` or code. Don't edit or commit in `central/`: those worktrees belong to the Curator.
 
 There are three kinds:
 
@@ -250,19 +346,35 @@ After kickoff, a configuration change, or when agents fail to start. None of the
 creates a session or writes to the database.
 
 ```sh
-10km doctor                    # tools, repos, database, config, agents, gates: ok or FAIL
+10km doctor                    # tools, repos, database, settings, agents, gates: ok or FAIL
+10km doctor --fix              # first fix what it safely can, and say what it did
 10km launch-test [role]        # launch a role's agent with a trivial prompt (default: worker)
-10km gate worker|validation    # run a tier's gates in the central worktrees
 ```
 
-`doctor` only looks commands up, running no agent or gate; it exits 1 if a check fails.
+`doctor` only looks commands up, on the `PATH` agents get, running no agent or gate;
+it exits 1 if a check fails. A `warn` doesn't fail: it warns without `AGENT_PATH`, when
+the `PATH` agents get doesn't find the loop's own `msm` and `10km` (in
+`central/loop/bin`), when `loop.env` sets 10km settings or session variables (10km
+doesn't read them there; they only reach agents), when it doesn't set a gate tier
+(`gate` then fails closed), and when `config.json` holds ones `set` doesn't accept
+(ignored); a `config.json` that can't be read, or a `loop.env` that can't be
+sourced, fails. It looks up the gates `loop.env` sets. `doctor --fix` (yours: refused from an agent's session) fixes, then
+checks: it sets a missing `AGENT_PATH` as `10km create` does (the loop's
+`central/loop/bin`, then the `PATH` you run it with), removes from `config.json` what
+`set` doesn't accept, and records missing branch settings and hooks, as `10km init`
+does. It creates a missing database only for a loop that has never run; for one that
+has, it says so (`check MSM_DB`) and leaves it to you, since a new, empty database
+would split the loop's state. `10km init`, kickoff and `10km start` refuse the same way, and `10km
+doctor` reports it as `missing, but this loop has run before: check MSM_DB`. It lists each fix (`fix  ...`, or
+`fix  nothing to fix`); the rest (a broken `config.json`, settings in `loop.env`, a
+missing agent) is yours to fix.
 `launch-test` starts a real agent through `LAUNCHER`, as the Dispatcher would, in a
-temporary directory (kept) with its own `LOOP_ROOT` and `MSM_DB`, and prints the
-exit code, time and log (`--timeout SECONDS`, default 600). `10km gate` waits until
-the gates finish and keeps its logs in `<root>/.10km/evidence/operator/`; such a
-run never counts as a session's gate. Each finished gate run adds a line to
-`gates.jsonl` in its evidence directory (session, repo, command, exit status, start,
-end and seconds), which the Auditor reads.
+temporary directory (kept) with its own `LOOP_ROOT`, `MSM_DB`, `MSM_LOG` and
+`USAGE_LOG`, and prints the exit code, time and log (`--timeout SECONDS`, default
+600). To try the gates, run their commands yourself in the repos' worktrees, with
+the setup `loop.env` gives them; agents run them with `gate`. Each finished gate
+run adds a line to `gates.jsonl` in `<root>/.10km/evidence/` (session, repo,
+command, exit status, start, end and seconds), which the Auditor reads.
 
 ### Over MCP
 
@@ -270,8 +382,8 @@ end and seconds), which the Auditor reads.
 stdout, for mtv's console or any MCP-capable agent. The requirements are in
 [requirements-mcp.md](requirements-mcp.md).
 
-**Running it.** It finds its loop from where it is installed and reads host.env and
-config.env itself, so a client sets no `PATH` or `LOOP_ROOT` and sources nothing; it
+**Running it.** It finds its loop from where it is installed and reads the loop's
+settings itself, so a client sets no `PATH` or `LOOP_ROOT` and sources nothing; it
 just runs the command, with stdio as the only transport:
 
 | Loop | Command |
@@ -310,7 +422,9 @@ container, has its tools. With `LOOP_SESSION` unset the caller is the operator; 
 it set, the server acts as that session: the same read tools, and write tools that
 run msm as that session under msm's own rules (an expired session can change
 nothing, and an agent can't change a stopped loop, so it can't resume it). An MCP
-client acting for the operator should start the server with `LOOP_SESSION` unset.
+client acting for the operator should start the server with `LOOP_SESSION` unset;
+with it set, `loop.start` and `loop.dispatch` are refused, as `10km start` and
+`10km dispatch` are in a session.
 With `--read-only`, the write tools are not listed and calling one is an unknown
 tool (-32602), so nothing can change the loop; `sessions.terminal_read` and the other
 reads still work.
@@ -414,7 +528,7 @@ reads are there: `sessions.get`, `sessions.worktrees`, `sessions.log` and
 
 `10km metrics [--cycle N] [--json]` lists every session the loop still knows of, by cycle and role: its task and outcome, start and duration, commits on main (by `Loop-Session:` trailer) and harness usage (agent time, turns, tokens, cost or credits); then totals per cycle and role. Sessions are closed once curated, not deleted: each keeps its row, with its start and end times and its cost and credits, as the loop's history. The Worker's task, the action log and usage records add outcomes and per-run figures. `--json` gives the same data for agents.
 
-Each session directory holds the agent's `agent.log` and its `prompt.txt` until the session is closed; with `HISTORY_LOGS=on` in `config.env`, closing keeps `agent.log` in the session's record (its last `HISTORY_LOG_MAX` bytes, default 16,384, after a `...` line when cut), for `sessions.log`; a kiro-cli log keeps only its closing summary (the `runFinished` event, its text cut to fit), after the log's non-JSON lines (warnings and errors) when the run didn't succeed, or its end as above if the run never finished. A closed kiro session's summary in `sessions.log` has no credits, time or turns; its credits are on its record. `msm session remove <name>` deletes a closed session's record (the operator only). Usage outlives it in `usage.jsonl` next to the database (`USAGE_LOG`): one JSON line per agent run, with its session, role, cycle and harness, and the figures its harness reports: Claude Code with `--output-format json` (as in the default `LOOP_AGENT`), kiro-cli with `--output-format stream-json` (credits, time, and turns counted from its `turn_end` events). The figures are read from the last 1 MiB of `agent.log`: kiro-cli 3's credits are its own session total, but a run whose log is longer may have its turns and time (and kiro-cli 2's credits) undercounted.
+Each session directory holds the agent's `agent.log` and its `prompt.txt` until the session is closed; with `HISTORY_LOGS=on` (`10km config set history.logs on`), closing keeps `agent.log` in the session's record (its last `HISTORY_LOG_MAX` bytes, default 16,384, after a `...` line when cut), for `sessions.log`; a kiro-cli log keeps only its closing summary (the `runFinished` event, its text cut to fit), after the log's non-JSON lines (warnings and errors) when the run didn't succeed, or its end as above if the run never finished. A closed kiro session's summary in `sessions.log` has no credits, time or turns; its credits are on its record. `msm session remove <name>` deletes a closed session's record (the operator only). Usage outlives it in `usage.jsonl` next to the database (`USAGE_LOG`): one JSON line per agent run, with its session, role, cycle and harness, and the figures its harness reports: Claude Code with `--output-format json` (as in the default `LOOP_AGENT`), kiro-cli with `--output-format stream-json` (credits, time, and turns counted from its `turn_end` events). The figures are read from the last 1 MiB of `agent.log`: kiro-cli 3's credits are its own session total, but a run whose log is longer may have its turns and time (and kiro-cli 2's credits) undercounted.
 
 ## Recovering from a stop
 
@@ -434,3 +548,32 @@ To resume (see [Interacting with a loop](#interacting-with-a-loop)):
 2. `msm loop resume`. msm refuses it while a blocking operator escalation is still open; answered ones don't count.
 
 The next Curator merges any operator sessions, then the loop carries on from its phase, and the roles that raised the escalations act on your answers.
+
+## Troubleshooting
+
+**`command not found` in an agent's log** (`<session>/agent.log`, e.g. `kiro-cli:
+command not found`), while the command works in your shell: the agent's `PATH` lacks
+it. Agents start with `AGENT_PATH`, which `loop.env` may add to (see [What agents
+get](#what-agents-get)); a `PATH` set in `host.env` doesn't reach them. Find the
+command with `command -v kiro-cli` in your shell and add its directory to
+`AGENT_PATH` (`10km config get AGENT_PATH`, then `10km config set AGENT_PATH
+<path>`, keeping the loop's `central/loop/bin` first). Without `AGENT_PATH`, agents get the
+`PATH` of whatever started `run-loop`, which differs between a login shell, a
+non-interactive `ssh` command and cron; `10km doctor` warns, and `10km doctor --fix`,
+run from the shell your tools work in, sets it. Check with `10km doctor` and `10km
+launch-test`. A change applies to agents launched after it, including by the next
+pass of a running `run-loop`; agents already running keep their `PATH`.
+
+**An agent runs another 10km's `msm`** (or finds none): `AGENT_PATH` doesn't start
+with the loop's `central/loop/bin`; `10km doctor` warns. Put it first.
+
+**A gate or agent needs a tool's setting** (`JAVA_HOME`, a licence server, a tool's
+directory on `PATH`): put it in `loop.env` in a session; once merged, every agent
+launched after it, and the gates it runs, get it.
+
+**An old `python3` on `PATH`**: 10km runs its own commands with the Python it was
+started with, so start it with a new one (`/path/to/python3 central/loop/bin/10km
+start`, or source `host.env`, which puts the one that created the loop on `PATH`).
+Agents run `10km` and `msm` with the `python3` on their `PATH`: put a new one's
+directory in `AGENT_PATH` right after the loop's `central/loop/bin` (`10km create`
+does, when the `python3` on its `PATH` isn't the one running it).

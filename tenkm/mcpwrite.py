@@ -363,11 +363,13 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
          "Start the loop: runs `10km start` detached (its own session, stdio closed), which "
          "starts run-loop unless one runs, so it outlives this server, and starts or resumes "
          "the loop; returns once it has started. Not available in a container, where run-loop "
-         "is the main process. loop.stop stops the loop again."),
+         "is the main process. Refused when this server runs in a session (LOOP_SESSION set). "
+         "loop.stop stops the loop again."),
         ("loop.dispatch", _obj(), lambda a: run(["10km", "dispatch"]),
          "Run one Dispatcher pass now: runs `10km dispatch`, which may start agents, time out "
          "or expire sessions and advance the loop's phase, as the scheduled pass would. What "
-         "it starts or expires isn't undone."),
+         "it starts or expires isn't undone. Refused when this server runs in a session "
+         "(LOOP_SESSION set)."),
         ("sessions.start_one_shot", _obj({"user": S, "message": S}, ("user", "message")),
          start_one_shot,
          "Start a one-shot operator session: runs `10km session start <user> --detach -- "

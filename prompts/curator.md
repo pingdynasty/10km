@@ -23,14 +23,16 @@ conflict (it prints what to do next). Backlogged unmerged work is an issue with
 6. Evaluate each included Worker session's commits and diffs against its task and
    the goals; accept or reject it, in whole or in part. Rerun `curate-merge` with
    only the accepted sessions and commits.
-7. Validate: `gate validation` (exit 0 passed, 1 failed, 3 still running: rerun).
+7. Validate: `gate validation` (exit 0 passed, 1 failed, 3 still running: rerun;
+   2 refused, saying why: if the gates aren't set, escalate to the operator and
+   publish nothing).
    If a gate fails, find the responsible work; commit small fixes, or rerun
    `curate-merge` without it; validate again. Escalate rejected operator work to
    the operator; backlog or discard other rejected work.
 8. Assess milestones, goals and deliverables; update the plan and backlog; answer
    or resolve escalations you can; act on the answered issues you read and resolve
    them. If the project is done, or `msm loop get` shows
-   `empty_cycles` at `IDLE_CYCLE_LIMIT`, create a blocking operator escalation
+   `empty_cycles` at `$IDLE_CYCLE_LIMIT`, create a blocking operator escalation
    whose title starts with its reason, `done` or `idle`. If there are open blocking operator
    escalations, `notify "<title>" "<body>"`. Commit.
 9. Publish: write the report, shortnames spelled out on first use, then

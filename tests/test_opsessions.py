@@ -6,6 +6,7 @@ OPERATOR_AGENT permission flags (M79).
 """
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -69,7 +70,50 @@ class OneShotCase(CurateScriptCase):
             return [json.loads(line) for line in f]
 
 
+class TestNoBashOnAgentPath(OneShotCase):
+    """R384: every launcher runs the agent command with the bash 10km's own PATH
+    finds, so an AGENT_PATH without bash still launches agents (whose commands here
+    are builtins: nothing else is on their PATH)."""
+
+    def setUp(self):
+        super().setUp()
+        self.empty = os.path.join(self.tmp, "no-bash")
+        os.makedirs(self.empty)
+        self.loop.set(AGENT_PATH=self.empty)
+
+    def ran(self, path):
+        self.assertTrue(wait_for(lambda: testenv.read(path) == "ran"), path)
+
+    def test_the_dispatchers_agents(self):  # the process launcher
+        self.loop.start()
+        self.dispatch(LOOP_AGENT="printf ran > ran.txt")
+        [planner] = self.loop.sessions("planner")
+        self.ran(os.path.join(planner["working_directory"], "ran.txt"))
+
+    def test_kickoff_and_a_session_in_the_terminal(self):  # run_operator_agent
+        out = os.path.join(self.tmp, "kickoff")
+        self.assertExit(self.loop.run("10km", "kickoff", env={
+            "OPERATOR_AGENT": f"printf ran > {shlex.quote(out)}"}), 0)
+        self.ran(out)
+        p = self.loop.run("10km", "session", "start", "ann", "--", "go",
+                          env={"OPERATOR_AGENT": "printf ran > ../ran.out"})
+        self.assertExit(p, 0)
+        [s] = self.loop.sessions("operator")
+        self.ran(os.path.join(s["working_directory"], "ran.out"))
+
+    def test_one_shot_and_interactive_sessions(self):  # agentexit.py, termhost.py
+        p = self.loop.run("10km", "session", "start", "ann", "--detach", "--", "go",
+                          env={"OPERATOR_AGENT": "printf ran > ../ran.out"})
+        self.assertExit(p, 0)
+        self.ran(os.path.join(self.loop.root, p.stdout.strip(), "ran.out"))
+        p = self.loop.run("10km", "session", "start", "bob", "--terminal",
+                          env={"OPERATOR_AGENT": "printf ran > ../ran.out"})
+        self.assertExit(p, 0)
+        self.ran(os.path.join(self.loop.root, p.stdout.strip(), "ran.out"))
+
+
 class TestDetach(OneShotCase):
+    @testenv.slow
     def test_returns_at_once_with_handle_log_and_usage(self):  # M86 M77 M88 M85
         # The agent waits for the release file: the command must return while it
         # still runs, without a wall-clock bound a loaded host could break.
@@ -104,6 +148,7 @@ class TestDetach(OneShotCase):
         self.assertEqual(self.record(name)["kind"], "one_shot")
         self.assertEqual(line["total_cost_usd"], 0.25)  # from agent.log, as for any role
 
+    @testenv.slow
     def test_agent_environment_and_directory(self):  # M86 M77
         agent = ('printf "%s|%s|%s|%s" "${ONE_SHOT-}" "$LOOP_SESSION" "$PWD" "$FIRST_MESSAGE" '
                  '> ../env.out')
@@ -116,6 +161,19 @@ class TestDetach(OneShotCase):
                          os.path.realpath(self.loop.worktree(name, "loop")))
         self.assertTrue(first.endswith("The operator's instructions: go"))
 
+    @testenv.slow
+    def test_agent_path_is_the_operator_agents_path(self):  # R384
+        tools = testenv.pinned_tools(self)
+        pinned = tools + os.pathsep + os.environ["PATH"]
+        agent = 'pinned-tool > ../tool.out; printf %s "$PATH" > ../path.out'
+        name = self.started("go", OPERATOR_AGENT=agent, AGENT_PATH=pinned)
+        out = os.path.join(self.loop.root, name, "path.out")
+        self.assertTrue(wait_for(lambda: testenv.read(out)))
+        self.assertEqual(testenv.read(out), pinned)  # nothing in front
+        self.assertEqual(testenv.read(os.path.join(self.loop.root, name, "tool.out")),
+                         "pinned\n")
+
+    @testenv.slow
     def test_without_a_message_fails_and_creates_nothing(self):  # M87
         for args in ((), ("--detach", "--"), ("--detach", "--", "  ")):
             p = self.loop.run("10km", "session", "start", "ann", *(args or ("--detach",)))
@@ -131,6 +189,7 @@ class TestDetach(OneShotCase):
         self.assertIn("OPERATOR_AGENT", p.stderr)
         self.assertEqual(self.loop.sessions(), [])
 
+    @testenv.slow
     def test_plain_start_works_as_before(self):  # M95 R127
         p = self.loop.run("10km", "session", "start", "ann", "--no-agent")
         self.assertExit(p, 0)
@@ -141,6 +200,7 @@ class TestDetach(OneShotCase):
         self.assertExit(p, 1)
 
 
+@testenv.slow
 class TestDispatcherLeavesItAlone(OneShotCase):
     def test_never_timed_out_stopped_or_counted(self):  # M78
         self.loop.start()
@@ -157,6 +217,7 @@ class TestDispatcherLeavesItAlone(OneShotCase):
         self.assertEqual(self.usage(), [])  # still running: nothing recorded
 
 
+@testenv.slow
 class TestStop(OneShotCase):
     def test_stops_the_agent_and_the_session_stays_active(self):  # M80 M77
         name = self.started("work", FAKE_OPERATOR="hang")
@@ -188,6 +249,7 @@ class TestStop(OneShotCase):
         self.assertIn("no agent to stop", self.loop.ok("10km", "session", "stop", name))
 
 
+@testenv.slow
 class TestCancel(OneShotCase):
     def test_removes_the_session_keeps_its_branches(self):  # M81 M82 M85
         self.loop.start()
@@ -241,6 +303,7 @@ class TestCancel(OneShotCase):
         self.assertIn(name, self.loop.branches("project"))
 
 
+@testenv.slow
 class TestExitCode(OneShotCase):
     """M110: a one-shot agent's exit code in sessions.get, recorded by tenkm/agentexit.py."""
 

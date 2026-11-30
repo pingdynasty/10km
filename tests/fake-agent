@@ -33,9 +33,7 @@ if [ -n "${LAUNCH_TEST-}" ]; then
   esac
 fi
 MSM="$(cd "$(dirname "$0")/../bin" && pwd)/msm"
-config="${LOOP_CONFIG:-$LOOP_ROOT/central/loop/config.env}"
-# shellcheck source=/dev/null
-[ -f "$config" ] && . "$config"
+# Settings as agents read them: from the environment the Dispatcher launched it with.
 repos() {  # the loop repo, then every other git repo in central/
   echo loop
   for d in "$LOOP_ROOT"/central/*/; do

@@ -12,6 +12,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from test_scripts import ScriptCase  # noqa: E402
 
+SLOW = True  # full curation passes through the scripts: in make test-all only
+
 STEPS = ("prepare", "select", "merge", "publish", "cleanup")
 
 
@@ -437,7 +439,7 @@ class TestPublish(CurateScriptCase):
     def test_refuses_a_dirty_central_repo(self):
         """R250."""
         cur, w1, w2 = self.merged()
-        with open(os.path.join(self.loop.repo("loop"), "config.env"), "a") as f:
+        with open(os.path.join(self.loop.repo("loop"), "loop.env"), "a") as f:
             f.write("# local edit\n")
         before = self.main("project")
         self.assertFails(self.step(cur, "publish", "--accepted", w1, "--rejected", w2), 1,
@@ -549,7 +551,7 @@ class TestCleanup(CurateScriptCase):
     def test_warns_about_a_dirty_central_repo(self):
         """R255."""
         cur, planner, w1, w2 = self.published()
-        with open(os.path.join(self.loop.repo("loop"), "config.env"), "a") as f:
+        with open(os.path.join(self.loop.repo("loop"), "loop.env"), "a") as f:
             f.write("# local edit\n")
         out = self.step_ok(cur, "cleanup")
         self.assertEqual(out["warnings"], ["central/loop has uncommitted changes"])
@@ -581,6 +583,23 @@ class TestFullPass(CurateScriptCase):
         self.assertEqual(self.tasks(), {w1: "accepted", w2: "accepted"})
         self.assertEqual((self.central("project", "a.txt"), self.central("project", "b.txt")),
                          ("a", "b"))
+
+    def test_a_pass_runs_to_the_end_while_the_loop_is_stopped(self):
+        """R380, R381: stopped without --now, the Curator finishes its pass."""
+        planner, (w1,) = self.cycle(("a.txt", "a"))
+        cur = self.curator()
+        self.loop.msm("loop", "stop", "stopped by the operator")
+        self.step_ok(cur, "prepare")
+        selected = [s["name"] for s in self.step_ok(cur, "select")]
+        self.step_ok(cur, "merge", *selected)
+        out = self.step_ok(cur, "publish", "--report", "r", "--accepted", w1)
+        self.assertEqual(out["cycle"], 1)
+        self.step_ok(cur, "cleanup")
+        self.loop.done(cur)
+        loop = self.loop.msm("loop", "get")
+        self.assertEqual((loop["stopped"], loop["phase"]), (True, "plan"))
+        self.assertEqual(self.tasks(), {w1: "accepted"})
+        self.assertEqual(self.central("project", "a.txt"), "a")
 
 
 if __name__ == "__main__":

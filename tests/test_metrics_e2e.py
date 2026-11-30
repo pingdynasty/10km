@@ -17,6 +17,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402,F401  (test config, no caller env: tests/testenv.py)
 from test_scenarios import ScenarioCase  # noqa: E402
 
+SLOW = True  # a whole curated loop end to end: in make test-all only
+
 # What tests/fake-agent reports per run with FAKE_USAGE=1.
 FAKE = {"runs": 1, "duration_ms": 1500, "num_turns": 3, "total_cost_usd": 0.25,
         "input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 1000,

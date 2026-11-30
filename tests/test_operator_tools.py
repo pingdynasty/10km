@@ -1,9 +1,10 @@
-"""Operator tools (GOALS DEL5): `10km doctor`, `10km launch-test` and `10km gate`,
-run as subprocesses against a temporary loop (ScriptLoop). R28 (launcher and agent
-commands), R34 (worker and validation gates)."""
+"""Operator tools (GOALS DEL5): `10km doctor` and `10km launch-test`, and agents'
+`gate`, run as subprocesses against a temporary loop (ScriptLoop). R28 (launcher and
+agent commands), R34 (worker and validation gates)."""
 import glob
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -33,22 +34,28 @@ class OperatorCase(ScriptCase):
         return self.loop.run("10km", *args, env=dict({"TMPDIR": self.tmp}, **env))
 
     def lines(self, p):
-        """{check name: (ok, detail)} from doctor's output."""
+        """{check name: (ok, detail)} from doctor's output; ok is "warn" for a
+        warning."""
         out = {}
         for line in p.stdout.splitlines():
             status, rest = line.split(" ", 1)
             name, _, detail = rest.strip().partition(": ")
-            out[name] = (status == "ok", detail)
+            out[name] = ("warn" if status == "warn" else status == "ok", detail)
         return out
 
 
 class TestDoctor(OperatorCase):
+    @testenv.slow
     def test_healthy_loop_passes_every_check_and_changes_nothing(self):  # R28 R34
+        with open(os.path.join(self.loop.repo("loop"), "loop.env"), "w") as f:
+            f.write('WORKER_GATES="python3 tests/run.py\nloop: test -f loop.env"\n'
+                    'VALIDATION_GATES=""\n')
         before = snapshot(self.tmp)
-        p = self.tenkm("doctor", WORKER_GATES="python3 tests/run.py\nloop: test -f config.env")
+        p = self.tenkm("doctor")
         self.assertExit(p, 0)
         checks = self.lines(p)
-        for name in ("bash", "git", "python", "git version", "config.env", "repo loop",
+        for name in ("bash", "git", "python", "git version", "defaults.env", "loop.env",
+                     "config.json", "repo loop",
                      "repo project main branch", "repo project hooks", "database",
                      "launcher", "worker agent", "operator agent", "worker gate 1",
                      "worker gate 2"):
@@ -60,12 +67,48 @@ class TestDoctor(OperatorCase):
                    and not p.endswith(("-shm", "-wal"))}  # SQLite's own read locks
         self.assertEqual(changed, set())
 
+    def test_without_agent_path_it_warns_and_fix_sets_it(self):  # R391
+        testenv.unset_settings(self.loop.root, "AGENT_PATH")
+        p = self.tenkm("doctor")
+        self.assertExit(p, 0)                           # a warning doesn't fail
+        self.assertEqual(self.lines(p)["agent PATH"][0], "warn")
+        self.assertIn("warn agent PATH: AGENT_PATH not set", p.stdout)
+        self.assertIn("10km doctor --fix", p.stdout)
+        p = self.tenkm("doctor", "--fix")
+        self.assertExit(p, 0)
+        self.assertIn("fix  agent PATH: set AGENT_PATH to the loop's bin, then this PATH",
+                      p.stdout)
+        loop_bin = os.path.join(self.loop.repo("loop"), "bin")
+        with open(os.path.join(self.loop.root, ".10km", "config.json")) as f:
+            agent_path = json.load(f)["AGENT_PATH"]
+        self.assertTrue(agent_path.startswith(loop_bin + os.pathsep), agent_path)
+        self.assertTrue(agent_path.endswith(os.pathsep + self.loop.env["PATH"]), agent_path)
+        self.assertEqual(self.lines(p)["agent PATH"], (True, agent_path))
+        p = self.tenkm("doctor", "--fix")
+        self.assertIn("fix  nothing to fix", p.stdout)
+        self.assertExit(self.tenkm("doctor", "--fixes"), 2)
+
+    @testenv.slow
+    def test_agents_are_looked_up_on_agent_path(self):  # R391 R384
+        tools = testenv.pinned_tools(self)
+        p = self.tenkm("doctor", WORKER_AGENT="pinned-tool")
+        self.assertFalse(self.lines(p)["worker agent"][0])
+        pinned = os.pathsep.join([os.path.join(self.loop.repo("loop"), "bin"), tools,
+                                  os.environ["PATH"]])
+        p = self.tenkm("doctor", WORKER_AGENT="pinned-tool", AGENT_PATH=pinned)
+        self.assertExit(p, 0)
+        checks = self.lines(p)
+        self.assertEqual(checks["agent PATH"], (True, pinned))
+        self.assertIn(os.path.join(tools, "pinned-tool"), checks["worker agent"][1])
+
     def test_each_problem_fails_its_check_and_exits_1(self):
         project = self.loop.repo("project")
         self.loop.git(project, "config", "--unset", "extensions.worktreeConfig")
         os.remove(self.loop.db)
+        with open(os.path.join(self.loop.repo("loop"), "loop.env"), "w") as f:
+            f.write('WORKER_GATES=""\nVALIDATION_GATES="no-such-gate-cmd"\n')
         p = self.tenkm("doctor", WORKER_AGENT="no-such-agent-cmd --flag",
-                       LAUNCHER="no_such_launcher", VALIDATION_GATES="no-such-gate-cmd")
+                       LAUNCHER="no_such_launcher", VALIDATION_GATES="true")  # not the env's
         self.assertExit(p, 1)
         checks = self.lines(p)
         failed = {name for name, (good, _) in checks.items() if not good}
@@ -86,6 +129,7 @@ class TestDoctor(OperatorCase):
         self.assertIn("run 10km init", checks["repo project hooks"][1])
         self.assertEqual(checks["repo project main branch"], (False, "gone: no such branch"))
 
+    @testenv.slow
     def test_the_old_branch_key_is_read_and_named(self):
         project = self.loop.repo("project")
         branch = self.loop.git(project, "config", "tenkm.defaultBranch")
@@ -103,6 +147,7 @@ class TestDoctor(OperatorCase):
         self.assertEqual(checks["repo project hooks"],
                          (True, "repo sets its own core.hooksPath; loop hooks not installed"))
 
+    @testenv.slow
     def test_broken_config_and_old_git_fail(self):
         fake = os.path.join(self.tmp, "fakebin")
         os.makedirs(fake)
@@ -112,16 +157,17 @@ class TestDoctor(OperatorCase):
             f.write(f'#!/bin/sh\n[ "$1" = --version ] && {{ echo "git version 2.20.1"; exit; }}\n'
                     f'exec {real} "$@"\n')
         os.chmod(os.path.join(fake, "git"), 0o755)
-        config = os.path.join(self.tmp, "broken.env")
-        with open(config, "w") as f:
+        with open(os.path.join(self.loop.repo("loop"), "loop.env"), "w") as f:
             f.write("exit 3\n")
-        p = self.tenkm("doctor", PATH=fake + os.pathsep + os.environ["PATH"], LOOP_CONFIG=config)
+        p = self.tenkm("doctor", PATH=fake + os.pathsep + os.environ["PATH"])
         self.assertExit(p, 1)
         checks = self.lines(p)
         self.assertFalse(checks["git version"][0])
         self.assertIn("needs 2.26", checks["git version"][1])
-        self.assertFalse(checks["config.env"][0])
+        self.assertFalse(checks["loop.env"][0])
+        self.assertIn("loop.env failed", checks["loop.env"][1])
 
+    @testenv.slow
     def test_database_path_with_uri_characters_is_opened_as_is(self):
         odd = os.path.join(self.tmp, "a?b#c%41d")
         os.makedirs(odd)
@@ -137,6 +183,7 @@ class TestDoctor(OperatorCase):
 
 
 class TestLaunchTest(OperatorCase):
+    @testenv.slow
     def test_runs_the_role_agent_outside_the_loop_state(self):  # R28
         before = self.loop.sessions()
         p = self.tenkm("launch-test", "planner", LOOP_AGENT="false",
@@ -160,58 +207,112 @@ class TestLaunchTest(OperatorCase):
 
     def test_agent_gets_no_session_and_no_live_database(self):
         dump = "env > env.txt"
-        p = self.tenkm("launch-test", LOOP_AGENT=dump, LOOP_SESSION="cycle1-worker1-x")
+        usage = os.path.join(self.loop.root, ".10km", "usage.jsonl")  # the loop's
+        p = self.tenkm("launch-test", LOOP_AGENT=dump, LOOP_SESSION="cycle1-worker1-x",
+                       USAGE_LOG=usage)
         self.assertExit(p, 0)
         log = p.stdout.split("log: ", 1)[1].splitlines()[0]
         env = testenv.read_env(os.path.join(os.path.dirname(log), "env.txt"))
         self.assertNotIn("LOOP_SESSION", env)
         self.assertEqual(env["LAUNCH_TEST"], "1")
         self.assertEqual(env["SESSION"], "launch-test-worker")
+        for name in ("MSM_DB", "MSM_LOG", "USAGE_LOG", "LOOP_ROOT"):  # its own, not the loop's
+            self.assertTrue(env[name].startswith(os.path.dirname(log)), name)
         self.assertNotEqual(env["MSM_DB"], self.loop.db)
-        self.assertTrue(env["MSM_DB"].startswith(os.path.dirname(log)))
+        self.assertNotEqual(env["USAGE_LOG"], usage)
 
+    @testenv.slow
+    def test_agent_gets_agent_path(self):  # R384
+        pinned = testenv.pinned_tools(self) + os.pathsep + os.environ["PATH"]
+        p = self.tenkm("launch-test", LOOP_AGENT='pinned-tool > tool.txt; env > env.txt',
+                       AGENT_PATH=pinned)
+        self.assertExit(p, 0)
+        log = p.stdout.split("log: ", 1)[1].splitlines()[0]
+        self.assertEqual(testenv.read(os.path.join(os.path.dirname(log), "tool.txt")),
+                         "pinned\n")
+        env = testenv.read_env(os.path.join(os.path.dirname(log), "env.txt"))
+        self.assertEqual(env["PATH"], pinned)  # nothing in front (R384)
+
+    @testenv.slow
     def test_times_out_and_stops_a_hanging_agent(self):
         p = self.tenkm("launch-test", "--timeout", "2", LOOP_AGENT=testenv.FAKE_AGENT,
                        FAKE_LAUNCH_TEST="hang")
         self.assertExit(p, 1)
         self.assertIn("timed out after 2s", p.stdout)
 
+    @testenv.slow
     def test_usage_errors_exit_2(self):
         for args in (("operator",), ("worker", "planner"), ("--timeout",),
                      ("--timeout", "soon")):
             self.assertExit(self.tenkm("launch-test", *args), 2)
 
 
-class TestOperatorGate(OperatorCase):
-    def test_runs_in_central_worktrees_without_a_session(self):  # R34
-        gates = 'pwd > "$SCRATCH_DIR/where"; git rev-parse --show-toplevel\nloop: true'
-        p = self.tenkm("gate", "worker", WORKER_GATES=gates)
-        self.assertExit(p, 0)
-        results = json.loads(p.stdout)
-        self.assertEqual([(r["repo"], r["result"]) for r in results],
-                         [("project", "passed"), ("loop", "passed")])
-        operator = os.path.join(self.loop.root, ".10km", "evidence", "operator")
-        self.assertTrue(results[0]["log"].startswith(operator + os.sep))
-        with open(os.path.join(operator, "scratch", "where")) as f:
-            self.assertEqual(os.path.realpath(f.read().strip()),
-                             os.path.realpath(self.loop.repo("project")))
-        self.assertEqual(self.loop.sessions(), [])
-        # Cached for the operator only: a session on the same tree still runs it.
-        again = json.loads(self.tenkm("gate", "worker", WORKER_GATES=gates).stdout)
-        self.assertEqual([r["result"] for r in again], ["skipped", "skipped"])
-        name = self.loop.session("operator", "mars")["name"]
-        p = self.loop.run("gate", "worker", session=name, env={"WORKER_GATES": gates})
-        self.assertEqual([r["result"] for r in json.loads(p.stdout)], ["passed", "passed"])
-        self.assertFalse(glob.glob(os.path.join(operator, f"{name}-*")))
+class TestGate(OperatorCase):
+    """`gate`, the agents' command: the gates from its environment only (R384, R392)."""
 
-    def test_failure_and_usage(self):
-        p = self.tenkm("gate", "validation", VALIDATION_GATES="echo nope; false",
-                       LOOP_SESSION="no-such-session")
+    def gate(self, tier, session, **env):
+        return self.loop.run("gate", tier, session=session, env=env)
+
+    def test_the_operators_10km_gate_is_gone(self):
+        p = self.tenkm("gate", "worker", WORKER_GATES="true")
         self.assertExit(p, 1)
-        self.assertIn("gate failed: echo nope; false", p.stderr)
-        self.assertIn("nope", p.stderr)
-        self.assertExit(self.tenkm("gate"), 2)
-        self.assertExit(self.tenkm("gate", "everything"), 2)
+        self.assertIn("unknown command gate", p.stderr)
+
+    def test_unset_fails_closed_and_empty_passes(self):  # R392 R34
+        name = self.loop.session("operator", "mars")["name"]
+        p = self.gate("worker", name)  # loop.env set none for this agent
+        self.assertExit(p, 2)
+        self.assertIn("gates not run: WORKER_GATES is not set in this environment: loop.env "
+                      "sets no gates for this tier, or couldn't be sourced", p.stderr)
+        self.assertEqual(p.stdout, "")
+        p = self.gate("worker", name, WORKER_GATES="")
+        self.assertExit(p, 0)
+        self.assertEqual(json.loads(p.stdout), [])
+        self.assertExit(self.gate("validation", name, WORKER_GATES=""), 2)  # per tier
+
+    def test_gates_come_from_the_environment_not_loop_env(self):  # R384
+        with open(os.path.join(self.loop.repo("loop"), "loop.env"), "w") as f:
+            f.write('WORKER_GATES="false"\nPROJECT_TOOL=/opt/tool\n')  # merged since
+        name = self.loop.session("operator", "mars")["name"]
+        gates = 'printf %s "$PROJECT_TOOL" > "$SCRATCH_DIR/tool"'
+        p = self.gate("worker", name, WORKER_GATES=gates, PROJECT_TOOL="/launched")
+        self.assertExit(p, 0)
+        scratch = os.path.join(self.loop.root, name, "scratch")
+        self.assertEqual(testenv.read(os.path.join(scratch, "tool")), "/launched")
+
+    def test_gates_run_when_the_agents_path_has_no_bash(self):  # R384
+        tools = os.path.join(self.tmp, "no-bash")  # git and ps only, through sh, not bash
+        os.makedirs(tools)
+        for tool in ("git", "ps"):
+            with open(os.path.join(tools, tool), "w") as f:
+                f.write(f'#!/bin/sh\nexec {shlex.quote(shutil.which(tool))} "$@"\n')
+            os.chmod(os.path.join(tools, tool), 0o755)
+        name = self.loop.session("operator", "mars")["name"]
+        env = dict(self.loop.env, PATH=tools, LOOP_SESSION=name,
+                   WORKER_GATES='printf ran > "$SCRATCH_DIR/ran"')  # a builtin
+        p = subprocess.run([sys.executable, os.path.join(testenv.BIN, "gate"), "worker"],
+                           env=env, capture_output=True, text=True, timeout=testenv.DEADLINE)
+        self.assertExit(p, 0)
+        self.assertEqual(testenv.read(os.path.join(self.loop.root, name, "scratch", "ran")),
+                         "ran")
+
+    def test_a_gate_that_cant_start_fails(self):  # R384
+        import io
+        from unittest import mock
+        from tenkm import config, gate
+        name = self.loop.session("operator", "mars")["name"]
+        env = {"LOOP_ROOT": self.loop.root, "MSM_DB": self.loop.db, "LOOP_SESSION": name,
+               "WORKER_GATES": "true"}
+        with mock.patch.dict(os.environ, env):
+            with mock.patch.object(config, "bash", return_value=os.path.join(self.tmp, "none")), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                self.assertEqual(gate.main(["worker"]), gate.EXIT_FAILED)
+        results = json.loads(out.getvalue())
+        self.assertEqual([r["result"] for r in results], ["failed"])
+        self.assertIn("gate did not start", err.getvalue())
+        self.assertEqual(glob.glob(os.path.join(self.loop.root, ".10km", "evidence",
+                                                "running-*")), [])
 
     def test_session_gate_still_refuses_without_a_session(self):
         self.assertExit(self.loop.run("gate", "worker", env={"WORKER_GATES": "true"}), 2)

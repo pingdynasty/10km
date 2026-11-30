@@ -5,6 +5,15 @@ and your worktrees (one per repo) are in your session directory. Work only in yo
 own worktrees; never commit in `$LOOP_ROOT/central/`.
 
 - Loop state: `msm` (`msm --help`). Status report: `10km status`.
+- Settings: if the Dispatcher launched you (a Planner, Worker, Curator or
+  Auditor), every 10km setting but the commands (agent commands, `NOTIFY_CMD`,
+  `LAUNCHER`) is in your environment as `$NAME` (`$BACKLOG_SIZE`, `$BUDGET_TOTAL`),
+  as it was when you were launched; operator and kickoff sessions read settings
+  with `10km config get|list` instead. `AGENT_PATH` is not a variable: it is your
+  `PATH`. Only the operator changes settings. What the loop's `loop.env` set when you were
+  launched is in your environment too: its project setup, and its gates, which
+  `gate` runs. `loop.env` changes through merges, and reaches agents launched
+  after the merge.
 - Python: `from tenkm import msm` gives the same operations as the `msm` command.
 - If msm or a 10km script refuses because your session is no longer active, stop.
   Don't retry and don't do the step by hand: your session has expired and another

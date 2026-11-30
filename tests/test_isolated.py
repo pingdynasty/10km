@@ -74,7 +74,7 @@ class IsolatedTest(unittest.TestCase):
             self.assertNotIn(v, seen["env"])
         for v in PASSED:
             self.assertEqual(seen["env"].get(v), self.env[v])
-        self.assertEqual(seen["env"].get("LOOP_CONFIG"), self.env["LOOP_CONFIG"])
+        self.assertEqual(seen["env"].get("LOOP_DEFAULTS"), self.env["LOOP_DEFAULTS"])
 
     def test_tmpdir_fresh_and_removed(self):
         first, second = self.dump(), self.dump()

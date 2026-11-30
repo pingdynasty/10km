@@ -14,7 +14,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M1** `10km mcp [--read-only]` serves the loop it belongs to as an MCP server over stdin and stdout.
 **M2** It writes nothing to stdout that is not an MCP message. Its logs go to stderr.
 **M3** It exits when stdin closes, once it has replied to the requests it had already read.
-**M4** It finds its loop root from where its own `10km` is installed, and reads that loop's `host.env` and `config.env` itself, as other 10km commands do. A caller needs no `PATH`, `LOOP_ROOT` or sourced `host.env`.
+**M4** It finds its loop root from where its own `10km` is installed, and reads that loop's settings itself, as other 10km commands do. A caller needs no `PATH`, `LOOP_ROOT` or sourced `host.env`.
 **M5** It runs the same way locally (`<root>/central/loop/bin/10km mcp`), in a container (`docker exec -i <name> …/bin/10km mcp`) and through `ssh`: stdio is its only transport.
 **M6** An unknown `10km` command exits non-zero with `unknown command` and the command's name on stderr, and writes nothing to stdout. (10km releases before `mcp` exit non-zero with their usage on stderr and nothing on stdout, without those words; clients recognise an older loop by the exit before any output.)
 
@@ -46,7 +46,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 ## Identity and Permissions
 **M28** The caller is whoever started the server, with the environment it was started in. The server has no authentication of its own.
 **M29** With `LOOP_SESSION` unset, the caller is the operator and every tool is available.
-**M30** With `LOOP_SESSION` set, the caller is that agent session: it gets the same read tools as the operator, and write tools act as that session, under msm's own rules. The server adds no rules of its own.
+**M30** With `LOOP_SESSION` set, the caller is that agent session: it gets the same read tools as the operator, and write tools act as that session, under msm's and 10km's own rules (so `loop.start` and `loop.dispatch` are refused, M63, M64). The server adds no rules of its own.
 **M31** With `--read-only`, write tools are not listed, and calling one is rejected as an unknown tool.
 **M32** Write tools change the loop only by running msm or a 10km command in a subprocess with the server's environment; the server never writes the database. `sessions.terminal_write` and `sessions.terminal_resize`, which change no loop state but only pass bytes to a running agent's terminal, write its FIFOs directly (M98, M99), so typing doesn't wait for a subprocess.
 **M33** A write's subprocess is killed after 120 seconds, with any processes it started in its own process group, and the write reports the time-out.
@@ -89,8 +89,8 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M60** When `operator` is given, `(by <operator> via <client>)` is appended to the resolution after a blank line (`\n\n(by <operator> via <client>)`, as mtv 0.1 did), `<client>` being the request's `clientInfo` name, or `unknown` without one.
 **M61** `issues.create_backlog(title, description?, severity=low|high|blocking)` runs `msm issue create` for a backlog item assigned to the Planner (default severity `low`).
 **M62** `resolution` and `title` must be non-empty (after trimming whitespace); otherwise nothing is run.
-**M63** `loop.stop(reason?)` runs `10km pause [reason]`; `loop.kill(reason?)` runs `10km pause --now [reason]`; `loop.resume()` runs `10km resume`; `loop.dispatch()` runs `10km dispatch`.
-**M64** `loop.start()` runs `10km start` detached (a new session, stdio closed), so run-loop outlives the server, and returns once it has started.
+**M63** `loop.stop(reason?)` runs `10km pause [reason]`; `loop.kill(reason?)` runs `10km pause --now [reason]`; `loop.resume()` runs `10km resume`; `loop.dispatch()` runs `10km dispatch`. With `LOOP_SESSION` set (M30), `10km dispatch` refuses, as it does in any session, because the Dispatcher acts for the operator, not for a session: the result is that error, and no pass runs.
+**M64** `loop.start()` runs `10km start` detached (a new session, stdio closed), so run-loop outlives the server, and returns once it has started. With `LOOP_SESSION` set (M30), `10km start` refuses, as it does in any session, because run-loop acts for the operator, not for a session: the result is that error, and nothing is started.
 **M65** In a container, where run-loop is the main process, `loop.start` runs nothing and reports an error explaining that the container's run-loop is already the scheduler. 10km's image marks its containers with `TENKM_CONTAINER=1` in their environment, which every `docker exec` inherits.
 **M66** `sessions.start_one_shot`, `sessions.start_interactive`, `sessions.restart_interactive`, `sessions.stop_agent`, `sessions.cancel`, `sessions.done`, `sessions.terminal_write` and `sessions.terminal_resize` are write tools (see Operator Sessions). `sessions.done(name)` runs `10km session done <name>`.
 **M67** Each write tool's description says plainly what it does and what can't be undone. `loop.kill`'s names the consequences: running agents stopped, their sessions expired, unfinished work not merged. `sessions.cancel`'s says the work won't be merged and uncommitted changes are lost.

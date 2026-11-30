@@ -1,12 +1,13 @@
 """tenkm.termhost: the host process of an interactive operator session
 (docs/requirements-mcp.md, Operator Sessions, Interactive: M90-M93).
 
-    python3 -I termhost.py <session dir> <cols> <rows> <grace>
+    python3 -I termhost.py <session dir> <cols> <rows> <grace> <bash>
     (the agent command in TENKM_TERMINAL_AGENT)
 
 10km starts it through LAUNCHER (tenkm/opsessions.py), detached, in the session's
-loop worktree. It runs the agent command with bash on a pseudo-terminal of
-<cols> x <rows> and, until the agent exits:
+loop worktree. It runs the agent command with <bash> (config.bash() of the 10km
+that launched it: bash on its PATH, else /bin/bash; the agent's PATH may hold
+none) on a pseudo-terminal of <cols> x <rows> and, until the agent exits:
 
   - appends everything the agent writes to <session dir>/terminal.log, raw (M91);
   - writes to the agent what arrives on the FIFO <session dir>/terminal.in, and
@@ -66,8 +67,9 @@ def exit_code(status):
 
 
 class Host:
-    def __init__(self, directory, cols, rows, grace):
+    def __init__(self, directory, cols, rows, grace, bash="bash"):
         self.dir, self.cols, self.rows, self.grace = directory, cols, rows, grace
+        self.bash = bash
         self.status = {"cols": cols, "rows": rows, "host_pid": os.getpid(), "agent_pid": None,
                        "started_at": now(), "code": None, "exited_at": None}
         self.pending = b""      # input not yet taken by the terminal
@@ -115,7 +117,7 @@ class Host:
                 set_size(0, self.cols, self.rows)
                 for fd in (self.log, self.inp, self._inw, self.ctl, self._ctlw):
                     os.close(fd)
-                os.execvpe("bash", ["bash", "-c", command], env)
+                os.execvpe(self.bash, [self.bash, "-c", command], env)
             finally:
                 os._exit(127)
         self.pid, self.master = pid, master
@@ -226,14 +228,14 @@ class Host:
 
 
 def main(argv):
-    if len(argv) != 4 or not os.environ.get(AGENT_VAR):
-        print(f"usage: {AGENT_VAR}=<command> termhost.py <session dir> <cols> <rows> <grace>",
-              file=sys.stderr)
+    if len(argv) != 5 or not os.environ.get(AGENT_VAR):
+        print(f"usage: {AGENT_VAR}=<command> termhost.py <session dir> <cols> <rows> <grace> "
+              "<bash>", file=sys.stderr)
         return 2
     directory, cols, rows, grace = argv[0], int(argv[1]), int(argv[2]), float(argv[3])
     print(f"10km terminal host {os.getpid()}: {os.environ[AGENT_VAR]!r} on {cols}x{rows}, "
           f"output in {os.path.join(directory, LOG)}", flush=True)
-    host = Host(directory, cols, rows, grace)
+    host = Host(directory, cols, rows, grace, argv[4])
     host.run(os.environ[AGENT_VAR])
     print(f"10km terminal host {os.getpid()}: the agent exited {host.status['code']}", flush=True)
     return 0

@@ -63,6 +63,7 @@ class MsmTest(unittest.TestCase):
                       for t in tasks]}))
         return planner
 
+    @testenv.slow
     def test_full_cycle(self):
         self.start_and_curate_kickoff()
         planner = self.plan(["a", "b"])

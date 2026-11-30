@@ -7,9 +7,15 @@ setUpClass (or a module with setUpModule) runs as one unit, so shared setup
 still runs once. Prints each failure with its output, the ten slowest units and
 a summary; exits 1 if any unit fails.
 
-Usage: python3 tests/run.py [-j N] [-v] [--agent] [pattern ...]
+The default run (`make test`) is the quick set: every test except the slow ones,
+marked with testenv.slow (a test method or class) or `SLOW = True` (a module).
+--all (`make test-all`, and CI) runs them too.
+
+Usage: python3 tests/run.py [-j N] [-v] [--all | --slow | --agent] [pattern ...]
   -j N      parallel jobs (default: the CPU count)
   -v        print every unit as it finishes
+  --all     run the slow tests too
+  --slow    run only the slow tests
   --agent   run the opt-in agent tests in tests/agent/ instead (they may launch
             a real agent harness and spend credits; see tests/agent/README.md)
   pattern   run only tests whose id contains one of the patterns
@@ -38,13 +44,13 @@ import testenv  # noqa: E402  (the test environment, before any test module)
 CODE = os.path.dirname(TESTS)
 AGENT_TESTS = os.path.join(TESTS, "agent")  # opt-in: tests that run real agents
 
-# Modules with slow tests (whole loops with the fake agent, or scripts run as
+# Modules with long tests (whole loops with the fake agent, or scripts run as
 # subprocesses), by measured seconds per unit, slowest first: started first, so the
 # run ends on short units and the long ones stay off the critical path.
-SLOW = ("test_metrics_e2e", "test_scenarios", "test_scenarios_more", "test_curate_scripts",
-        "test_curate", "test_requirements_curator", "test_requirements_auditor",
-        "test_requirements_dispatch", "test_scripts", "test_loop", "test_requirements_loop",
-        "test_metrics", "test_init")
+LONG_FIRST = ("test_metrics_e2e", "test_scenarios", "test_scenarios_more",
+              "test_curate_scripts", "test_curate", "test_requirements_curator",
+              "test_requirements_auditor", "test_requirements_dispatch", "test_scripts",
+              "test_loop", "test_requirements_loop", "test_metrics", "test_init")
 
 # A child process: `python3 -m unittest <id>` with the test directory and tests/
 # on the path, in the test environment (tests/testenv.py).
@@ -68,13 +74,27 @@ def shared_setup(cls):
             or hasattr(module, "setUpModule"))
 
 
-def discover(patterns=(), start=TESTS):
+def is_slow(test):
+    """True if a test, its class or its module is marked slow (testenv.slow, or
+    `SLOW = True` in the module)."""
+    method = getattr(test, getattr(test, "_testMethodName", ""), None)
+    module = sys.modules.get(type(test).__module__)
+    return bool(getattr(method, "slow_test", False) or getattr(type(test), "slow_test", False)
+                or getattr(module, "SLOW", False) is True)
+
+
+def discover(patterns=(), start=TESTS, which="quick"):
     """The units to run, as unittest ids: a test ("test_msm.MsmTest.test_x"), a
     class with shared setup ("test_x.TestY") or a module that failed to import.
-    start is tests/ (the default suite, never tests/agent/) or AGENT_TESTS."""
-    sys.path[:0] = [start, TESTS]
+    start is tests/ (the default suite, never tests/agent/) or AGENT_TESTS. which
+    is "quick" (no slow tests), "slow" (only those) or "all". A unit with shared
+    setup is slow if any of its tests is."""
+    # The repo root too, as for `python3 -m unittest discover tests` run there: else
+    # a module that imports tenkm without adding it fails to import here (and would
+    # run whole, marked slow or not).
+    sys.path[:0] = [start, TESTS, CODE]
     suite = unittest.defaultTestLoader.discover(start, top_level_dir=start)
-    units = []
+    units, slow = [], set()
     for test in iter_tests(suite):
         if start == TESTS and test.id().startswith("agent."):
             continue  # opt-in only, even if tests/agent/ becomes a package
@@ -87,17 +107,23 @@ def discover(patterns=(), start=TESTS):
             unit = test.id()
         if patterns and not any(p in test.id() for p in patterns):
             continue
+        if is_slow(test):
+            slow.add(unit)
         if unit not in units:
             units.append(unit)
+    if which == "quick":
+        return [u for u in units if u not in slow]
+    if which == "slow":
+        return [u for u in units if u in slow]
     return units
 
 
 def order(units):
-    """Units of slow modules first, in discovery order otherwise."""
+    """Units of long-running modules first, in discovery order otherwise."""
     def rank(item):
         index, unit = item
         module = unit.split(".")[0]
-        return (SLOW.index(module) if module in SLOW else len(SLOW), index)
+        return (LONG_FIRST.index(module) if module in LONG_FIRST else len(LONG_FIRST), index)
     return [unit for _, unit in sorted(enumerate(units), key=rank)]
 
 
@@ -127,20 +153,27 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Run the unit tests in parallel.")
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1)
     parser.add_argument("-v", "--verbose", action="store_true")
-    parser.add_argument("--agent", action="store_true",
-                        help="run the opt-in agent tests (tests/agent/) instead")
+    sets = parser.add_mutually_exclusive_group()
+    sets.add_argument("--all", dest="which", action="store_const", const="all",
+                       default="quick", help="run the slow tests too")
+    sets.add_argument("--slow", dest="which", action="store_const", const="slow",
+                       help="run only the slow tests")
+    sets.add_argument("--agent", action="store_true",
+                       help="run the opt-in agent tests (tests/agent/) instead")
     parser.add_argument("patterns", nargs="*")
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error("-j must be at least 1")
 
     top = AGENT_TESTS if args.agent else TESTS
-    units = discover(args.patterns, top) if os.path.isdir(top) else []
+    which = "all" if args.agent else args.which
+    units = discover(args.patterns, top, which) if os.path.isdir(top) else []
     if not units:
         if args.agent and not args.patterns:
             print("no agent tests in tests/agent/")
             return 0
-        print("no tests found", file=sys.stderr)
+        hint = " (slow tests run only with --all or --slow)" if which == "quick" else ""
+        print(f"no tests found{hint}", file=sys.stderr)
         return 1
 
     start = time.time()
@@ -166,8 +199,11 @@ def main(argv=None):
     print("Slowest:")
     for unit, _, _, seconds in sorted(results, key=lambda r: -r[3])[:10]:
         print(f"  {seconds:6.1f}s  {unit}")
+    label = ("agent tests" if args.agent else
+             {"quick": "quick set, no slow tests", "slow": "slow tests only",
+              "all": "all tests"}[which])
     print(f"Ran {ran} tests in {len(results)} processes, {args.jobs} jobs, {wall:.1f}s"
-          f" (skipped {skipped}).")
+          f" (skipped {skipped}; {label}).")
     if failed:
         print(f"FAILED ({len(failed)}): {' '.join(failed)}")
         return 1

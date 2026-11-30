@@ -1,23 +1,28 @@
-"""tenkm.configcmd: `10km config`, the operator's settings (R370-R373).
+"""tenkm.configcmd: `10km config`, reading every setting and changing the
+operator's (docs/usage.md, "Settings").
 
     10km config get KEY          the effective value and where it comes from
-    10km config set KEY VALUE    set it in <root>/.10km/config.json
-    10km config unset KEY        remove it from config.json
-    10km config list             every setting `set` accepts, as `get` shows it
+    10km config set KEY VALUE    set it in <root>/.10km/config.json (the operator)
+    10km config unset KEY        remove it from config.json: back to its default
+    10km config list             every setting, as `get` shows it
+    10km config show             NAME=value, shell-quoted, for each setting agents get
 
 KEY is a setting's name (BUDGET_TOTAL) or its dotted lower-case form
-(budget.total). config.json is outside the repos, so a change applies at once,
-to the next command or Dispatcher pass, without a merge and while the loop is
-stopped. The environment overrides it; it overrides host.env and config.env.
+(budget.total). config.json is outside the repos, so a change applies, without
+a merge and while the loop is stopped, to whatever is launched next: a command, a
+Dispatcher pass, an agent (running agents keep the values they started with). It
+overrides defaults.env; the environment sets no setting, and loop.env isn't read.
+`get`, `list` and `show` are open to every role; `set` and `unset` are the operator's.
 """
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 
 from . import budget, config, msm
-from .config import HOST_SETTINGS, STATE_PATHS
+from .config import LOOP_SETTINGS, STATE_PATHS
 from .locks import lock
 
 DOTTED = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$")
@@ -40,12 +45,12 @@ def name(key):
 
 
 def settable(cfg):
-    """R372: the settings `set` accepts (config.settable), sorted."""
-    return sorted(config.settable(cfg.root))
+    """The settings `set` accepts, sorted: every 10km setting."""
+    return sorted(config.keys())
 
 
 def check_operator(cfg):
-    """R372: only the operator changes settings: with LOOP_SESSION unset, or set to
+    """Only the operator changes settings: with LOOP_SESSION unset, or set to
     an operator session msm still takes changes from (R87); an agent's session is
     refused, as msm refuses agents' changes to a stopped loop (R88)."""
     name = os.environ.get("LOOP_SESSION")
@@ -65,15 +70,16 @@ def check_operator(cfg):
 
 
 def check(cfg, setting, value):
-    """Refuse a setting `set` doesn't accept, or a bad value (R372)."""
-    if setting in HOST_SETTINGS:
-        raise ConfigError(f"{setting} is a host setting: set it in {config.host_env_path(cfg.root)}")
+    """Refuse a setting `set` doesn't accept, or a bad value."""
+    if setting in LOOP_SETTINGS:
+        raise ConfigError(f"{setting} is the loop's own setting: change it in "
+                          f"{cfg.loop_env_path} in a session; it applies once merged")
     if setting in STATE_PATHS:
-        raise ConfigError(f"{setting} says where the loop's state is: set it in config.env, "
-                          "in an operator session")
+        raise ConfigError(f"{setting} says where the loop's state is: not a setting; it "
+                          "keeps its default unless the environment sets it")
     if setting not in settable(cfg):
-        raise ConfigError(f"unknown setting {setting}: `10km config list` lists those "
-                          "`10km config set` accepts")
+        raise ConfigError(f"unknown setting {setting}: `10km config list` lists every "
+                          "setting")
     if "\0" in value:
         raise ConfigError(f"{setting}: a value can't hold a NUL character")
     if setting == "BUDGET_TOTAL":
@@ -84,16 +90,16 @@ def check(cfg, setting, value):
 
 
 def _read(cfg):
-    """config.json's settings; ConfigError if it can't be read, so a write never
-    replaces a file the operator must fix first (R373)."""
-    stored, error = config.read_store(cfg.root)
+    """config.json's settings, those `set` refuses too; ConfigError if it can't be
+    read, so a write never replaces a file the operator must fix first."""
+    stored, error = config.read_store_file(cfg.root)
     if error:
         raise ConfigError(f"{error}: fix or remove it first")
     return stored
 
 
 def _write(cfg, stored):
-    """R373: write config.json atomically (a temporary file in the same directory,
+    """Write config.json atomically (a temporary file in the same directory,
     renamed over it), mode 0600."""
     os.makedirs(cfg.state_dir, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=cfg.state_dir, prefix=".config.json.")
@@ -115,17 +121,22 @@ def _write(cfg, stored):
 
 def show(value):
     """A value as one printable line: as is, or as a JSON string if it holds
-    newlines or other non-printable characters (agents can write config.env)."""
+    newlines or other non-printable characters (gates often do)."""
     return value if value.isprintable() else json.dumps(value)
 
 
 def describe(cfg, setting):
-    """`get`'s line: NAME=value (source), or NAME is not set."""
+    """`get`'s line: NAME=value (source: path), or why NAME has none here."""
+    if setting in LOOP_SETTINGS:
+        return (f"{setting} is the loop's own setting, in {cfg.loop_env_path}: 10km doesn't "
+                "read it; agents get it in their environment at launch")
+    if setting in STATE_PATHS:
+        return (f"{setting} is not a setting: it says where the loop's state is, from the "
+                "environment only")
     source = cfg.source(setting)
     if source is None:
         return f"{setting} is not set"
-    where = {"config.json": cfg.store_path, "host.env": cfg.get("LOOP_HOST_ENV_PATH"),
-             "config.env": cfg.get("LOOP_CONFIG_PATH")}.get(source)
+    where = {"config.json": cfg.store_path, "defaults.env": config.DEFAULTS}.get(source)
     return f"{setting}={show(cfg[setting])}  ({source}{': ' + where if where else ''})"
 
 
@@ -142,7 +153,6 @@ def set_(cfg, setting, value):
         stored[setting] = value
         _write(cfg, stored)
     print(f"{setting}={show(value)}  (config.json: {cfg.store_path})")
-    _overridden(cfg, setting)
     return 0
 
 
@@ -156,29 +166,32 @@ def unset(cfg, setting):
         del stored[setting]
         _write(cfg, stored)
     print(f"{setting} removed from {cfg.store_path}")
-    _overridden(cfg, setting)
+    cfg = config.load(cfg.root)
+    print(f"now {describe(cfg, setting)}")
     return 0
 
 
-def _overridden(cfg, setting):
-    """Say so when the environment overrides what config.json says."""
-    if cfg.source(setting) == "environment":
-        print(f"note: the environment sets {setting}={show(cfg[setting])}, which wins over "
-              "config.json", file=sys.stderr)
-
-
 def list_(cfg):
-    for setting in settable(cfg):
+    for setting in sorted(config.keys()):
         print(describe(cfg, setting))
     return 0
 
 
-USAGE = """usage: 10km config get KEY | set KEY VALUE | unset KEY | list
+def show_all(cfg):
+    """`show`: NAME=value for what the Dispatcher's agents get (config.shown_settings:
+    every setting but commands and AGENT_PATH), the value
+    shell-quoted, so `eval "$(10km config show)"` sets exactly these values."""
+    for setting, value in config.shown_settings(cfg).items():
+        print(f"{setting}={shlex.quote(value)}")
+    return 0
+
+
+USAGE = """usage: 10km config get KEY | set KEY VALUE | unset KEY | list | show
 KEY: a setting's name (BUDGET_TOTAL) or its dotted form (budget.total)."""
 
 
 def main(cfg, argv):
-    verbs = {"get": 1, "set": 2, "unset": 1, "list": 0}
+    verbs = {"get": 1, "set": 2, "unset": 1, "list": 0, "show": 0}
     if not argv or argv[0] not in verbs or len(argv) != verbs[argv[0]] + 1:
         print(USAGE, file=sys.stderr)
         return 1
@@ -186,6 +199,8 @@ def main(cfg, argv):
     try:
         if verb == "list":
             return list_(cfg)
+        if verb == "show":
+            return show_all(cfg)
         setting = name(args[0])
         if verb == "get":
             return get(cfg, setting)

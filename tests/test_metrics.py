@@ -61,6 +61,7 @@ class MetricsCase(LoopCase):
         return planner, w1, w2, curator
 
 
+@testenv.slow
 class TestCollect(MetricsCase):
     def test_sessions_outcomes_commits_and_usage(self):
         planner, w1, w2, curator = self.one_cycle()
@@ -237,6 +238,7 @@ class TestCommand(MetricsCase):
             code = cli.main(["metrics", *args])
         return code, out.getvalue()
 
+    @testenv.slow
     def test_text_and_json(self):
         planner, w1, w2, curator = self.one_cycle()
         self.commit("project", w1)

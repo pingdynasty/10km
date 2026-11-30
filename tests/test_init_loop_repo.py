@@ -13,7 +13,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 
-from tenkm import init  # noqa: E402
+from tenkm import config, init  # noqa: E402
 
 ENV = dict(os.environ, **testenv.GIT_ID, **testenv.HOST_GIT_OFF)
 
@@ -43,7 +43,7 @@ def files(root):
 
 def add_loop_root(root):
     """An untracked loop root in root, as an operator's checkout may hold one."""
-    write(os.path.join(root, "myloop", "central", "loop", "config.env"))
+    write(os.path.join(root, "myloop", "central", "loop", "loop.env"))
     write(os.path.join(root, "myloop", "run", "s1", "prompt.txt"))
     write(os.path.join(root, "myloop", "loop.db"))
     write(os.path.join(root, "notes.md"))
@@ -56,6 +56,7 @@ class CreateLoopRepoTest(unittest.TestCase):
         self.src = os.path.join(self.base, "src")
         self.dest = os.path.join(self.base, "loop")
         write(os.path.join(self.src, "README.md"), "committed\n")
+        write(os.path.join(self.src, "loop.env"), 'WORKER_GATES="make test"\n')
         write(os.path.join(self.src, "bin", "tool"), "#!/bin/sh\n", 0o755)
         write(os.path.join(self.src, "gone.txt"))
         os.symlink("bin/tool", os.path.join(self.src, "link"))
@@ -79,6 +80,8 @@ class CreateLoopRepoTest(unittest.TestCase):
         self.assertEqual(os.readlink(os.path.join(self.dest, "link")), "bin/tool")
         self.assertEqual(git(self.dest, "status", "--porcelain"), "")
         self.assertEqual(git(self.dest, "rev-list", "--count", "HEAD").strip(), "1")
+        with open(config.LOOP_TEMPLATE) as f:  # the template's, not the source's gates
+            self.assertEqual(testenv.read(os.path.join(self.dest, "loop.env")), f.read())
 
     def test_checkout_copies_tracked_files_only_from_the_working_copy(self):
         self.make_checkout()
@@ -89,7 +92,7 @@ class CreateLoopRepoTest(unittest.TestCase):
         os.remove(os.path.join(self.src, "gone.txt"))              # deleted, not committed
         self.create()
         self.assertEqual(files(self.dest),
-                         {"README.md", "bin/tool", "link", "staged.txt"})
+                         {"README.md", "bin/tool", "link", "staged.txt", "loop.env"})
         self.assertEqual(testenv.read(os.path.join(self.dest, "README.md")), "edited\n")
         self.assert_common()
 
@@ -109,7 +112,7 @@ class CreateLoopRepoTest(unittest.TestCase):
         write(os.path.join(self.src, "extra.txt"))
         self.create()
         self.assertEqual(files(self.dest),
-                         {"README.md", "bin/tool", "gone.txt", "link", "extra.txt"})
+                         {"README.md", "bin/tool", "gone.txt", "link", "extra.txt", "loop.env"})
         self.assert_common()
 
 

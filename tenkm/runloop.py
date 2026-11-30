@@ -2,7 +2,7 @@
 
 One runs per loop (R332): it holds <state dir>/run-loop.lock, with its pid in it,
 while it runs. Each pass runs the central loop repo's own bin/dispatch, so agents
-can adapt it. SIGTERM ends it once the current pass is over.
+can adapt it, with the Python interpreter run-loop runs on. SIGTERM ends it once the current pass is over.
 
 `run-loop` is optional: anything that runs `10km dispatch` regularly (cron, a
 systemd timer, launchd) does the same job.
@@ -47,6 +47,14 @@ def dispatch_command(cfg):
     return path if os.access(path, os.X_OK) else os.path.join(BIN, "dispatch")
 
 
+def run_pass(cfg):
+    """One pass: the loop's dispatch, run with this Python (a host's python3 may be
+    too old), without LOOP_SESSION: run-loop acts for the operator, even one a session
+    started (R384), and dispatch refuses in a session. Its exit status."""
+    env = {k: v for k, v in os.environ.items() if k != "LOOP_SESSION"}
+    return subprocess.call(config.command(dispatch_command(cfg)), env=env)
+
+
 def interval():
     """DISPATCH_INTERVAL, read again before each wait so a change applies."""
     try:
@@ -88,7 +96,7 @@ def main(argv=None):
             os.close(int(ready))
     try:
         while not state["stop"]:
-            rc = subprocess.call([dispatch_command(cfg)])
+            rc = run_pass(cfg)
             if rc:
                 log(f"dispatch failed: {rc}")
             if not state["stop"] and select.select([wake_r], [], [], interval())[0]:

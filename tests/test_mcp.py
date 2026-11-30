@@ -173,11 +173,14 @@ class TestCommand(McpCase):
         self.assertEqual(sorted(m["id"] for m in rest), ids)
         self.assertEqual(c.process.wait(timeout=WAIT), 0)
 
-    def test_finds_its_root_and_reads_host_env_itself(self):  # M4 M5
+    def test_finds_its_root_and_reads_its_settings_itself(self):  # M4 M5
         root = os.path.join(self.tmp, "loops", "alpha")
         testenv.loop_repo(os.path.join(root, "central", "loop"))
-        with open(os.path.join(root, "host.env"), "w") as f:
-            f.write('echo "host.env noise"\nPROJECT_NAME=hostloop\n')
+        with open(os.path.join(root, "central", "loop", "loop.env"), "w") as f:
+            f.write('echo "loop.env noise"\n')
+        os.makedirs(os.path.join(root, ".10km"))
+        with open(os.path.join(root, ".10km", "config.json"), "w") as f:
+            f.write('{"PROJECT_NAME": "hostloop"}\n')
         env = {k: v for k, v in testenv.clean_env().items() if k != "LOOP_ROOT"}
         # no 10km on PATH, nothing sourced
         env["PATH"] = os.pathsep.join([os.path.dirname(sys.executable), "/usr/bin", "/bin"])

@@ -40,13 +40,14 @@ class TestPromptSteps(unittest.TestCase):
 
 
 class TestIdleLimit(unittest.TestCase):
-    def test_config_env_sets_the_idle_limit_the_prompt_names(self):
+    def test_defaults_set_the_idle_limit_the_prompt_names(self):
         """R247. The prompt's phrase is checked, whitespace-normalised, by the
         conformance map (R32, R247)."""
-        self.assertRegex(testenv.read(os.path.join(CODE, "config.env")),
+        self.assertRegex(testenv.read(os.path.join(CODE, "defaults.env")),
                          r"(?m)^IDLE_CYCLE_LIMIT=")
 
 
+@testenv.slow
 class TestSelectRoles(CurateScriptCase):
     def test_a_done_auditor_is_selected_before_the_cycle(self):
         """R211, R212, R213."""

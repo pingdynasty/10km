@@ -15,6 +15,10 @@ MAP = {
                                     "`notify \"<title>\" \"<body>\"`"),
              ("prompts/kickoff.md", "The loop notifies only blocking escalations and fatal "
                                     "errors unless the operator wants more")],
+    "R393": ["tests/test_loop.py:TestNotify.test_a_key_resends_only_through_the_commands_that_failed",
+             "tests/test_loop.py:TestNotify.test_commands_get_the_callers_environment_not_loop_env",
+             "tests/test_loop.py:TestNotify.test_an_agents_commands_get_its_environment",
+             "tests/test_loop.py:TestNotify.test_failed_send_is_retried"],
 }
 
 PENDING = set()

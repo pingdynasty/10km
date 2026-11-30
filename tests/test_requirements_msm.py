@@ -146,11 +146,20 @@ class TestLoopRecord(MsmCase):
         planner = self.ok("session", "create", "planner")["name"]
         tasks = [{"shortname": s, "instructions": s, "branch": planner} for s in "abc"]
         data = {"planner_session": planner, "headline": "h", "tasks": tasks}
-        self.env["MAX_TASKS_PER_CYCLE"] = "2"
+        testenv.write_settings(self.root, MAX_TASKS_PER_CYCLE="2")  # msm reads the setting
         self.fails(1, "cycle", "create", json.dumps(data))
-        self.env["MAX_TASKS_PER_CYCLE"] = "0"  # no limit
+        self.env["MAX_TASKS_PER_CYCLE"] = "0"  # the environment sets no setting (R14)
+        self.fails(1, "cycle", "create", json.dumps(data))
+        testenv.write_settings(self.root, MAX_TASKS_PER_CYCLE="0")  # no limit
         self.assertEqual(len(self.ok("cycle", "create", json.dumps(data))["tasks"]), 3)
-        self.env["MAX_TASKS_PER_CYCLE"] = "2"
+        with open(os.path.join(self.root, ".10km", "config.json"), "w") as f:
+            f.write("{broken")  # unreadable: the default (no limit), with a warning
+        code, out, err = self.run_msm("cycle", "create", json.dumps(data))
+        self.assertEqual((code, len(out["tasks"])), (0, 3))
+        self.assertIn("msm: warning: ", err)
+        self.assertIn("MAX_TASKS_PER_CYCLE is its default", err)
+        os.remove(os.path.join(self.root, ".10km", "config.json"))
+        testenv.write_settings(self.root, MAX_TASKS_PER_CYCLE="2")
         data["tasks"] = tasks[:2]
         self.assertEqual(len(self.ok("cycle", "create", json.dumps(data))["tasks"]), 2)
 
@@ -207,6 +216,12 @@ class TestLoopRecord(MsmCase):
         self.ok("loop", "start")
         loop = self.ok("loop", "stop", "idle")
         self.assertEqual((loop["stopped"], loop["reason"]), (True, "idle"))
+
+    def test_stop_keeps_the_first_reason(self):  # R382
+        self.ok("loop", "start")
+        self.ok("loop", "stop", "stopped by the operator")
+        loop = self.ok("loop", "stop", "blocking escalations")   # e.g. a Curator's step 11
+        self.assertEqual((loop["stopped"], loop["reason"]), (True, "stopped by the operator"))
 
     def test_stop_without_a_reason_is_refused(self):  # R41 R76
         self.ok("loop", "start")
@@ -299,12 +314,22 @@ class TestWorkerSideEffects(MsmCase):
 
 
 class TestCycles(MsmCase):
-    def test_create_needs_plan_phase_and_a_running_loop(self):  # R69
+    def test_create_needs_plan_phase_also_while_stopped(self):  # R69 R380
+        create = json.dumps({"headline": "h", "tasks": []})
+        self.fails(2, "cycle", "create", create)  # stopped, phase curate after init
         self.ok("loop", "start")
         planner = self.ok("session", "create", "planner")["name"]
         self.ok("loop", "stop", "x")
-        self.fails(2, "cycle", "create", json.dumps(
-            {"planner_session": planner, "headline": "h", "tasks": []}))
+        self.env["LOOP_SESSION"] = planner
+        self.ok("cycle", "create", json.dumps(
+            {"planner_session": planner, "headline": "h", "tasks": [
+                {"shortname": "a", "instructions": "do a", "branch": planner}]}))
+        self.ok("session", "done", planner)
+        del self.env["LOOP_SESSION"]
+        self.assertEqual(self.loop()["phase"], "execute")
+        self.fails(2, "cycle", "create", create)  # stopped, phase execute
+        self.ok("loop", "resume")
+        self.fails(2, "cycle", "create", create)  # running, phase execute
 
     def test_create_sets_id_status_planned_at_and_task_fields(self):  # R70 R80 R82
         self.ok("loop", "start")
@@ -340,6 +365,7 @@ class TestCycles(MsmCase):
         self.assertIsNotNone(c["curated_at"])
         self.assertTrue(c["curator_session"].startswith("cycle1-curator-"))
 
+    @testenv.slow
     def test_list_update_and_remove(self):  # R50 R54 R106 R108
         self.ok("loop", "start")
         self.plan("old")
@@ -385,6 +411,91 @@ class TestCycles(MsmCase):
         self.fails(1, "cycle", "curate", json.dumps({"curator_session": cur, "x": 1}))
         self.ok("cycle", "curate", json.dumps({"curator_session": cur, "report": "r",
                                                "tasks": []}))
+
+
+class TestStoppedLoop(MsmCase):
+    """Without --now, a stopped loop's running agents finish their work (R380, R381):
+    each call below is made as the agent, with its session in LOOP_SESSION."""
+
+    def as_agent(self, name, *args):
+        self.env["LOOP_SESSION"] = name
+        try:
+            return self.ok(*args)
+        finally:
+            del self.env["LOOP_SESSION"]
+
+    def stop(self):
+        self.ok("loop", "stop", "stopped by the operator")
+
+    def assert_stopped_in(self, phase):
+        loop = self.loop()
+        self.assertEqual((loop["stopped"], loop["phase"]), (True, phase))
+        for role in ("planner", "curator", "worker", "auditor"):  # R90-R93
+            with self.subTest(role=role):
+                self.fails(2, "session", "create", role)
+
+    def test_planner_plans_and_finishes_while_stopped(self):  # R380 R381 R109 R90 R92
+        self.ok("loop", "start")
+        planner = self.ok("session", "create", "planner")["name"]
+        self.stop()
+        self.as_agent(planner, "issue", "create", '{"type": "backlog", "title": "later"}')
+        c = self.as_agent(planner, "cycle", "create", json.dumps({
+            "planner_session": planner, "headline": "h",
+            "tasks": [{"shortname": "a", "instructions": "do a", "branch": planner}]}))
+        self.assertEqual((c["id"], [t["status"] for t in c["tasks"]]), (1, ["waiting"]))
+        self.assert_stopped_in("plan")
+        self.as_agent(planner, "session", "done", planner)
+        self.assert_stopped_in("execute")
+        self.ok("loop", "resume")
+        w = self.ok("session", "create", "worker")["name"]
+        self.assertTrue(w.startswith("cycle1-worker1-"))
+
+    def test_empty_cycle_while_stopped_goes_to_curate(self):  # R380 R381 R109 R91
+        self.ok("loop", "start")
+        planner = self.ok("session", "create", "planner")["name"]
+        self.stop()
+        self.as_agent(planner, "cycle", "create", json.dumps(
+            {"planner_session": planner, "headline": "h", "tasks": []}))
+        self.as_agent(planner, "session", "done", planner)
+        self.assert_stopped_in("curate")
+
+    def test_workers_and_curator_finish_while_stopped(self):  # R380 R381 R110 R111 R73
+        self.ok("loop", "start")
+        self.plan("a", "b")
+        w1 = self.ok("session", "create", "worker")["name"]
+        w2 = self.ok("session", "create", "worker")["name"]
+        self.stop()
+        self.as_agent(w1, "task", "update", "--session", w1, '{"report": "did a"}')
+        self.as_agent(w1, "session", "done", w1)
+        self.assert_stopped_in("execute")
+        self.as_agent(w2, "session", "expired", w2)
+        self.assert_stopped_in("curate")
+        self.ok("loop", "resume")
+        cur = self.ok("session", "create", "curator")["name"]
+        self.stop()
+        task = self.as_agent(cur, "task", "get", "--session", w1)
+        c = self.as_agent(cur, "cycle", "curate", json.dumps({
+            "curator_session": cur, "report": "r",
+            "tasks": [{"id": task["id"], "status": "accepted"}]}))
+        self.assertEqual((c["status"], c["tasks"][0]["status"]), ("closed", "accepted"))
+        self.as_agent(cur, "session", "done", cur)
+        self.assert_stopped_in("plan")
+        self.ok("loop", "resume")
+        self.ok("session", "create", "planner")
+
+    def test_auditor_finishes_while_stopped_and_cannot_resume(self):  # R380 R88
+        self.ok("loop", "start")
+        a = self.ok("session", "create", "auditor")["name"]
+        self.stop()
+        audit = self.as_agent(a, "audit", "create", json.dumps(
+            {"period": {"from": "a", "to": "b"}, "summary": "s"}))
+        self.assertEqual(audit["id"], 1)
+        self.env["LOOP_SESSION"] = a
+        self.fails(2, "loop", "resume")
+        self.fails(2, "loop", "update", '{"reason": "x"}')
+        del self.env["LOOP_SESSION"]
+        self.as_agent(a, "session", "done", a)
+        self.assertTrue(self.loop()["stopped"])
 
 
 class TestIssuesAndAudits(MsmCase):

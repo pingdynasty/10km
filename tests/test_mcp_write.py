@@ -421,6 +421,23 @@ class TestStart(WriteCase):
         self.assertEqual(run["sid"], run["pid"])  # a session leader
         self.assertEqual(run["stdin"], "")
 
+    def test_start_and_dispatch_are_refused_in_a_session(self):  # M64 M63 R384
+        """The real `10km start` and `10km dispatch`, which refuse before doing anything."""
+        self.tools = mcpwrite.write_tools(self.cfg, bin_dir=config.BIN, env=dict(
+            self.env, LOOP_ROOT=self.root, LOOP_SESSION="cycle1-worker1-abcdefgh"))
+        self.out = Out()
+        self.srv = mcp.Server(self.tools, self.out, read_only=False,
+                              info={"name": "10km", "version": "t"})
+        beat = os.path.join(self.root, ".10km", "dispatch.json")
+        before = testenv.read(beat)
+        for tool, command in (("loop.start", "start"), ("loop.dispatch", "dispatch")):
+            result = self.error(tool)
+            self.assertEqual(result["structuredContent"]["code"], 1)
+            self.assertIn(f"10km {command}: refused in session cycle1-worker1-abcdefgh",
+                          result["structuredContent"]["stderr"])
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".10km", "run-loop.log")))
+        self.assertEqual(testenv.read(beat), before)  # no pass ran
+
     def test_no_start_in_a_container(self):  # M65
         self.server(env=dict(self.env, TENKM_CONTAINER="1"))
         result = self.error("loop.start")

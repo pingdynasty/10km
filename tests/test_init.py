@@ -74,6 +74,7 @@ class InitHooksTest(unittest.TestCase):
     def session_name(self):
         return os.path.basename(os.path.dirname(self.worktree))
 
+    @testenv.slow
     def test_chains_to_inherited_hooks(self):
         self.make_loop(self.inherited)
         self.write_hook("pre-commit", f"echo pre-commit >> '{self.marker}'")
@@ -88,6 +89,7 @@ class InitHooksTest(unittest.TestCase):
         with open(self.marker) as f:
             self.assertEqual(f.read(), "pre-commit\n")
 
+    @testenv.slow
     def test_session_worktree_sets_hooks_path_and_central_does_not(self):
         self.make_loop(self.inherited)
         self.write_hook("pre-commit", f"echo pre-commit >> '{self.marker}'")
@@ -105,6 +107,7 @@ class InitHooksTest(unittest.TestCase):
         with open(self.marker) as f:
             self.assertEqual(f.read(), "pre-commit\n")
 
+    @testenv.slow
     def test_failing_inherited_hook_fails(self):
         self.make_loop(self.inherited)
         self.write_hook("commit-msg", "exit 1")
@@ -124,6 +127,7 @@ class InitHooksTest(unittest.TestCase):
         with open(self.marker) as f:
             self.assertEqual(f.read(), "origin url\nrefs\n")
 
+    @testenv.slow
     def test_never_chains_to_itself(self):
         self.make_loop(self.inherited)
         with open(self.global_config, "w") as f:
@@ -134,6 +138,7 @@ class InitHooksTest(unittest.TestCase):
         self.commit()
         self.assertIn(f"Loop-Session: {self.session_name()}", self.message())
 
+    @testenv.slow
     def test_no_inherited_hooks(self):
         self.make_loop()
         self.assertIsNone(self.config("core.hooksPath"))
@@ -141,6 +146,7 @@ class InitHooksTest(unittest.TestCase):
         self.commit()
         self.assertIn(f"Loop-Session: {self.session_name()}", self.message())
 
+    @testenv.slow
     def test_chains_repo_hooks_dir_and_relative_hooks_path(self):
         self.make_loop()
         repo_hooks = os.path.join(self.project, ".git", "hooks")
@@ -159,6 +165,7 @@ class InitHooksTest(unittest.TestCase):
         with open(self.marker) as f:
             self.assertEqual(f.read(), "repo\nrelative\n")
 
+    @testenv.slow
     def test_rerun_picks_up_new_inherited_hook(self):
         self.make_loop(self.inherited)
         self.assertEqual(self.generated(), ["prepare-commit-msg"])
@@ -174,6 +181,7 @@ class InitHooksTest(unittest.TestCase):
         self.loop.ok("10km", "init")
         self.assertEqual(self.generated(), ["prepare-commit-msg"])
 
+    @testenv.slow
     def test_existing_local_hooks_path_untouched(self):
         self.make_loop(self.inherited)
         shutil.rmtree(self.hooks)
@@ -189,6 +197,7 @@ class InitHooksTest(unittest.TestCase):
         with open(self.marker) as f:
             self.assertEqual(f.read(), "own\n")
 
+    @testenv.slow
     def test_no_worktree_hooks_path_before_init(self):
         self.make_loop()
         self.loop.git(self.project, "config", "--local", "--unset", "extensions.worktreeConfig")

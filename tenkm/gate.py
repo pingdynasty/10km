@@ -3,10 +3,15 @@
     gate worker        WORKER_GATES (Workers, before done)
     gate validation    VALIDATION_GATES (the Curator, Step 7)
 
-Each gate is one line of the setting: `command`, or `repo: command` to run it in
-another repo's worktree (default: the first project repo). Gates run in the
-calling session's worktree (LOOP_SESSION), with SCRATCH_DIR set to the
-session's scratch directory.
+The gates are the loop's own settings, from loop.env, read from this environment
+only: the agent's, built at its launch (R384). Each gate is one line of its
+tier's variable: `command`, or `repo: command` to run it in another repo's
+worktree (default: the first project repo). A tier's variable unset (loop.env
+doesn't set it, or couldn't be sourced at the agent's launch) fails closed:
+exit 2, running nothing; set but empty, the tier has no gates and passes. Gates
+run in the calling session's worktree (LOOP_SESSION), in its agent's environment,
+with SCRATCH_DIR set to the session's scratch directory, with the bash on this
+process's PATH (the agent's), else /bin/bash.
 
 - A gate already passed on the same tree is skipped.
 - A gate runs detached, so a tool-call time limit can't kill it; `gate` waits up
@@ -19,12 +24,6 @@ session's scratch directory.
 
 A pass is only cached for committed work: with uncommitted changes the gate runs
 but its result isn't reused.
-
-    10km gate worker|validation
-
-The operator's run, outside any session: the gates run in the central worktrees
-and it waits until they finish. Its logs, pass cache and SCRATCH_DIR are in
-<state dir>/evidence/operator/, so it never stands in for a session's gate.
 
 Exit status: 0 all passed, 1 a gate failed, 2 refused, 3 still running (rerun to wait).
 """
@@ -40,8 +39,9 @@ from . import config, gitutil, msm
 from .launchers import process
 from .locks import lock
 
-EXIT_FAILED, EXIT_RUNNING = 1, 3
-OPERATOR = "operator"  # the name and evidence subdir of `10km gate` runs
+EXIT_FAILED, EXIT_REFUSED, EXIT_RUNNING = 1, 2, 3
+TIERS = {"worker": "WORKER_GATES", "validation": "VALIDATION_GATES"}
+GATE_WAIT = 540  # seconds, when the environment doesn't set GATE_WAIT
 POLL_FIRST, POLL_MAX = 0.05, 1.0  # seconds between checks on a run, backing off
 STATUS_GRACE = 2.0  # seconds a finished run's status file may take to appear
 
@@ -53,12 +53,19 @@ def recording(command, rc_path):
             f'echo "$rc" > "{rc_path}.tmp" && mv "{rc_path}.tmp" "{rc_path}"\nexit "$rc"\n')
 
 
-def gates(cfg, tier):
-    setting = {"worker": "WORKER_GATES", "validation": "VALIDATION_GATES"}[tier]
+def gates(cfg, tier, env=None):
+    """A tier's gates, as (repo, command), from env (default os.environ); None if env
+    doesn't set the tier's variable."""
+    env = os.environ if env is None else env
+    text = env.get(TIERS[tier])
+    if text is None:
+        return None
     projects = cfg.projects()
     default = projects[0] if projects else "loop"
     out = []
-    for line in cfg.lines(setting):
+    for line in (line.strip() for line in text.splitlines()):
+        if not line:
+            continue
         repo, sep, command = line.partition(": ")
         if sep and repo in cfg.repos():
             out.append((repo, command))
@@ -102,17 +109,16 @@ def _new_log(evidence, name):
             n += 1
 
 
-def run_gate(cfg, session, repo, command, wait, evidence=None, scratch=None):
-    """Run one gate in <session working_directory>/<repo>. Returns (status, log):
-    status 'passed', 'skipped', 'failed', 'running'. evidence and scratch default
-    to the sessions' evidence dir and the session's scratch dir."""
+def run_gate(cfg, session, repo, command, wait):
+    """Run one gate in <session working_directory>/<repo>, in this environment.
+    Returns (status, log): status 'passed', 'skipped', 'failed', 'running'."""
     cwd = os.path.join(session["working_directory"], repo)
     cacheable = not gitutil.git(cwd, "status", "--porcelain")
     tree = gitutil.git(cwd, "rev-parse", "HEAD^{tree}")
     key = f"{hashlib.sha1(command.encode()).hexdigest()[:12]}-{tree[:12]}"
     if not cacheable:
         key += f"-dirty-{session['name']}"
-    evidence = evidence or _evidence(cfg)
+    evidence = _evidence(cfg)
     passed_path = os.path.join(evidence, "passed.json")
     running_path = os.path.join(evidence, f"running-{key}.json")
     child = None  # the run, if this call started it
@@ -124,16 +130,20 @@ def run_gate(cfg, session, repo, command, wait, evidence=None, scratch=None):
         if run is None or os.path.exists(run["rc"]) and _rc(run) != 0:
             log = _new_log(evidence, f"{session['name']}-{repo}-{key}")
             rc_path = log[:-4] + ".rc"
-            scratch = scratch or os.path.join(session["working_directory"], "scratch")
+            scratch = os.path.join(session["working_directory"], "scratch")
             os.makedirs(scratch, exist_ok=True)
             with open(log, "ab") as f:
                 f.write(f"$ {command}\n# repo {repo}, tree {tree}\n".encode())
                 f.flush()
                 t0 = time.time()  # before it starts: a quick run's status may be written at once
-                child = subprocess.Popen(["bash", "-c", recording(command, rc_path)], cwd=cwd,
-                                         stdout=f, stderr=f, stdin=subprocess.DEVNULL,
-                                         start_new_session=True,
-                                         env=dict(os.environ, SCRATCH_DIR=scratch))
+                try:  # bash from 10km's PATH: the environment's (AGENT_PATH) may lack it
+                    child = subprocess.Popen([config.bash(), "-c", recording(command, rc_path)],
+                                             cwd=cwd, stdout=f, stderr=f,
+                                             stdin=subprocess.DEVNULL, start_new_session=True,
+                                             env={**os.environ, "SCRATCH_DIR": scratch})
+                except OSError as e:  # it never ran: a failed gate, retried next call
+                    f.write(f"gate did not start: {e}\n".encode())
+                    return "failed", log
             run = {"log": log, "rc": rc_path, "command": command, "repo": repo,
                    "pgid": child.pid, "started": process._ps(child.pid, "lstart"),
                    "t0": t0, "session": session["name"]}
@@ -262,41 +272,41 @@ def tail(path, n=40):
         return ""
 
 
+def wait_seconds(env=None):
+    """GATE_WAIT from env (default os.environ), else GATE_WAIT's default."""
+    value = (os.environ if env is None else env).get("GATE_WAIT", "")
+    try:
+        return int(value) if value.strip() else GATE_WAIT
+    except ValueError:
+        return GATE_WAIT
+
+
 def main(argv):
-    if len(argv) != 1 or argv[0] not in ("worker", "validation"):
+    if len(argv) != 1 or argv[0] not in TIERS:
         print("usage: gate worker|validation", file=sys.stderr)
-        return 2
+        return EXIT_REFUSED
     cfg = config.load()
     name = os.environ.get("LOOP_SESSION", "")
     with msm.transaction(cfg.db) as m:
         session = m.one("SELECT * FROM sessions WHERE name = ?", name) if name else None
     if session is None or session["status"] != "active":
         print(f"LOOP_SESSION {name or '(unset)'} is not an active session; stop.", file=sys.stderr)
-        return 2
-    return run_tier(cfg, argv[0], dict(session), cfg.int("GATE_WAIT", 540))
+        return EXIT_REFUSED
+    if gates(cfg, argv[0]) is None:  # fail closed: the gates are unknown (R392)
+        print(f"gates not run: {TIERS[argv[0]]} is not set in this environment: loop.env "
+              "sets no gates for this tier, or couldn't be sourced when this agent was "
+              f"launched. Set {TIERS[argv[0]]} in {config.loop_env_path(cfg.root)} (empty for "
+              "none); it applies to agents launched after it is merged.", file=sys.stderr)
+        return EXIT_REFUSED
+    return run_tier(cfg, argv[0], dict(session), wait_seconds())
 
 
-def operator_main(cfg, argv):
-    """`10km gate <tier>`: the operator's run (see the module doc)."""
-    if len(argv) != 1 or argv[0] not in ("worker", "validation"):
-        print("usage: 10km gate worker|validation", file=sys.stderr)
-        return 2
-    evidence = _evidence(cfg, OPERATOR)
-    place = {"name": OPERATOR, "working_directory": cfg.central}
-    try:
-        return run_tier(cfg, argv[0], place, float("inf"), evidence,
-                        os.path.join(evidence, "scratch"))
-    except KeyboardInterrupt:
-        print("\ninterrupted; the gate keeps running: rerun to wait for it", file=sys.stderr)
-        return EXIT_RUNNING
-
-
-def run_tier(cfg, tier, session, wait, evidence=None, scratch=None):
+def run_tier(cfg, tier, session, wait):
     """Run a tier's gates in order, stopping at the first that fails or is still
     running; print the results as JSON. Returns the exit status."""
     results, status = [], 0
-    for repo, command in gates(cfg, tier):
-        state, log = run_gate(cfg, session, repo, command, wait, evidence, scratch)
+    for repo, command in gates(cfg, tier) or []:
+        state, log = run_gate(cfg, session, repo, command, wait)
         results.append({"repo": repo, "command": command, "result": state, "log": log})
         if state == "running":
             status = EXIT_RUNNING

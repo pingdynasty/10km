@@ -43,6 +43,7 @@ class HistoryCase(LoopCase):
 
 
 class TestClosing(HistoryCase):
+    @testenv.slow
     def test_closing_keeps_the_record_with_its_costs(self):  # R344 R346 R347 R349 R350 R353
         name = self.done_operator()
         self.usage({"session": name, "role": "operator", "total_cost_usd": 0.5},
@@ -68,12 +69,14 @@ class TestClosing(HistoryCase):
         with open(self.cfg.usage_log) as f:
             self.assertEqual([json.loads(x)["session"] for x in f], [name])
 
+    @testenv.slow
     def test_costs_are_null_without_figures(self):  # R347
         name = self.done_operator()
         self.usage({"session": name, "role": "operator"})
         sessions.close(self.cfg, name)
         self.assertEqual((self.row(name)["cost_usd"], self.row(name)["credits"]), (None, None))
 
+    @testenv.slow
     def test_an_active_session_is_expired_and_its_task_returned(self):  # R345 R68
         name = sessions.create(self.cfg, "operator", "mars")["name"]
         sessions.close(self.cfg, name)
@@ -102,6 +105,7 @@ class TestClosing(HistoryCase):
         sessions.close(self.cfg, name)
         self.assertEqual(self.row(name), first)
 
+    @testenv.slow
     def test_a_rerun_after_a_crash_finishes_and_keeps_the_log(self):  # R352 R354
         self.cfg = self.reload(HISTORY_LOGS="on")
         name = self.done_operator()
@@ -119,6 +123,7 @@ class TestClosing(HistoryCase):
 
 
 class TestAgentLog(HistoryCase):
+    @testenv.slow
     def test_off_by_default_and_kept_when_on(self):  # R348 R354
         off = self.done_operator("off")
         self.log(off, "x")
@@ -215,6 +220,7 @@ class TestAgentLog(HistoryCase):
 
 
 class TestClosedSessionsAreHistory(HistoryCase):
+    @testenv.slow
     def test_closed_sessions_are_neither_active_nor_inactive(self):  # R120 R357 R91
         self.start_loop()
         with self.m() as m:
@@ -236,6 +242,7 @@ class TestClosedSessionsAreHistory(HistoryCase):
             m.create("audit", {"period": {"from": "a", "to": "b"}, "summary": "s"})
             self.assertTrue(m.session_create("auditor")["name"].startswith("auditor2-"))
 
+    @testenv.slow
     def test_worker_numbers_count_closed_workers(self):  # R123
         with self.m() as m:
             m.loop_start()
@@ -252,6 +259,7 @@ class TestClosedSessionsAreHistory(HistoryCase):
         w2 = sessions.create(self.cfg, "worker")["name"]
         self.assertTrue(w2.startswith("cycle1-worker2-"), w2)
 
+    @testenv.slow
     def test_list_includes_closed_without_the_log_and_filters_open(self):  # R357
         self.cfg = self.reload(HISTORY_LOGS="on")
         closed = self.done_operator("a")
@@ -266,6 +274,7 @@ class TestClosedSessionsAreHistory(HistoryCase):
             self.assertEqual(msm.to_dict(m.get_row("session", closed))["agent_log"], "kept")
 
 
+@testenv.slow
 class TestRemove(HistoryCase):
     def run_msm(self, *args, session=None):
         env = dict(os.environ, MSM_DB=self.cfg.db)
@@ -288,6 +297,7 @@ class TestRemove(HistoryCase):
         self.assertEqual(self.run_msm("session", "get", closed).returncode, msm.ENOENT)
 
 
+@testenv.slow
 class TestKind(HistoryCase):
     def run_msm(self, *args):
         env = dict(os.environ, MSM_DB=self.cfg.db)

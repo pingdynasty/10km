@@ -13,7 +13,10 @@ requirements are in [requirements.md](requirements.md); how a loop is used is in
 - `hooks/`: git hooks (Bash).
 - `scripts/`: developer tools, e.g. `scripts/isolated` (see Testing).
 - `prompts/`: role prompts. Each loop adapts these.
-- `config.env`: loop settings, sourced as shell; environment variables override.
+- `defaults.env`: 10km's default for every setting (`KEY=value`), changed only here;
+  `tenkm/loop.env.template`: the `loop.env` `10km create` gives a loop (its gates,
+  empty, and project setup, which reach every agent's environment at launch). The operator's settings are `10km config`'s (docs/usage.md,
+  "Settings").
 - `docs/`: requirements, usage, this file.
 - `tests/`: unit and script tests, the conformance map, and an end-to-end smoke
   test with a fake agent.
@@ -31,21 +34,33 @@ requirements are in [requirements.md](requirements.md); how a loop is used is in
 ## Testing
 
 ```sh
-make test         # unit and script tests, in parallel: python3 tests/run.py
+make test         # the quick set, in parallel: python3 tests/run.py
+make test-all     # everything, the slow tests too: python3 tests/run.py --all
 make smoke        # end to end with a fake agent, in the container (needs Docker)
 make smoke-host   # the same end-to-end test on this host (Linux or macOS)
 make agent-test   # tests that run a real agent harness (spend credits)
 make conformance  # the official MCP SDK's client against `10km mcp` (MCP_SDK_PYTHON)
 ```
 
-Run the unit tests before every commit; run the smoke test when changing scripts,
-the Dispatcher or the Curator flow.
+Run `make test` before every commit, and `make test-all` before a pull request (or
+let CI run it: it runs `make test-all` on Python 3.9 and the newest Python, M105);
+run the smoke test when changing scripts, the Dispatcher or the Curator flow.
+
+- `make test` is the quick set: every module's unit tests, about a minute. Slow
+  tests (end-to-end scenarios, full curation passes, whole loops with the fake
+  agent, anything that takes more than a second or two on its own) run only in
+  `make test-all`. Mark a slow
+  test method or class with `@testenv.slow` (subclasses inherit it; in a class
+  with `setUpClass`, mark the class), or a whole module with `SLOW = True` at its
+  top level. `python3 tests/run.py --slow` runs only the slow tests; the
+  `Slowest:` list at the end of a run shows what to mark.
 
 - `tests/run.py` runs each test (or test class with shared setup) in its own
   process: `-j N` sets the jobs (default: the CPU count; `make test JOBS=4`), `-v`
   lists every test, and patterns pick tests by id
-  (`python3 tests/run.py test_msm TestDispatch`). It ends with the slowest tests.
-  `python3 -m unittest discover tests` also works, serially.
+  (`python3 tests/run.py test_msm TestDispatch`; add `--all` to include slow
+  ones). It ends with the slowest tests. `python3 -m unittest discover tests`
+  also works, serially, and runs everything.
 - Tests must be safe to run in parallel: temporary roots, no fixed ports or shared
   paths.
 - Tests must be safe on any host. A test signals only processes it started and still
@@ -67,8 +82,13 @@ the Dispatcher or the Curator flow.
   in the current directory. `tests/test_isolated.py` tests it.
 - Tests never launch a real agent harness. Every test module imports
   `tests/testenv.py` first, which drops the caller's loop and agent settings and
-  selects `tests/config.env`, where every agent command fails (exit 97) unless the
-  test sets a fake (e.g. `LOOP_AGENT`, `tests/fake-agent`).
+  sets `LOOP_DEFAULTS` to `tests/defaults.env`, read after `defaults.env`, where every
+  agent command fails (exit 97) unless the test sets a fake (e.g. `LOOP_AGENT`,
+  `tests/fake-agent`) in its loop's `config.json`: the environment sets no setting,
+  so `LoopCase`, `ScriptLoop` and their helpers write the 10km settings they are
+  given there (`testenv.write_settings`), and pass the rest (gates, `FAKE_*`) in the
+  environment. Test loops get the template's `loop.env` (empty gates), never a
+  fork's gates.
   `tests/test_no_agent.py` guards this. Tests that run a real harness go in
   `tests/agent/` and run only with `make agent-test` (`tests/agent/README.md`).
 - The end-to-end test, `tests/smoke.sh`, needs Bash, git, jq and Python 3.9+. It
@@ -94,7 +114,7 @@ the Dispatcher or the Curator flow.
   pending: map a new `Mn` when you add it.
 - `loopstate.schema.json` is generated from the State block of the requirements:
   after changing that block run `python3 -m tenkm.schema` (a test checks it).
-- A loop's gates are plain commands, e.g.
+- A loop's gates are plain commands in its `loop.env`, e.g.
   `WORKER_GATES="10km: python3 tests/run.py -j 4"`.
 
 ## Commits and branches

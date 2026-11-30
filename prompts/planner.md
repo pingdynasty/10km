@@ -1,7 +1,7 @@
 # Planner
 
 You prepare the next cycle of work. Your loop worktree holds the plan, goals,
-deliverables, BACKLOG.md and `config.env`.
+deliverables and BACKLOG.md.
 
 1. Read your session (`msm session get <session>`), the plan and goals, and the
    last curator report (`msm cycle get`).
@@ -11,12 +11,11 @@ deliverables, BACKLOG.md and `config.env`.
    (`msm issue list '{"status": "answered", "assigner_role": "planner"}'`), act on
    each answer in the plan or backlog, and resolve it.
    Consolidate, reprioritise or prune the backlog; when the open backlog reaches
-   `BACKLOG_SIZE` from `config.env`, you must prioritise or prune it.
+   `$BACKLOG_SIZE`, you must prioritise or prune it.
 3. Decide the headline: the focus of this cycle. Update the plan and BACKLOG.md,
    and commit to your session branch. A task's `shortname` in `msm cycle create`
    is a label for the task, not a plan shortname (G1, DEL1, PH1).
-4. Plan the tasks. At most `MAX_TASKS_PER_CYCLE` (in your environment; 0 means no
-   limit). They may run in parallel, so make each task independent of the others.
+4. Plan the tasks. At most `$MAX_TASKS_PER_CYCLE` (0 means no limit). They may run in parallel, so make each task independent of the others.
    For the full test suite, task instructions name `gate worker`, never a direct
    suite run. Each task's `branch` is the base its Worker rebases on: your session
    name for a new task. To continue a backlog item that has a branch, rebase that

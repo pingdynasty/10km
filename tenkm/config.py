@@ -1,11 +1,20 @@
-"""tenkm.config: loop settings.
+"""tenkm.config: loop settings (docs/usage.md, "Settings").
 
-Settings come from `config.env` in the central loop worktree, sourced as shell, so
-it can use `${NAME-default}` to let the environment override it. Before the central
-worktree exists (during init), the config.env next to this code is used. host.env
-(the host's) is sourced first and wins over config.env; `.10km/config.json` (the
-operator's, written by `10km config set`) wins over both; the environment wins
-over all three (R338, R371).
+Each setting has one home, and every 10km process reads the files itself when it
+starts:
+
+- `defaults.env`, next to this code: 10km's defaults, every 10km setting, KEY=value;
+- `.10km/config.json` in the state directory: the settings the operator sets
+  (`10km config set`), over the defaults.
+
+The environment sets no setting. It says only which loop this is: LOOP_ROOT and the
+state paths (MSM_DB, MSM_LOG, USAGE_LOG), and, in 10km's tests, LOOP_DEFAULTS.
+
+`loop.env` in the central loop worktree is not read for settings: it is sourced
+only when an agent is launched, to build its environment (launch_env), and holds
+the loop's gates (WORKER_GATES, VALIDATION_GATES, GATE_WAIT), which `gate` reads
+from the agent's environment. A change applies to the next process launched; an
+agent keeps the environment it was launched with.
 
     from tenkm import config
     cfg = config.load()
@@ -14,28 +23,49 @@ over all three (R338, R371).
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 
 CODE_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 BIN = os.path.join(CODE_ROOT, "bin")
-STATE_PATHS = ("MSM_DB", "MSM_LOG", "USAGE_LOG")  # relative to the loop root
-STORE = "config.json"  # in the state directory: `10km config set` (R371)
+DEFAULTS = os.path.join(CODE_ROOT, "defaults.env")
+LOOP_TEMPLATE = os.path.join(CODE_ROOT, "tenkm", "loop.env.template")
+LOOP_ENV = "loop.env"  # in the central loop worktree
+STORE = "config.json"  # in the state directory: `10km config set`
+# A file read after defaults.env, at the defaults' level: 10km's tests set it
+# (tests/testenv.py) to make every agent command fail unless a test sets a fake.
+TEST_DEFAULTS = "LOOP_DEFAULTS"
+# Where the loop's state is, relative to the loop root: from the environment only,
+# and at an agent's launch set as its session's variables.
+STATE_PATHS = ("MSM_DB", "MSM_LOG", "USAGE_LOG")
+# The loop's own settings: only in loop.env, so in agents' environment; `gate` reads
+# them from there. Not 10km settings: `10km config set` refuses them.
+LOOP_SETTINGS = ("WORKER_GATES", "VALIDATION_GATES", "GATE_WAIT")
 NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
-DEFAULT = re.compile(r'^([A-Z][A-Z0-9_]*)="\$\{\1-', re.M)
-ROLE_TIMEOUTS = ("PLANNER_TIMEOUT", "WORKER_TIMEOUT", "CURATOR_TIMEOUT", "AUDITOR_TIMEOUT")
-HOST_SETTINGS = ("LOOP_AGENT", "PLANNER_AGENT", "WORKER_AGENT", "CURATOR_AGENT",
-                 "AUDITOR_AGENT", "OPERATOR_AGENT")
-# The settings load() exported from host.env: {name: [the value before, the value
-# exported]}, as JSON. A child process reads it to tell them from settings its
-# caller set, so it reads the files again with the same precedence (R338, R371).
-EXPORTED = "LOOP_EXPORTED"
-SHELL_VARS = ("_", "SHLVL", "PWD", "OLDPWD")  # bash's own, not host.env's
+ASSIGNMENT = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$')
+LOOP_ENV_TIMEOUT = 10  # seconds sourcing loop.env may take before it is a config error
+SHELL_VARS = ("_", "SHLVL", "PWD", "OLDPWD")  # bash's own, not loop.env's
+# A session's variables: what 10km sets in an agent's environment last, at its
+# launch (SCRATCH_DIR: gate, in a gate run's); loop.env doesn't override them.
+SESSION_VARS = ("LOOP_ROOT", "LOOP_SESSION", "SESSION", "MSM_DB", "MSM_LOG", "USAGE_LOG",
+                "PROMPT_FILE", "FIRST_MESSAGE", "ONE_SHOT", "SCRATCH_DIR")
+ROLES = ("planner", "worker", "curator", "auditor")
+# What `10km config show` leaves out, and so the Dispatcher's agents don't get in
+# their environment (shown_settings): commands, which may hold secrets (NOTIFY_CMD,
+# LAUNCHER, and every *_AGENT setting: NOT_SHOWN_SUFFIX), and AGENT_PATH (agents
+# get it as PATH).
+NOT_SHOWN = ("NOTIFY_CMD", "LAUNCHER", "AGENT_PATH")
+NOT_SHOWN_SUFFIX = "_AGENT"
 
 
 class Config(dict):
-    """Settings as a dict of strings, with typed accessors and derived paths."""
+    """Settings as a dict of strings (LOOP_ROOT and the state paths from the
+    environment, then each setting at its effective value), with typed accessors and
+    derived paths."""
 
-    sources = {}  # setting name -> where its value comes from (load sets it)
+    sources = {}       # setting name -> where its value comes from (load sets it)
+    store_ignored = ()  # settings config.json holds that `set` refuses: ignored
 
     @property
     def root(self):
@@ -70,12 +100,16 @@ class Config(dict):
 
     @property
     def store_path(self):
-        """The operator's settings, written by `10km config set` (R371)."""
+        """The operator's settings, written by `10km config set`."""
         return os.path.join(self.state_dir, STORE)
 
+    @property
+    def loop_env_path(self):
+        return loop_env_path(self.root)
+
     def source(self, name):
-        """Where a setting's value comes from: "environment", "config.json",
-        "host.env", "config.env", or None when it isn't set (R370)."""
+        """Where a setting's value comes from: "config.json", "defaults.env", or None
+        when it isn't set."""
         return self.sources.get(name) if name in self else None
 
     def int(self, name, default):
@@ -133,22 +167,45 @@ def default_root():
     return "/loop"
 
 
-def config_path(root):
-    path = os.environ.get("LOOP_CONFIG") or os.path.join(root, "central", "loop", "config.env")
-    if not os.path.exists(path):
-        path = os.path.join(CODE_ROOT, "config.env")
-    return path
+def loop_env_path(root):
+    return os.path.join(root, "central", "loop", LOOP_ENV)
 
 
 def store_path(root):
     return os.path.join(root, ".10km", STORE)
 
 
-def read_store(root):
-    """The settings in <root>/.10km/config.json, a JSON object of setting names to
+def read_defaults(path=DEFAULTS):
+    """A defaults file's settings: KEY=value lines, the value as is to the end of its
+    line (a pair of surrounding double quotes removed); # comments and blank lines
+    skipped. A missing file is no settings."""
+    out = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except FileNotFoundError:
+        return out
+    for line in text.splitlines():
+        m = ASSIGNMENT.match(line.strip())
+        if not m or line.lstrip().startswith("#"):
+            continue
+        value = m.group(2)
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            value = value[1:-1]
+        out[m.group(1)] = value
+    return out
+
+
+def keys():
+    """Every 10km setting: those defaults.env sets (`10km config set` accepts each)."""
+    return set(read_defaults())
+
+
+def read_store_file(root):
+    """Every setting in <root>/.10km/config.json, a JSON object of setting names to
     strings (numbers are taken as their text), and an error message or None. A
     missing file is no settings; an unreadable or malformed one is no settings and
-    an error (R373)."""
+    an error."""
     path = store_path(root)
     try:
         with open(path, encoding="utf-8") as f:
@@ -169,144 +226,129 @@ def read_store(root):
     return out, None
 
 
-def settable(root):
-    """R372: the settings config.json may hold: those config.env sets (this code's
-    and the loop's, as `X="${X-...}"`), the per-role time-outs and BUDGET_TOTAL;
-    not the state paths, nor the host's agent commands."""
-    names = set(ROLE_TIMEOUTS) | {"BUDGET_TOTAL"}
-    for path in (os.path.join(CODE_ROOT, "config.env"), config_path(root)):  # LOOP_CONFIG too
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                names.update(DEFAULT.findall(f.read()))
-        except OSError:
-            continue
-    return names - set(STATE_PATHS) - set(HOST_SETTINGS)
-
-
-def _exported():
-    """EXPORTED's record, {} if unset or unreadable."""
-    try:
-        marks = json.loads(os.environ.get(EXPORTED) or "{}")
-    except ValueError:
-        return {}
-    if not isinstance(marks, dict):
-        return {}
-    return {k: v for k, v in marks.items() if isinstance(v, list) and len(v) == 2}
-
-
-def _caller_env():
-    """os.environ as the caller set it: each setting this process (or a parent)
-    exported from host.env, and still holding that value, put back as it was."""
-    env = dict(os.environ)
-    env.pop(EXPORTED, None)
-    for k, (before, value) in _exported().items():
-        if env.get(k) != value:
-            continue  # changed since: the caller's
-        if before is None:
-            env.pop(k, None)
-        else:
-            env[k] = before
-    return env
-
-
-def _export(given, hosted, cfg):
-    """Export what host.env sets, at its effective value (config.json's where it
-    wins), and record it in EXPORTED; put back what an earlier load exported that
-    host.env no longer sets."""
-    old = _exported()
-    marks = {}
-    for k in hosted:
-        value = cfg.get(k)
-        if value is None:
-            continue
-        marks[k] = [given.get(k), value]
-        if os.environ.get(k) != value:
-            os.environ[k] = value
-    for k, (before, value) in old.items():
-        if k not in marks and os.environ.get(k) == value:
-            if before is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = before
-    if marks:
-        os.environ[EXPORTED] = json.dumps(marks, sort_keys=True)
-    else:
-        os.environ.pop(EXPORTED, None)
+def read_store(root, allowed=None):
+    """config.json's settings `set` accepts (allowed, default keys()),
+    an error or None (read_store_file), and the names it holds that `set` doesn't
+    accept, which are ignored."""
+    stored, error = read_store_file(root)
+    allowed = keys() if allowed is None else allowed
+    ignored = sorted(k for k in stored if k not in allowed)
+    return {k: v for k, v in stored.items() if k in allowed}, error, ignored
 
 
 def _pairs(items):
     return dict(item.split("=", 1) for item in items if "=" in item)
 
 
-def host_env_path(root):
-    """This host's settings: <root>/host.env, outside the repos."""
-    return os.path.join(root, "host.env")
+def bash():
+    """bash on this process's PATH, else /bin/bash: for running commands in an
+    environment whose PATH (AGENT_PATH) may not hold it. In a process running in an
+    agent's environment (`gate`, an agent's `notify`), this PATH is the agent's."""
+    return shutil.which("bash") or "/bin/bash"
 
 
-def load(root=None):
-    """Read host.env, then config.env, with the current environment applied, then
-    .10km/config.json, and return a Config. Settings are written X="${X-default}",
-    so the environment overrides both, and host.env overrides config.env.
-    config.json's settings override both files but not the environment (R371).
-    What host.env sets is also exported, at its effective value (config.json's
-    where that wins), so agents, gates and every command they run inherit it; it is
-    recorded in LOOP_EXPORTED, so a child's load() takes it for host.env's, not the
-    caller's, and reads the files again: a change to config.json applies to the
-    next command that loads the settings, even under a long-running run-loop."""
-    env = _caller_env()
-    if root:
-        env["LOOP_ROOT"] = root
-    env.setdefault("LOOP_ROOT", default_root())
-    given = dict(env)  # the environment, which wins over every file
-    path = config_path(env["LOOP_ROOT"])
-    host = host_env_path(env["LOOP_ROOT"])
-    stored, store_error = read_store(env["LOOP_ROOT"])
-    allowed = settable(env["LOOP_ROOT"])
-    ignored = sorted(k for k in stored if k not in allowed)
-    if ignored and not store_error:  # R373: only what `set` accepts
-        store_error = (f"{store_path(env['LOOP_ROOT'])}: ignored {', '.join(ignored)}: not "
-                       "settings `10km config set` accepts")
-    stored = {k: v for k, v in stored.items() if k in allowed and k not in given}
-    hosted = {}
-    host_set = set()
-    if os.path.exists(path) or os.path.exists(host):
-        script = ('set -a; if [ -f "$2" ]; then . "$2" >&2 || exit $?; fi; printf "TENKM_HOST_ENV=1\\0"; env -0; printf "TENKM_HOST_ENV=0\\0"; '
-                  'if [ -f "$1" ]; then . "$1" >&2 || exit $?; fi; set +a; '
-                  'printf "TENKM_CONFIG_OK=1\\0"; env -0')
-        out = subprocess.run(["bash", "-c", script, "config", path, host],
-                             env=env, capture_output=True, check=False)
-        items = out.stdout.decode().split("\0")
-        if out.returncode == 0 and "TENKM_CONFIG_OK=1" in items:
-            hosted = _pairs(items[items.index("TENKM_HOST_ENV=1") + 1:
-                                  items.index("TENKM_HOST_ENV=0")])
-            host_set = {k for k, v in hosted.items()
-                        if env.get(k) != v and k not in SHELL_VARS}
-            env = _pairs(items[items.index("TENKM_CONFIG_OK=1") + 1:])
-        else:
-            # A broken config must not stop the loop; keep the environment and report.
-            failed = "config.env" if "TENKM_HOST_ENV=0" in items else "host.env"
-            env["TENKM_CONFIG_ERROR"] = (f"{failed} failed: " + out.stderr.decode().strip()
-                                         ).rstrip(": ")
-    if store_error:  # a broken config.json must not stop the loop either (R373)
-        env["TENKM_STORE_ERROR"] = store_error
-    sources = {}
-    for k, v in env.items():
-        if k in given and given[k] == v:
-            sources[k] = "environment"
-        elif k in hosted and hosted[k] == v and given.get(k) != v:
-            sources[k] = "host.env"
-        else:
-            sources[k] = "config.env"
-    env.update(stored)
-    sources.update(dict.fromkeys(stored, "config.json"))
-    cfg = Config(env)
-    cfg.sources = sources
-    cfg["LOOP_CONFIG_PATH"] = path
-    cfg["LOOP_HOST_ENV_PATH"] = host
-    # Exported, so msm calls in this process and its children use the same files.
+def read_loop_env(path, env, settings=(), timeout=None):
+    """Source loop.env with bash in env, without the names in settings (so it sets
+    its own values for them). Returns (what it sets or changes, error or None). A
+    missing file sets nothing; one that takes over timeout seconds (default
+    LOOP_ENV_TIMEOUT) is an error."""
+    timeout = LOOP_ENV_TIMEOUT if timeout is None else timeout
+    if not os.path.exists(path):
+        return {}, None
+    clean = {k: v for k, v in env.items() if k not in settings}
+    script = ('set -a; . "$1" >&2 || exit $?; set +a; printf "TENKM_LOOP_ENV_OK=1\\0"; '
+              '"$2" -0')
+    # bash and env from this process's PATH: env's PATH (an agent's) may lack them.
+    printenv = shutil.which("env") or "/usr/bin/env"
+    try:
+        out = subprocess.run([bash(), "-c", script, "loop.env", path, printenv], env=clean,
+                             stdin=subprocess.DEVNULL, capture_output=True, check=False,
+                             timeout=timeout)
+    except subprocess.TimeoutExpired:  # run() has killed its bash
+        return {}, f"loop.env failed ({path}): it took over {timeout:g} s"
+    except OSError as e:
+        return {}, f"loop.env failed ({path}): {e}"
+    items = out.stdout.decode("utf-8", "surrogateescape").split("\0")
+    if out.returncode or "TENKM_LOOP_ENV_OK=1" not in items:
+        error = out.stderr.decode("utf-8", "replace").strip()
+        return {}, f"loop.env failed ({path}): {error or f'exit status {out.returncode}'}"
+    after = _pairs(items[items.index("TENKM_LOOP_ENV_OK=1") + 1:])
+    return {k: v for k, v in after.items()
+            if clean.get(k) != v and k not in SHELL_VARS}, None
+
+
+def load(root=None, env=None):
+    """The settings: defaults.env (and LOOP_DEFAULTS), then config.json's, over them.
+    From the environment (env, default os.environ) only LOOP_ROOT, the state paths
+    and LOOP_DEFAULTS. Reads no loop.env; changes nothing in os.environ."""
+    env = os.environ if env is None else env
+    root = root or env.get("LOOP_ROOT") or default_root()
+    defaults = read_defaults()
+    names = set(defaults)
+    if env.get(TEST_DEFAULTS):
+        defaults.update(read_defaults(env[TEST_DEFAULTS]))
+    stored, store_error, store_ignored = read_store(root, names)
+    cfg = Config(defaults)
+    cfg.update(stored)
+    cfg.sources = dict(dict.fromkeys(defaults, "defaults.env"),
+                       **dict.fromkeys(stored, "config.json"))
+    cfg.store_ignored = store_ignored
+    cfg["LOOP_ROOT"] = root
+    if store_error:  # a broken file must not stop the loop; report it
+        cfg["TENKM_STORE_ERROR"] = store_error
     for name in STATE_PATHS:
-        if cfg.get(name):
-            cfg[name] = os.path.join(os.path.abspath(cfg.root), cfg[name])
-            os.environ[name] = cfg[name]
-    _export(given, host_set, cfg)
+        if env.get(name):
+            cfg[name] = os.path.join(os.path.abspath(root), env[name])
     return cfg
+
+
+def loop_env(cfg, base):
+    """What loop.env sets or changes when sourced in base, and an error or None."""
+    return read_loop_env(loop_env_path(cfg.root), base)
+
+
+def launch_env(cfg, base):
+    """The environment an agent 10km launches starts from (R384, steps a-c), and an
+    error or None: base (the launching command's), PATH set to AGENT_PATH if it is
+    set, then loop.env sourced in it with that PATH: whatever it sets or changes (PATH
+    too) overrides base, apart from the session's variables. If loop.env can't be
+    sourced it adds nothing, and the error says why: the agent is launched without
+    it. The loop's own settings (the gates) are dropped from base first, so they
+    come only from this loop.env, or are unset and fail closed (R392)."""
+    env = {k: v for k, v in base.items() if k not in LOOP_SETTINGS}
+    if cfg.get("AGENT_PATH"):
+        env["PATH"] = cfg["AGENT_PATH"]
+    changed, error = loop_env(cfg, env)
+    env.update((k, v) for k, v in changed.items() if k not in SESSION_VARS)
+    return env, error
+
+
+def shown(name):
+    """True for a setting `10km config show` prints and agents get (NOT_SHOWN)."""
+    return name not in NOT_SHOWN and not name.endswith(NOT_SHOWN_SUFFIX)
+
+
+def shown_settings(cfg):
+    """What `10km config show` prints and the Dispatcher's (and launch-test's) agents
+    get in their environment (R384, step d): every 10km setting but NOT_SHOWN's, at its
+    effective value (empty when unset), the numbers the Dispatcher reads as it
+    applies them: MAX_TASKS_PER_CYCLE 0 and SESSION_TIMEOUT 3600 when unset or not a
+    number, each <ROLE>_TIMEOUT else SESSION_TIMEOUT."""
+    out = {name: cfg.get(name, "") for name in sorted(keys()) if shown(name)}
+    out["MAX_TASKS_PER_CYCLE"] = str(cfg.int("MAX_TASKS_PER_CYCLE", 0))
+    out["SESSION_TIMEOUT"] = str(cfg.int("SESSION_TIMEOUT", 3600))
+    for role in ROLES:
+        out[f"{role.upper()}_TIMEOUT"] = str(cfg.timeout(role))
+    return out
+
+
+def command(script):
+    """The argv that runs one of 10km's own scripts: a Python script with the
+    interpreter running this code (a host's python3 may be too old), else as is."""
+    try:
+        with open(script, "rb") as f:
+            first = f.readline(200)
+    except OSError:
+        first = b""
+    return [sys.executable, script] if first.startswith(b"#!") and b"python" in first \
+        else [script]

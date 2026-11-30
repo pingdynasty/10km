@@ -1,7 +1,8 @@
 """tenkm.presets: agent commands for the harnesses 10km knows (R153).
 
-Agent commands are this host's settings: they go in host.env. There is no
-default: with none set, launches fail and say so.
+Agent commands are the operator's settings (`10km config set`); `10km create
+--agent NAME` sets a preset's. There is no default: with none set, launches fail
+and say so.
 
 LOOP_AGENT runs every role, with SESSION, PROMPT_FILE and FIRST_MESSAGE set; it
 must run without asking. Usage figures reach USAGE_LOG only from harnesses that
@@ -53,10 +54,6 @@ def command(name, setting):
     return PRESETS[name][setting]
 
 
-def host_env_lines(name):
-    """host.env lines setting a preset's commands, unless the environment does."""
-    lines = [f"# Agent commands: the {name} preset."]
-    for setting, cmd in PRESETS[name].items():
-        assert "'" not in cmd
-        lines.append(f"[ -n \"${{{setting}+x}}\" ] || {setting}='{cmd}'")
-    return lines
+def settings(name):
+    """A preset's agent commands, as settings: {LOOP_AGENT: ..., OPERATOR_AGENT: ...}."""
+    return dict(PRESETS[name])
