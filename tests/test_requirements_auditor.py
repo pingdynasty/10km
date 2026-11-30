@@ -74,6 +74,7 @@ class TestKickoff(ScriptCase):
     def test_kickoff_creates_the_database_and_runs_in_central_without_a_session(self):
         """R287 R289 R290."""
         os.remove(self.loop.db)
+        os.remove(os.path.join(self.loop.root, ".10km", "database"))  # never initialised (R342)
         cwd, env, message = self.kickoff()
         self.assertTrue(os.path.exists(self.loop.db))
         self.assertEqual(os.path.realpath(cwd), os.path.realpath(self.loop.repo("loop")))
