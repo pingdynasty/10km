@@ -1,12 +1,19 @@
 # Tests for 10km. See the Testing section of docs/contributing.md.
 IMAGE ?= 10km
 
-.PHONY: test agent-test conformance scenarios smoke smoke-host
+.PHONY: test test-all agent-test conformance scenarios smoke smoke-host
 
-# Unit, script and fake-agent tests, in parallel (JOBS=N; default: CPU count).
+# The quick set: unit, script and fake-agent tests except the slow ones
+# (testenv.slow, or SLOW = True in a module), in parallel (JOBS=N; default: CPU
+# count). Run before every commit.
 JOBS ?=
 test:
 	python3 tests/run.py $(if $(JOBS),-j $(JOBS))
+
+# Everything: the quick set and the slow tests (end to end, scenarios, full
+# curation passes). CI runs it; run it before a pull request.
+test-all:
+	python3 tests/run.py --all $(if $(JOBS),-j $(JOBS))
 
 # The official MCP SDK's client against `10km mcp` (M107). MCP_SDK_PYTHON: the
 # Python of a virtualenv with the SDK (test-only, no network).

@@ -481,6 +481,7 @@ class SessionsBase(Base):
                               capture_output=True, text=True, check=True).stdout.strip()
 
 
+@testenv.slow
 class TestSessionSearch(SessionsBase):
     """M113: sessions.search over open and closed sessions (sessionfixtures' loop: four
     open sessions and CANCELLED, closed, $0.25)."""
@@ -608,6 +609,7 @@ class TestSessionSearch(SessionsBase):
         self.assertNotIn(sessionfixtures.CANCELLED, names)
 
 
+@testenv.slow
 class TestSessionWorktrees(SessionsBase):
     """M84: sessions.worktrees, per repo, on a session with commits, uncommitted files
     and a moved main."""
@@ -704,6 +706,7 @@ class TestSessionWorktrees(SessionsBase):
         self.assertEqual(snapshot(), before)
 
 
+@testenv.slow
 class TestOperatorCommits(SessionsBase):
     """M85: sessions.get's `commits` for an operator session whose record was removed (M71)."""
 
@@ -743,6 +746,7 @@ class TestOperatorCommits(SessionsBase):
         self.assertEqual(set(to_mtv01('sessions.get', out)), {'session', 'usage', 'task', 'name'})
 
 
+@testenv.slow
 class TestSessionOutcome(SessionsBase):
     """M110's exit_code and M111's cancelled on sessions.get (sessionfixtures' loop)."""
 
@@ -807,6 +811,7 @@ class TestSessionOutcome(SessionsBase):
         self.assertEqual(out['offset'], 40 * 1024)       # the cap (1 MB) is above the file
 
 
+@testenv.slow
 class TestReposAndDocs(Base):
     def test_repos_status(self):
         """M55: each central repo's branch, last commit, dirty files, ahead and behind; a folder

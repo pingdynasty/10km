@@ -31,21 +31,33 @@ requirements are in [requirements.md](requirements.md); how a loop is used is in
 ## Testing
 
 ```sh
-make test         # unit and script tests, in parallel: python3 tests/run.py
+make test         # the quick set, in parallel: python3 tests/run.py
+make test-all     # everything, the slow tests too: python3 tests/run.py --all
 make smoke        # end to end with a fake agent, in the container (needs Docker)
 make smoke-host   # the same end-to-end test on this host (Linux or macOS)
 make agent-test   # tests that run a real agent harness (spend credits)
 make conformance  # the official MCP SDK's client against `10km mcp` (MCP_SDK_PYTHON)
 ```
 
-Run the unit tests before every commit; run the smoke test when changing scripts,
-the Dispatcher or the Curator flow.
+Run `make test` before every commit, and `make test-all` before a pull request (or
+let CI run it: it runs `make test-all` on Python 3.9 and the newest Python, M105);
+run the smoke test when changing scripts, the Dispatcher or the Curator flow.
+
+- `make test` is the quick set: every module's unit tests, about a minute. Slow
+  tests (end-to-end scenarios, full curation passes, whole loops with the fake
+  agent, anything that takes more than a second or two on its own) run only in
+  `make test-all`. Mark a slow
+  test method or class with `@testenv.slow` (subclasses inherit it; in a class
+  with `setUpClass`, mark the class), or a whole module with `SLOW = True` at its
+  top level. `python3 tests/run.py --slow` runs only the slow tests; the
+  `Slowest:` list at the end of a run shows what to mark.
 
 - `tests/run.py` runs each test (or test class with shared setup) in its own
   process: `-j N` sets the jobs (default: the CPU count; `make test JOBS=4`), `-v`
   lists every test, and patterns pick tests by id
-  (`python3 tests/run.py test_msm TestDispatch`). It ends with the slowest tests.
-  `python3 -m unittest discover tests` also works, serially.
+  (`python3 tests/run.py test_msm TestDispatch`; add `--all` to include slow
+  ones). It ends with the slowest tests. `python3 -m unittest discover tests`
+  also works, serially, and runs everything.
 - Tests must be safe to run in parallel: temporary roots, no fixed ports or shared
   paths.
 - Tests must be safe on any host. A test signals only processes it started and still

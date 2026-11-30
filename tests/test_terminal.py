@@ -170,6 +170,7 @@ class TerminalCase(OneShotCase):
         return opsessions.terminal_status(self.dir(name)).get("code") is not None
 
 
+@testenv.slow
 class TestStartTerminal(TerminalCase):
     def test_starts_detached_on_a_terminal(self):  # M90 M91 M77 M85 M93
         name = self.started("--cols", "90", "--rows", "20")
@@ -220,6 +221,7 @@ class TestStartTerminal(TerminalCase):
         self.assertIsNone(self.data().session(name)["kind"])
 
 
+@testenv.slow
 class TestRunTerminal(TerminalCase):
     def test_refused_while_alive_then_continues_the_log(self):  # M94
         name = self.started("--cols", "70", "--rows", "21")
@@ -260,6 +262,7 @@ class TestRunTerminal(TerminalCase):
         self.assertExit(self.loop.run("10km", "session", "run", plain), 1)  # usage
 
 
+@testenv.slow
 class TestStopAndCancel(TerminalCase):
     def test_stop_stops_the_agent_and_its_host(self):  # M80
         name = self.started()
@@ -309,6 +312,7 @@ class TestStopAndCancel(TerminalCase):
 
 
 class TestTerminalTools(TerminalCase):
+    @testenv.slow
     def test_read_from_an_offset_returns_exactly_the_bytes_after_it(self):  # M97
         name = self.started()
         self.type(name, b"caf\xc3\xa9 \x1b[1mbold\x1b[0m\r")
@@ -335,6 +339,7 @@ class TestTerminalTools(TerminalCase):
         with self.assertRaises(ToolError):
             self.read("operator-nobody-abcd1234")
 
+    @testenv.slow
     def test_a_done_session_s_agent_is_alive_until_it_exits(self):  # M97
         name = self.started()
         self.loop.msm("session", "done", name, session=name)   # as its agent does
@@ -347,6 +352,7 @@ class TestTerminalTools(TerminalCase):
         got = self.read(name)
         self.assertEqual((got["alive"], got["code"]), (False, 5))
 
+    @testenv.slow
     def test_closing_a_done_session_stops_its_agent(self):  # R345
         name = self.started()
         self.loop.msm("session", "done", name, session=name)   # then it stays at its prompt
@@ -356,6 +362,7 @@ class TestTerminalTools(TerminalCase):
         self.assertIs(self.alive(name), False)                  # not left running without its worktree
         self.assertEqual((self.record(name)["status"], self.record(name)["closed"]), ("done", 1))
 
+    @testenv.slow
     def test_write_and_resize(self):  # M98 M99
         name = self.started()
         tools = self.tools()

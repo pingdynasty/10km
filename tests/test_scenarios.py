@@ -23,6 +23,8 @@ import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from test_scripts import ScriptCase  # noqa: E402
 from tenkm import msm  # noqa: E402
 
+SLOW = True  # whole loops end to end with the fake agent: in make test-all only
+
 
 def alive(pid):
     """True while process pid exists (agents are not our children: no zombies)."""

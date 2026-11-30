@@ -43,6 +43,7 @@ class OperatorCase(ScriptCase):
 
 
 class TestDoctor(OperatorCase):
+    @testenv.slow
     def test_healthy_loop_passes_every_check_and_changes_nothing(self):  # R28 R34
         before = snapshot(self.tmp)
         p = self.tenkm("doctor", WORKER_GATES="python3 tests/run.py\nloop: test -f config.env")
@@ -86,6 +87,7 @@ class TestDoctor(OperatorCase):
         self.assertIn("run 10km init", checks["repo project hooks"][1])
         self.assertEqual(checks["repo project main branch"], (False, "gone: no such branch"))
 
+    @testenv.slow
     def test_the_old_branch_key_is_read_and_named(self):
         project = self.loop.repo("project")
         branch = self.loop.git(project, "config", "tenkm.defaultBranch")
@@ -103,6 +105,7 @@ class TestDoctor(OperatorCase):
         self.assertEqual(checks["repo project hooks"],
                          (True, "repo sets its own core.hooksPath; loop hooks not installed"))
 
+    @testenv.slow
     def test_broken_config_and_old_git_fail(self):
         fake = os.path.join(self.tmp, "fakebin")
         os.makedirs(fake)
@@ -122,6 +125,7 @@ class TestDoctor(OperatorCase):
         self.assertIn("needs 2.26", checks["git version"][1])
         self.assertFalse(checks["config.env"][0])
 
+    @testenv.slow
     def test_database_path_with_uri_characters_is_opened_as_is(self):
         odd = os.path.join(self.tmp, "a?b#c%41d")
         os.makedirs(odd)
@@ -137,6 +141,7 @@ class TestDoctor(OperatorCase):
 
 
 class TestLaunchTest(OperatorCase):
+    @testenv.slow
     def test_runs_the_role_agent_outside_the_loop_state(self):  # R28
         before = self.loop.sessions()
         p = self.tenkm("launch-test", "planner", LOOP_AGENT="false",
@@ -170,12 +175,14 @@ class TestLaunchTest(OperatorCase):
         self.assertNotEqual(env["MSM_DB"], self.loop.db)
         self.assertTrue(env["MSM_DB"].startswith(os.path.dirname(log)))
 
+    @testenv.slow
     def test_times_out_and_stops_a_hanging_agent(self):
         p = self.tenkm("launch-test", "--timeout", "2", LOOP_AGENT=testenv.FAKE_AGENT,
                        FAKE_LAUNCH_TEST="hang")
         self.assertExit(p, 1)
         self.assertIn("timed out after 2s", p.stdout)
 
+    @testenv.slow
     def test_usage_errors_exit_2(self):
         for args in (("operator",), ("worker", "planner"), ("--timeout",),
                      ("--timeout", "soon")):
@@ -183,6 +190,7 @@ class TestLaunchTest(OperatorCase):
 
 
 class TestOperatorGate(OperatorCase):
+    @testenv.slow
     def test_runs_in_central_worktrees_without_a_session(self):  # R34
         gates = 'pwd > "$SCRATCH_DIR/where"; git rev-parse --show-toplevel\nloop: true'
         p = self.tenkm("gate", "worker", WORKER_GATES=gates)
@@ -204,6 +212,7 @@ class TestOperatorGate(OperatorCase):
         self.assertEqual([r["result"] for r in json.loads(p.stdout)], ["passed", "passed"])
         self.assertFalse(glob.glob(os.path.join(operator, f"{name}-*")))
 
+    @testenv.slow
     def test_failure_and_usage(self):
         p = self.tenkm("gate", "validation", VALIDATION_GATES="echo nope; false",
                        LOOP_SESSION="no-such-session")

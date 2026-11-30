@@ -15,6 +15,7 @@ from test_scripts import ScriptCase  # noqa: E402
 from tenkm import config, dispatch, msm, presets  # noqa: E402
 
 
+@testenv.slow
 class TestReplacedCycleCount(MsmCase):
     def replan(self, *shortnames):
         """A Planner plans and expires; the next Planner replaces its cycle."""
@@ -210,6 +211,7 @@ class TestIssueLifecycle(IssueCase):
         self.fails(1, "issue", "update", own["id"], '{"status": "closed"}')
 
 
+@testenv.slow
 class TestWorkerLaunch(ScriptCase):
     def test_worker_is_launched_with_its_session_name_and_prompt(self):  # R197
         self.loop.start()

@@ -61,6 +61,16 @@ def clean_env(env=None):
     return clean
 
 
+def slow(test):
+    """Mark a test method or class slow: `make test` (tests/run.py) leaves it out,
+    `make test-all` (run.py --all) and `python3 -m unittest discover tests` run it.
+    Subclasses of a slow class are slow too. A whole module is marked with
+    `SLOW = True` at its top level. In a class with setUpClass, mark the class: it
+    runs as one unit, which is slow if any of its tests is."""
+    test.slow_test = True
+    return test
+
+
 def make_template(dest):
     """Build the run's template loop repo at dest (tests/run.py does, once per run)."""
     sys.path.insert(0, CODE)

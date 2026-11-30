@@ -55,6 +55,7 @@ class CurateCase(LoopCase):
         return planner, workers
 
 
+@testenv.slow
 class TestContributionPass(CurateCase):
     def test_operator_work_reaches_main_and_session_is_removed(self):  # R20 R22
         op = sessions.create(self.cfg, "operator", "mars")["name"]
@@ -80,6 +81,7 @@ class TestContributionPass(CurateCase):
                                              "list"))
 
 
+@testenv.slow
 class TestDeclarativeMerge(CurateCase):
     def edit_and_rerun(self, cur, words, path, text):
         with open(os.path.join(self.root, cur, "project", path), "w") as f:
@@ -213,6 +215,7 @@ class TestDeclarativeMerge(CurateCase):
             self.assert_main_plus_own(cur, {"project": ["Own change"]})
 
 
+@testenv.slow
 class TestRefusals(CurateCase):
     def test_steps_refuse_an_inactive_curator(self):
         self.start_loop()
@@ -244,6 +247,7 @@ class TestRefusals(CurateCase):
             self.assertEqual({s["name"] for s in m.list("session", '{"closed": false}')}, {op, cur})
 
 
+@testenv.slow
 class TestFaults(CurateCase):
     def test_publish_recovers_after_crash_between_repos(self):
         planner, (w1,) = self.cycle_with_workers(("f.txt", "one"))
@@ -271,6 +275,7 @@ class TestGate(CurateCase):
         self.assertEqual(gate.gates(cfg, "validation"),
                          [("loop", "make check"), ("project", "npm test")])
 
+    @testenv.slow
     def test_uncommitted_changes_are_not_cached(self):
         op = sessions.create(self.cfg, "operator", "mars")["name"]
         with self.m() as m:
@@ -284,6 +289,7 @@ class TestGate(CurateCase):
 
 
 class TestEdgeCases(CurateCase):
+    @testenv.slow
     def test_publish_refuses_an_unfinished_merge(self):
         planner, (w1, w2) = self.cycle_with_workers(("f.txt", "one"), ("f.txt", "two"))
         cur = self.curator()
@@ -294,6 +300,7 @@ class TestEdgeCases(CurateCase):
                 curate.publish(self.cfg, "r", accepted=[w1, w2])
         self.assertIsNone(self.central("project", "f.txt"))
 
+    @testenv.slow
     def test_cleanup_before_publish_reports_unpublished_work(self):
         op = sessions.create(self.cfg, "operator", "mars")["name"]
         self.commit(op, "project", "x.txt", "x")
@@ -307,6 +314,7 @@ class TestEdgeCases(CurateCase):
         self.assertEqual(out["unpublished_removed"],
                          [{"session": op, "repo": "project", "commits": 1}])
 
+    @testenv.slow
     def test_session_without_branches_is_skipped_by_merge(self):
         op = sessions.create(self.cfg, "operator", "mars")["name"]
         for repo in self.cfg.repos():
@@ -322,6 +330,7 @@ class TestEdgeCases(CurateCase):
             curate.select(self.cfg)
             self.assertEqual(curate.merge(self.cfg, [op])["no_branches"], [op])
 
+    @testenv.slow
     def test_removal_by_an_expired_curator_fails_loudly(self):
         self.start_loop()
         cur = self.curator()
@@ -332,6 +341,7 @@ class TestEdgeCases(CurateCase):
             sessions.close(self.cfg, other)
         self.assertTrue(os.path.isdir(os.path.join(self.root, other)))
 
+    @testenv.slow
     def test_merge_failure_without_conflict_is_an_error(self):
         planner, (w1,) = self.cycle_with_workers(("new.txt", "theirs"))
         cur = self.curator()
@@ -349,6 +359,7 @@ class TestEdgeCases(CurateCase):
         with self.assertRaises(curate.CurateError):
             curate.central_on_main(self.cfg, "project")
 
+    @testenv.slow
     def test_rerere_is_not_enabled_in_shared_config(self):
         self.start_loop()
         cur = self.curator()
@@ -358,6 +369,7 @@ class TestEdgeCases(CurateCase):
                               "rerere.enabled"], capture_output=True, text=True).stdout
         self.assertEqual(out.strip(), "")
 
+    @testenv.slow
     def test_exit_codes_separate_conflict_from_error(self):
         planner, (w1, w2) = self.cycle_with_workers(("f.txt", "one"), ("f.txt", "two"))
         cur = self.curator()
@@ -367,6 +379,7 @@ class TestEdgeCases(CurateCase):
         rc, _, _ = self.run_step(cur, "merge", "no-such-session")
         self.assertEqual(rc, curate.EXIT_ERROR)
 
+    @testenv.slow
     def test_rebuild_refuses_to_lose_uncommitted_changes(self):
         planner, (w1, w2) = self.cycle_with_workers(("a.txt", "a"), ("b.txt", "b"))
         cur = self.curator()
@@ -383,6 +396,7 @@ class TestEdgeCases(CurateCase):
             subprocess.run(["git", "-C", os.path.dirname(path), "checkout", "a.txt"], check=True)
             self.assertEqual(curate.merge(self.cfg, [planner, w1])["applied"], [planner, w1])
 
+    @testenv.slow
     def test_repo_added_after_the_curator_started_is_skipped(self):
         op = sessions.create(self.cfg, "operator", "mars")["name"]
         self.commit(op, "project", "x.txt", "x")
@@ -420,6 +434,7 @@ class TestGitCalls(CurateCase):
     def count(self, calls, sub):
         return sum(1 for args in calls if sub in args)
 
+    @testenv.slow
     def test_branches_lists_local_branches_only(self):  # R218
         central = self.cfg.repo_path("project")
         subprocess.run(["git", "-C", central, "branch", "team/feature"], check=True)
@@ -433,6 +448,7 @@ class TestGitCalls(CurateCase):
         self.assertEqual(curate.branch_repos(self.cfg, w), self.cfg.repos())
         self.assertEqual(curate.branch_repos(self.cfg, "nope"), [])
 
+    @testenv.slow
     def test_a_pass_reads_each_repos_setup_once_for_all_its_launches(self):  # R130 R148
         with self.m() as m:
             m.loop_start()
@@ -466,6 +482,7 @@ class TestGitCalls(CurateCase):
         rc, out, err = gitutil.run(central, "rev-parse", "--verify", "-q", "nope")
         self.assertEqual((rc != 0, out), (True, ""))
 
+    @testenv.slow
     def test_merge_and_cleanup_read_branches_once_per_repo(self):  # R217 R221 R256
         planner, workers = self.cycle_with_workers(
             ("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c"))

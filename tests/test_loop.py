@@ -191,6 +191,7 @@ class TestNotify(LoopCase):
 
 
 class TestSessions(LoopCase):
+    @testenv.slow
     def test_creates_branch_and_worktree_in_every_repo(self):
         s = sessions.create(self.cfg, "operator", "mars")
         for repo in self.cfg.repos():
@@ -202,6 +203,7 @@ class TestSessions(LoopCase):
             [row] = m.list("session")
         self.assertEqual((row["name"], row["closed"], row["status"]), (s["name"], True, "expired"))
 
+    @testenv.slow
     def test_a_bad_handle_never_stops_the_closing(self):  # R345
         for handle in ("process:42", "process:abc:x", "..x:1"):
             s = sessions.create(self.cfg, "operator", "mars")
@@ -223,6 +225,7 @@ class TestSessions(LoopCase):
             self.assertEqual(m.list("session"), [])
         self.assertEqual([d for d in os.listdir(self.root) if d.startswith("operator")], [])
 
+    @testenv.slow
     def test_shared_setup_covers_a_repo_added_since(self):
         setup = {}
         sessions.create(self.cfg, "operator", "mars", setup=setup)
@@ -250,6 +253,7 @@ def exited(pid):
 
 
 class TestDispatch(LoopCase):
+    @testenv.slow
     def test_launches_curator_with_handle_and_prompt(self):
         self.start_loop()
         dispatch.run_pass(self.cfg)
@@ -257,6 +261,7 @@ class TestDispatch(LoopCase):
         self.assertTrue(cur["handle"].startswith("process:"))
         self.assertTrue(os.path.exists(os.path.join(cur["working_directory"], "prompt.txt")))
 
+    @testenv.slow
     def test_times_out_and_kills_agent(self):
         self.start_loop()
         dispatch.run_pass(self.cfg)
@@ -273,6 +278,7 @@ class TestDispatch(LoopCase):
             lines = [json.loads(line) for line in f if line.strip()]
         return {x["name"]: x.get("reason") for x in lines if x["command"] == "session expired"}
 
+    @testenv.slow
     def test_dead_agent_is_expired_after_start_grace(self):
         self.start_loop()
         cfg = self.reload(LOOP_AGENT="true")
@@ -285,6 +291,7 @@ class TestDispatch(LoopCase):
         self.assertIn("expired", statuses)
         self.assertEqual(self.expiry_reasons(), {cur["name"]: "not running"})  # R89
 
+    @testenv.slow
     def test_session_without_handle_only_times_out(self):
         self.start_loop()
         s = sessions.create(self.cfg, "curator")  # not launched by the Dispatcher
@@ -296,6 +303,7 @@ class TestDispatch(LoopCase):
             self.assertEqual(m.get_row("session", s["name"])["status"], "expired")
             self.assertTrue(any(s["name"] in i["title"] for i in m.list("issue")))
 
+    @testenv.slow
     def test_unstoppable_sessions_are_expired_with_an_escalation(self):
         self.start_loop()
         for handle in ("pending:1", "process:42:", "nosuch:x"):
@@ -310,6 +318,7 @@ class TestDispatch(LoopCase):
                 [issue] = [i for i in m.list("issue") if s["name"] in i["title"]]
                 self.assertEqual((issue["severity"], issue["assignee_role"]), ("high", "operator"))
 
+    @testenv.slow
     def test_unstopped_escalation_takes_the_next_escalation_number(self):  # R158
         self.start_loop()
         with self.m() as m:
@@ -330,6 +339,7 @@ class TestDispatch(LoopCase):
         self.assertIn(f"ESC5: Agent may still be running: {names[0]}", titles)
         self.assertIn(f"ESC6: Agent may still be running: {names[1]}", titles)
 
+    @testenv.slow
     def test_undecodable_prompt_still_launches(self):  # R151
         self.start_loop()
         with open(os.path.join(self.cfg.central, "loop", "prompts", "curator.md"), "ab") as f:
@@ -347,6 +357,7 @@ class TestDispatch(LoopCase):
             m.create("issue", {"type": "escalation", "title": "ESC2: y"})
             self.assertEqual(dispatch.next_escalation(m), "ESC3")
 
+    @testenv.slow
     def test_failed_prompt_write_closes_the_session(self):  # R151 H1
         self.start_loop()
         with mock.patch("tenkm.dispatch.open", side_effect=OSError("disk full"), create=True):
@@ -358,6 +369,7 @@ class TestDispatch(LoopCase):
         [cur] = self.sessions("curator")
         self.assertTrue(cur["handle"].startswith("process:"))
 
+    @testenv.slow
     def test_expiring_a_session_that_just_finished_is_harmless(self):
         self.start_loop()
         s = sessions.create(self.cfg, "curator")
@@ -366,6 +378,7 @@ class TestDispatch(LoopCase):
         dispatch.Pass(self.cfg).expire(s["name"], "test")  # must not raise
         dispatch.Pass(self.cfg).expire("no-such-session", "test")
 
+    @testenv.slow
     def test_agent_children_are_found_and_stopped(self):
         self.start_loop()
         cfg = self.reload(LOOP_AGENT="sleep 30 & sleep 30 & exit 0")
@@ -377,6 +390,7 @@ class TestDispatch(LoopCase):
         self.assertTrue(process.stop(self.reload(KILL_GRACE="2"), cur["handle"]))
         self.assertFalse(process.alive(cfg, cur["handle"]))
 
+    @testenv.slow
     def test_alive_check_ignores_timezone_and_locale(self):
         self.start_loop()
         dispatch.run_pass(self.cfg)
@@ -450,6 +464,7 @@ class TestLaunchOrder(LoopCase):
             p.run()
         self.assertEqual(order, ["curator", "planner"])
 
+    @testenv.slow
     def test_at_one_agent_a_due_audit_gets_the_place(self):  # R325
         self.start_loop()
         self.close_cycle("2026-11-13T10:00:00Z")

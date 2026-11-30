@@ -14,6 +14,7 @@ from tenkm import config, presets, sessions, status  # noqa: E402
 
 
 class TestStatus(LoopCase):
+    @testenv.slow
     def test_report_shows_loop_cycle_sessions_and_issues(self):  # R10
         op = self.start_loop()
         with self.m() as m:
@@ -32,6 +33,7 @@ class TestStatus(LoopCase):
             self.assertIn(expected, text)
         self.assertNotIn("empty cycles in a row", text)
 
+    @testenv.slow
     def test_report_durations(self):  # R361
         self.start_loop()
         with self.m() as m:
@@ -45,6 +47,7 @@ class TestStatus(LoopCase):
         self.assertRegex(text, r"\n  c1-w1\s+started \S+\s+ran 45m of 1h30m\s")
         self.assertRegex(text, r"\n  c1-w2\s+done \S+\s+ran \?\s")              # no end recorded
 
+    @testenv.slow
     def test_report_times_are_local_and_elapsed(self):  # R10 R361
         """Fixed clock and zone: the target output of backlog 3e2f9550."""
         op = self.start_loop()
@@ -84,6 +87,7 @@ class TestStatus(LoopCase):
                                r"Metrics: skip control characters")
         self.assertNotIn("Main:", text)
 
+    @testenv.slow
     def test_report_replaces_terminal_escapes(self):  # R10
         self.start_loop()
         with self.m() as m:
@@ -157,6 +161,7 @@ class TestStatePaths(unittest.TestCase):
             self.assertTrue(os.path.exists(log))
 
 
+@testenv.slow
 class TestCommitTrailer(LoopCase):
     def test_commits_carry_a_loop_session_trailer(self):  # R24 R25
         name = sessions.create(self.cfg, "operator", "mars")["name"]

@@ -173,6 +173,7 @@ class ScriptCase(unittest.TestCase):
 # --- session -----------------------------------------------------------------
 
 class TestSessionScript(ScriptCase):
+    @testenv.slow
     def test_creates_record_directory_branch_and_worktree_per_repo(self):
         s = self.loop.session("operator", "mars")
         name = s["name"]
@@ -185,6 +186,7 @@ class TestSessionScript(ScriptCase):
             self.assertEqual(self.loop.git(wt, "rev-parse", "HEAD"),
                              self.loop.git(self.loop.repo(repo), "rev-parse", "main"))
 
+    @testenv.slow
     def test_names_follow_role_cycle_and_counters(self):
         self.loop.start()
         planner = self.loop.plan("a", "b")
@@ -197,6 +199,7 @@ class TestSessionScript(ScriptCase):
         self.assertEqual(self.loop.msm("task", "get", "--session", w2)["shortname"], "b")
         self.assertRegex(self.loop.session("auditor")["name"], rf"^auditor1-{SUFFIX}$")
 
+    @testenv.slow
     def test_precondition_failures_exit_with_msm_code_and_leave_nothing(self):
         cases = [(["planner"], 2),               # loop stopped
                  (["curator"], 2),               # stopped
@@ -223,6 +226,7 @@ class TestSessionScript(ScriptCase):
                 self.assertNotIn("Traceback", p.stderr)
         self.assertEqual(self.loop.sessions(), [])
 
+    @testenv.slow
     def test_branch_name_taken_is_eagain_and_rolls_back_other_repos(self):
         taken = "operator-mars-aaaaaaaa"  # in the second repo only
         self.loop.git(self.loop.repo("project"), "branch", taken)
@@ -235,6 +239,7 @@ class TestSessionScript(ScriptCase):
         self.assertIn(taken, self.loop.branches("project"))  # someone else's: kept
         self.assertEqual(self.loop.git(self.loop.repo("loop"), "worktree", "list").count("\n"), 0)
 
+    @testenv.slow
     def test_git_failure_is_egit_and_rolls_back(self):
         self.loop.git(self.loop.repo("project"), "config", "tenkm.defaultBranch", "missing")
         self.assertError(self.loop.run("session", "operator", "mars"), 5)
@@ -242,6 +247,7 @@ class TestSessionScript(ScriptCase):
         self.assertEqual([b for b in self.loop.branches("loop") if b != "main"], [])
         self.assertEqual(sorted(os.listdir(self.loop.root)), [".10km", "central"])
 
+    @testenv.slow
     def test_crash_after_the_record_is_recovered_by_the_dispatcher(self):
         self.loop.start()
         self.loop.contribute()
@@ -260,6 +266,7 @@ class TestSessionScript(ScriptCase):
         issues = self.loop.msm("issue", "list")
         self.assertTrue(any(crashed["name"] in i["title"] for i in issues))
 
+    @testenv.slow
     def test_crash_between_worktrees_leaves_a_retryable_loop(self):
         self.loop.start()
         p = self.loop.run("session", "planner",
@@ -291,6 +298,7 @@ class GateCase(ScriptCase):
         return p, results
 
 
+@testenv.slow
 class TestGateScript(GateCase):
     def test_refuses_without_an_active_session(self):
         self.assertExit(self.loop.run("gate", "worker"), 2)  # LOOP_SESSION unset
@@ -534,6 +542,7 @@ class TestGateWait(unittest.TestCase):
 
 # --- dispatch ----------------------------------------------------------------
 
+@testenv.slow
 class TestDispatchScript(ScriptCase):
     def test_stopped_loop_launches_nothing(self):
         self.loop.contribute()

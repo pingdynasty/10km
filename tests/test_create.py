@@ -13,6 +13,8 @@ import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from testenv import BIN, CODE  # noqa: E402
 from tenkm import config, create, presets, runloop  # noqa: E402
 
+SLOW = True  # creates and starts whole loops: in make test-all only
+
 
 class CreateCase(unittest.TestCase):
     def setUp(self):

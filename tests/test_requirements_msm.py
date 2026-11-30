@@ -340,6 +340,7 @@ class TestCycles(MsmCase):
         self.assertIsNotNone(c["curated_at"])
         self.assertTrue(c["curator_session"].startswith("cycle1-curator-"))
 
+    @testenv.slow
     def test_list_update_and_remove(self):  # R50 R54 R106 R108
         self.ok("loop", "start")
         self.plan("old")

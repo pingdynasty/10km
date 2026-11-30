@@ -47,6 +47,7 @@ class TestIdleLimit(unittest.TestCase):
                          r"(?m)^IDLE_CYCLE_LIMIT=")
 
 
+@testenv.slow
 class TestSelectRoles(CurateScriptCase):
     def test_a_done_auditor_is_selected_before_the_cycle(self):
         """R211, R212, R213."""

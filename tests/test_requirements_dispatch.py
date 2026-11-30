@@ -21,6 +21,7 @@ from test_scripts import ScriptCase  # noqa: E402
 from tenkm import dispatch, sessions  # noqa: E402
 
 
+@testenv.slow
 class TestSessionScriptRules(ScriptCase):
     def test_creation_waits_for_the_session_lock(self):  # R128
         state = os.path.join(self.loop.root, ".10km")
@@ -99,6 +100,7 @@ class TestDispatchRules(ScriptCase):
         gaps = [b - a for a, b in zip(starts, starts[1:])]
         self.assertGreaterEqual(min(gaps), 0.2, gaps)  # sleeps the interval between passes
 
+    @testenv.slow
     def test_done_auditor_gets_a_curator_in_the_execute_phase(self):  # R140
         self.loop.start()
         self.loop.plan("a")
@@ -108,6 +110,7 @@ class TestDispatchRules(ScriptCase):
         self.assertEqual(self.loop.msm("loop", "get")["phase"], "execute")
         self.assertEqual(len(self.loop.active("curator")), 1)
 
+    @testenv.slow
     def test_curate_phase_launches_a_curator_without_waiting(self):  # R143 R167 R122
         self.loop.start()
         self.loop.plan()  # an empty cycle goes straight to curate
@@ -120,6 +123,7 @@ class TestDispatchRules(ScriptCase):
         self.assertTrue(curator["handle"].startswith("process:"))
         self.assertEqual(self.loop.active("planner") + self.loop.active("worker"), [])
 
+    @testenv.slow
     def test_operator_sessions_never_time_out(self):  # R156
         self.loop.start()
         op = self.loop.session("operator", "mars")["name"]
@@ -130,6 +134,7 @@ class TestDispatchRules(ScriptCase):
         self.assertTrue(any(s["status"] == "expired" for s in self.loop.sessions("planner")))
 
 
+@testenv.slow
 class TestLaunching(LoopCase):
     def test_taken_branch_name_is_tried_three_times(self):  # R148 R149
         self.start_loop()
@@ -174,6 +179,7 @@ class TestLaunching(LoopCase):
         self.assertEqual(curator["handle"], "fake:curator")
 
 
+@testenv.slow
 class TestCuratorCrash(CurateScriptCase):
     def test_a_pass_cut_short_is_redone_by_the_next_curator(self):  # R164 R165
         planner, (w1,) = self.cycle(("a.txt", "a"))
@@ -220,6 +226,7 @@ class TestLoopControl(ScriptCase):
     def heartbeat(self):
         return testenv.read(os.path.join(self.loop.root, ".10km", "dispatch.json"))
 
+    @testenv.slow
     def test_start_runs_one_run_loop_and_stop_ends_it(self):  # R331 R332 R335
         self.loop.start()
         self.loop.msm("loop", "stop", "operator")
@@ -265,6 +272,7 @@ class TestLoopControl(ScriptCase):
         self.assertFalse(os.path.exists(self.loop.db))
         self.assertIsNone(self.runner())
 
+    @testenv.slow
     def test_pause_keeps_run_loop_and_resume_continues(self):  # R333 R334
         self.loop.start()
         self.loop.ok("10km", "start")
@@ -279,6 +287,7 @@ class TestLoopControl(ScriptCase):
         self.assertExit(self.loop.run("10km", "resume"), 0)
         self.assertFalse(self.loop.msm("loop", "get")["stopped"])
 
+    @testenv.slow
     def test_resume_is_refused_while_a_blocking_escalation_is_open(self):  # R334 R313
         self.loop.start()
         self.loop.msm("issue", "create", '{"type": "escalation", "title": "ESC1: help", '
@@ -287,6 +296,7 @@ class TestLoopControl(ScriptCase):
         self.assertExit(self.loop.run("10km", "resume"), 2)  # EPERM
         self.assertTrue(self.loop.msm("loop", "get")["stopped"])
 
+    @testenv.slow
     def test_without_now_agents_run_on(self):  # R336
         self.loop.start()
         self.dispatch()
@@ -294,6 +304,7 @@ class TestLoopControl(ScriptCase):
         self.loop.ok("10km", "pause")
         self.assertEqual([s["role"] for s in self.loop.active()], ["planner"])
 
+    @testenv.slow
     def test_now_stops_agents_and_gate_runs(self):  # R336
         self.loop.start()
         op = self.loop.session("operator", "mars")["name"]
@@ -316,6 +327,7 @@ class TestLoopControl(ScriptCase):
         self.assertFalse(process.alive(None, planner["handle"]))
         self.assertIsNotNone(gate_run.wait(timeout=testenv.DEADLINE))
 
+    @testenv.slow
     def test_status_reports_the_last_pass_and_overdue_passes(self):  # R337
         self.loop.start()
         self.assertIn("Dispatcher: no pass recorded; OVERDUE", self.loop.ok("10km", "status"))

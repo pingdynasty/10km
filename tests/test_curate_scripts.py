@@ -12,6 +12,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from test_scripts import ScriptCase  # noqa: E402
 
+SLOW = True  # full curation passes through the scripts: in make test-all only
+
 STEPS = ("prepare", "select", "merge", "publish", "cleanup")
 
 

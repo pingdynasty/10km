@@ -12,7 +12,8 @@ MAP = {
              I + "test_live_tools_not_found"],
     "M103": [I + "test_refuses_when_loop_variable_still_visible",
              I + "test_refuses_when_environment_cannot_be_checked"],
-    # No real harness; the Python versions are the gates' (Python 3.9 in VALIDATION_GATES).
+    # No real harness. The Python versions are CI's (make test-all, which includes make
+    # test, on 3.9 and the newest: .github/workflows/test.yml) and the gates'.
     "M105": [NA + "TestTestConfig.test_every_agent_command_is_the_failing_one",
              NA + "TestNoHarness.test_dispatcher_launches_the_failing_command",
              NA + "TestNoHarness.test_kickoff_runs_the_failing_operator_command"],

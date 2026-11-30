@@ -9,7 +9,8 @@ a Curator validates and merges, an Auditor improves the loop.
   and the requirements disagree, raise it; don't change the requirements without
   the operator.
 - [docs/contributing.md](docs/contributing.md): layout, conventions, testing,
-  commits. Run the unit tests (`make test`) before every commit.
+  commits. Run the quick tests (`make test`) before every commit, and all of them
+  (`make test-all`) before a pull request, or let CI run them.
 - [docs/usage.md](docs/usage.md): how operators run and work with a loop.
 
 ## Interacting with the loop
