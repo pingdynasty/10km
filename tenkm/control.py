@@ -166,9 +166,12 @@ def resume(cfg):
 def _stop_loop(cfg, reason):
     """Stop the loop; a stopped loop keeps its reason (R382)."""
     with msm.transaction(cfg.db) as m:
-        was = m.loop_get()["stopped"]
-        loop = m.loop_stop(reason)
-    print(f"Loop: {'already stopped' if was else 'stopped'} ({loop['reason']})")
+        loop = m.loop_get()
+        if loop["stopped"]:  # nothing to change, so no caller check either
+            print(f"Loop: already stopped ({loop['reason']})")
+            return
+        m.loop_stop(reason)
+    print(f"Loop: stopped ({reason})")
 
 
 def _stop_agents(cfg):

@@ -203,7 +203,8 @@ def _reached(cfg, s, text, log):
         issue = m.create("issue", {
             "type": "escalation",
             "title": f"{next_escalation(m)}: Budget reached: {text}",
-            "description": "The loop has reached its budget, so the Dispatcher stopped it. "
+            "description": "The loop has reached its budget, so the Dispatcher stopped it, "
+                           "or keeps it stopped. "
                            + _how(cfg, s) + " Raise or remove the budget before you resolve "
                            "this: while spend still reaches it, each Dispatcher pass raises a "
                            "new escalation, and the loop can't be resumed while one is open.",
