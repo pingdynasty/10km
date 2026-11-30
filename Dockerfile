@@ -1,6 +1,6 @@
 # Ten Thousand Monkeys loop. No ports are exposed: the loop only runs local
 # processes. One volume on /home/monkey holds the loop (LOOP_ROOT: worktrees,
-# database, logs, host.env), the harness and its login; a host directory may be
+# database, logs, settings), the harness and its login; a host directory may be
 # mounted on /home/monkey/loop/central to see and edit the central worktrees. On
 # start the harness AGENT names is installed in the volume if it isn't there
 # (docker/install-agent.sh), and on first start the loop is created from this

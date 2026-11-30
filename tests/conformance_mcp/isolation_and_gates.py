@@ -30,6 +30,6 @@ MAP = {
     "M107": "tests/test_mcp_read.py:TestSdkConformance.test_sdk_client_on_every_fixture",
     "M108": "tests/test_mcp.py:TestCommand.test_runtime_imports_only_the_standard_library",
 }
-# M104: the gates are the loop's config.env (WORKER_GATES, VALIDATION_GATES), outside
+# M104: the gates are the loop's loop.env (WORKER_GATES, VALIDATION_GATES), outside
 #   this repo; nothing here can test them.
 PENDING = {"M104"}

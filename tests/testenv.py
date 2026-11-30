@@ -3,8 +3,9 @@
 Importing this module (every test module does, first) removes from os.environ
 whatever could point the tests at a live loop or a real agent harness (LOOP_*,
 MSM_*, TENKM_*, *_AGENT, AGENT_PATH, the session variables, and the names
-config.env sets), and sets LOOP_CONFIG to tests/config.env, in which every agent command fails
-loudly unless the test sets its own fake. Subprocesses the tests start inherit it.
+defaults.env sets), and sets LOOP_DEFAULTS to tests/defaults.env, read after the
+code's defaults, in which every agent command fails loudly unless the test sets its
+own fake. Subprocesses the tests start inherit it.
 
 `clean_env()` gives the same environment as a dict, for tests that build their
 own. tests/run.py imports this module in each test process too.
@@ -20,7 +21,7 @@ import time
 TESTS = os.path.dirname(os.path.abspath(__file__))
 CODE = os.path.dirname(TESTS)
 BIN = os.path.join(CODE, "bin")
-CONFIG = os.path.join(TESTS, "config.env")
+DEFAULTS = os.path.join(TESTS, "defaults.env")  # LOOP_DEFAULTS: failing agent commands
 FAKE_AGENT = os.path.join(TESTS, "fake-agent")
 AGENT_VARS = ("LOOP_AGENT", "PLANNER_AGENT", "WORKER_AGENT", "CURATOR_AGENT",
               "AUDITOR_AGENT", "OPERATOR_AGENT")
@@ -45,19 +46,19 @@ LEAKY = re.compile(r"^(LOOP_|MSM_|TENKM_)|^(SESSION|PROMPT_FILE|FIRST_MESSAGE|ON
 
 
 def settings():
-    """Names set in the code's config.env: the caller's values must not leak in."""
-    with open(os.path.join(CODE, "config.env")) as f:
+    """Names set in the code's defaults.env: the caller's values must not leak in."""
+    with open(os.path.join(CODE, "defaults.env")) as f:
         return set(re.findall(r"^\s*(?:\[.*\]\s*\|\|\s*)?([A-Z_]+)=", f.read(), re.M))
 
 
 def clean_env(env=None):
     """env (default os.environ) without anything that could point a test at another
     loop or a real agent (agents run these tests inside a live loop session), and
-    with LOOP_CONFIG set to the test config."""
+    with LOOP_DEFAULTS set to the tests' defaults."""
     drop = settings()
     env = os.environ if env is None else env
     clean = {k: v for k, v in env.items() if not LEAKY.search(k) and k not in drop}
-    clean["LOOP_CONFIG"] = CONFIG
+    clean["LOOP_DEFAULTS"] = DEFAULTS
     return clean
 
 
@@ -133,7 +134,7 @@ def read(path):
 
 def pinned_tools(case):
     """A directory, outside any loop and not on PATH, holding `pinned-tool`, which
-    prints "pinned": what an AGENT_PATH finds and the caller's PATH doesn't (R386)."""
+    prints "pinned": what an AGENT_PATH finds and the caller's PATH doesn't (R384)."""
     directory = os.path.join(tempfile.mkdtemp(), "my tools")
     case.addCleanup(shutil.rmtree, os.path.dirname(directory), True)
     os.makedirs(directory)
@@ -156,6 +157,51 @@ def fixed_suffix(directory):
     with open(os.path.join(directory, "sitecustomize.py"), "w") as f:
         f.write("import secrets\nsecrets.choice = lambda seq: seq[0]\n")
     return {"PYTHONPATH": directory}
+
+
+def is_setting(name):
+    """Whether name is a 10km setting (defaults.env sets it): one that only
+    config.json or a LOOP_DEFAULTS file changes, never the environment (R14)."""
+    return name in settings()
+
+
+def split_settings(values):
+    """(the 10km settings in values, the rest): settings go in a test loop's
+    config.json (write_settings), the rest (gates, FAKE_*, PATH) in the environment."""
+    mine = {k: v for k, v in values.items() if is_setting(k)}
+    return mine, {k: v for k, v in values.items() if k not in mine}
+
+
+def write_settings(root, **values):
+    """Set 10km settings in the test loop <root>'s .10km/config.json, over what it
+    holds, as `10km config set` would: they stay for the rest of the test."""
+    import json
+    if not values:
+        return
+    path = os.path.join(root, ".10km", "config.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        with open(path) as f:
+            stored = json.load(f)
+    except FileNotFoundError:
+        stored = {}
+    stored.update(values)
+    with open(path + ".tmp", "w") as f:
+        json.dump(stored, f)
+    os.replace(path + ".tmp", path)
+
+
+def unset_settings(root, *names):
+    """Remove settings from the test loop <root>'s config.json, as `10km config unset`."""
+    import json
+    path = os.path.join(root, ".10km", "config.json")
+    with open(path) as f:
+        stored = json.load(f)
+    for name in names:
+        stored.pop(name, None)
+    with open(path + ".tmp", "w") as f:
+        json.dump(stored, f)
+    os.replace(path + ".tmp", path)
 
 
 def isolate():

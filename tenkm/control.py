@@ -18,7 +18,8 @@ import sys
 import threading
 
 from . import dispatch, gate, init, msm, runloop, timefmt
-from .config import BIN, PINNED
+from . import config
+from .config import BIN
 
 START_WAIT = 60  # at most, seconds `start` waits for run-loop to say it holds its lock
 STOP_WAIT = 60  # at most, seconds `stop` waits for run-loop's pass to end
@@ -34,11 +35,7 @@ def never_started(loop):
     return loop["phase"] == "curate" and loop["current_cycle"] == 0
 
 
-def never_ran(cfg):
-    """No database, action log or heartbeat: the loop has never run, here or
-    with another MSM_DB."""
-    beat = os.path.join(cfg.state_dir, dispatch.HEARTBEAT)
-    return not any(os.path.exists(p) for p in (cfg.db, cfg.action_log, beat))
+never_ran = init.never_ran  # no database, action log or heartbeat
 
 
 def _wait_unlocked(cfg, seconds):
@@ -65,8 +62,10 @@ def _wait_unlocked(cfg, seconds):
 
 
 def spawn(cfg):
-    """Start this code's run-loop detached (it runs the central loop repo's own
-    dispatch), logging to <state dir>/run-loop.log. Returns (pid or None, log path)."""
+    """Start this code's run-loop detached, in this environment (the operator's:
+    start() refuses in a session), with the Python running this code (it runs the
+    central loop repo's own dispatch with it too), logging to
+    <state dir>/run-loop.log. Returns (pid or None, log path)."""
     script = os.path.join(BIN, "run-loop")
     os.makedirs(cfg.state_dir, exist_ok=True)
     log = os.path.join(cfg.state_dir, "run-loop.log")
@@ -74,11 +73,10 @@ def spawn(cfg):
     try:
         try:
             with open(log, "ab") as f:
-                subprocess.Popen([script], stdin=subprocess.DEVNULL, stdout=f, stderr=f,
-                                 start_new_session=True, pass_fds=(ready_w,),
-                                 env=dict({k: v for k, v in os.environ.items()
-                                           if k != PINNED},  # not an agent's (R389)
-                                          LOOP_ROOT=cfg.root, **{runloop.READY_FD: str(ready_w)}))
+                subprocess.Popen(config.command(script), stdin=subprocess.DEVNULL, stdout=f,
+                                 stderr=f, start_new_session=True, pass_fds=(ready_w,),
+                                 env=dict(os.environ, LOOP_ROOT=cfg.root,
+                                          **{runloop.READY_FD: str(ready_w)}))
         finally:
             os.close(ready_w)
         # run-loop writes a byte once it holds its lock; the pipe closes (EOF) if it
@@ -91,11 +89,14 @@ def spawn(cfg):
 
 
 def start(cfg):
-    """R331 R342."""
+    """R331 R342. Refused in a session (R384): run-loop acts for the operator, not for
+    a session."""
+    refused = dispatch.refused_in_session("start")
+    if refused:
+        return refused
     if not os.path.exists(cfg.db):
         if not never_ran(cfg):
-            print(f"No database at {cfg.db}, but this loop has run before: check MSM_DB, "
-                  "or run `10km init`.", file=sys.stderr)
+            print(f"{init.has_run_message(cfg)}.", file=sys.stderr)
             return 1
         try:
             init.run(cfg)

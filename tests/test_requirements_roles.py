@@ -234,27 +234,20 @@ class TestWorkerLaunch(ScriptCase):
 
 
 class TestStatePathSettings(LoopCase):
-    def set_in_config(self, old, new):
-        path = os.path.join(self.cfg.central, "loop", "config.env")
-        with open(path) as f:
-            text = f.read()
-        self.assertIn(old, text)
-        with open(path, "w") as f:
-            f.write(text.replace(old, new))
-
     def test_defaults_are_unchanged(self):  # R27
         self.assertEqual(self.cfg.db, os.path.join(self.root, ".10km", "loop.db"))
         self.assertEqual(self.cfg.action_log, os.path.join(self.root, ".10km", "actions.log"))
         env = dispatch.Pass(self.cfg).agent_env("s", "p", "m")
         self.assertEqual((env["MSM_DB"], env["MSM_LOG"]), (self.cfg.db, self.cfg.action_log))
 
-    def test_config_env_paths_reach_agents_and_this_process(self):  # R27
+    def test_environment_paths_reach_agents_and_this_process(self):  # R27
         log = os.path.join(self.tmp.name, "custom.log")
-        self.set_in_config('MSM_LOG="${MSM_LOG-}"', f'MSM_LOG="${{MSM_LOG-{log}}}"')
+        with open(config.loop_env_path(self.root), "a") as f:
+            f.write(f"MSM_LOG={log}.ignored\n")  # not loop.env's setting
+        self.assertNotEqual(config.load().action_log, f"{log}.ignored")
+        os.environ["MSM_LOG"] = log  # LoopCase's patch restores it
         cfg = config.load()
         self.assertEqual(cfg.action_log, log)
-        self.assertEqual(self.reload(MSM_LOG="/x/env.log").action_log, "/x/env.log")
-        cfg = config.load()
         env = dispatch.Pass(cfg).agent_env("cycle1-worker1-x", "p", "m")
         self.assertEqual((env["MSM_DB"], env["MSM_LOG"]), (cfg.db, log))
         env.pop("LOOP_SESSION")  # act as the operator

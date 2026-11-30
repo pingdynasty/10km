@@ -22,6 +22,8 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from . import config
+
 EINVAL, EPERM, ENOENT = 1, 2, 3
 
 ROLES = ("planner", "worker", "curator", "auditor", "operator")
@@ -520,8 +522,14 @@ class MSM:
             if not isinstance(t, dict) or set(t) != {"shortname", "instructions", "branch"} \
                     or not all(isinstance(v, str) for v in t.values()):
                 raise MSMError(EINVAL, "each task needs exactly shortname, instructions, branch")
-        limit = os.environ.get("MAX_TASKS_PER_CYCLE", "")
-        if limit.isdigit() and int(limit) > 0 and len(tasks) > int(limit):  # R326
+        # R326: the setting as 10km reads it (config.json over the defaults), never
+        # from the environment.
+        settings = config.load()
+        if settings.get("TENKM_STORE_ERROR"):  # the defaults apply; say so (R373)
+            print(f"msm: warning: {settings['TENKM_STORE_ERROR']}: MAX_TASKS_PER_CYCLE "
+                  "is its default", file=sys.stderr)
+        limit = settings.int("MAX_TASKS_PER_CYCLE", 0)
+        if limit > 0 and len(tasks) > limit:
             raise MSMError(EINVAL, f"a cycle has at most MAX_TASKS_PER_CYCLE = {limit} tasks, "
                                    f"not {len(tasks)}")
         loop = self.loop()

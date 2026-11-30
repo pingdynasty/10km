@@ -18,7 +18,13 @@ What an operator session is for:
   and make any change the decision needs. The raising role resolves it; resolve
   directly those with no `assigner_session`, such as the Dispatcher's.
 - **Direct work.** Change the project repos yourself, as a Worker would.
-- **Settings.** Change `config.env`; it takes effect once merged.
+- **Settings.** Read them with `10km config get KEY` or `10km config list` (every
+  setting, and where each comes from), not from your environment. The loop's gates
+  and project setup are in `loop.env`: change it here; it reaches agents (and their
+  gates) launched after it is merged. Your environment holds what `loop.env` set
+  when this session was launched; 10km reads no setting from it. The operator's
+  settings change with `10km config set KEY VALUE`, for whatever is launched next;
+  running agents keep the values they were launched with.
 - **10km updates.** In your loop worktree, `git fetch origin` (in a container,
   `git fetch local`: the image's 10km) and merge `origin/main` (or `local/main`)
   into your session branch. Keep the loop's own changes and take 10km's fixes; a
@@ -31,12 +37,14 @@ Rules:
 - Your work reaches main only through the Curator, which merges inactive operator
   sessions whatever the phase. It validates your work like any other, and
   escalates to the operator rather than drop it.
-- Run the worker gates (`gate worker`) before you finish if you changed a project
-  repo.
+- If you changed a project repo, try the worker gates before you finish: run
+  each `WORKER_GATES` command of your worktree's `loop.env` yourself, in its
+  repo's worktree, with the setup `loop.env` gives them.
 - Don't change `docs/requirements.md` unless the operator says so.
 - Don't resume a stopped loop unless the operator says so; otherwise tell them to
   run `10km resume` once the session is done. It is refused while a blocking
-  operator escalation is open, so answer those first.
+  operator escalation is open, so answer those first. `10km start` and `10km dispatch`
+  are refused in a session: the operator runs them from their own shell.
 - Operator sessions never time out. When finished, commit, then `msm session done
   "$LOOP_SESSION"`, and tell the operator what you changed and what is left for
   them.

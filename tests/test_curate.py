@@ -271,9 +271,13 @@ class TestFaults(CurateCase):
 
 class TestGate(CurateCase):
     def test_repo_prefix_selects_repo(self):
-        cfg = self.reload(VALIDATION_GATES="loop: make check\nnpm test")
-        self.assertEqual(gate.gates(cfg, "validation"),
+        env = {"VALIDATION_GATES": "loop: make check\n\n  npm test\n", "WORKER_GATES": ""}
+        self.assertEqual(gate.gates(self.cfg, "validation", env),  # the agent's environment
                          [("loop", "make check"), ("project", "npm test")])
+        self.assertEqual(gate.gates(self.cfg, "worker", env), [])  # empty: no gates
+        self.assertIsNone(gate.gates(self.cfg, "worker", {}))     # unset: fail closed
+        with mock.patch.dict(os.environ, VALIDATION_GATES="npm test"):
+            self.assertEqual(gate.gates(self.cfg, "validation"), [("project", "npm test")])
 
     @testenv.slow
     def test_uncommitted_changes_are_not_cached(self):

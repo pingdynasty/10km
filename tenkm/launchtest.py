@@ -20,7 +20,7 @@ def run(cfg, role="worker", timeout=600, poll=0.5):
     timed out, log path)."""
     command = cfg.agent_command(role)
     if not command:
-        raise RuntimeError(f"no agent command for {role}: set LOOP_AGENT or {role.upper()}_AGENT in host.env")
+        raise RuntimeError(f"no agent command for {role}: `10km config set LOOP_AGENT <command>` (or {role.upper()}_AGENT)")
     directory = tempfile.mkdtemp(prefix=f"10km-launch-test-{role}-")
     name = f"launch-test-{role}"
     log = os.path.join(directory, "agent.log")
@@ -32,9 +32,11 @@ def run(cfg, role="worker", timeout=600, poll=0.5):
     test_cfg[f"{role.upper()}_AGENT"] = gate.recording(command, rc_path)
     env = dispatch.Pass(cfg).agent_env(name, prompt_file, PROMPT)
     del env["LOOP_SESSION"]
+    # Its session's variables point into the temporary directory, never at the loop.
     env.update(LAUNCH_TEST="1", LOOP_ROOT=directory,
                MSM_DB=os.path.join(directory, "no-loop.db"),
-               MSM_LOG=os.path.join(directory, "actions.log"))
+               MSM_LOG=os.path.join(directory, "actions.log"),
+               USAGE_LOG=os.path.join(directory, "usage.jsonl"))
     launcher = launchers.get(cfg)
     session = {"name": name, "working_directory": directory, "role": role}
     start = time.monotonic()

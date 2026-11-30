@@ -20,6 +20,18 @@ want to use `10km session start --no-agent` and close it with `10km session done
 Exceptions include creating backlog items and answering escalations, which can be 
 done directly with `msm issue`.
 
+## Settings
+
+`10km config list` shows every 10km setting and where it comes from, `config.json`
+or `defaults.env` (`10km config show`: those agents get, as `NAME=value`, for a
+shell); the operator changes them with `10km config set`, and the environment sets
+none of them. The loop's gates and project setup are in `loop.env` (variable
+assignments only), which 10km sources only to build an agent's environment at its
+launch; `gate` reads the gates from there. A change applies to whatever is launched
+next; a running agent keeps the environment it was launched with (`AGENT_PATH` as
+its `PATH`, what `loop.env` sets, and, for the Dispatcher's agents, every 10km
+setting but the commands, as `10km config show` prints them, for its prompts). See [docs/usage.md](docs/usage.md), "Settings".
+
 ## Budget
 
 When the loop reaches its budget (`budget.total`), the Dispatcher stops it and raises a

@@ -2,7 +2,7 @@
 
 Modules:
   msm        the loop state machine, one transaction per call
-  config     loop settings from config.env and the environment
+  config     loop settings: defaults.env, loop.env, config.json, the environment
   gitutil    git helpers
   sessions   session creation and removal (records, branches, worktrees)
   launchers  how agents are started, checked and stopped

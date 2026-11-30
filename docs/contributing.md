@@ -13,7 +13,10 @@ requirements are in [requirements.md](requirements.md); how a loop is used is in
 - `hooks/`: git hooks (Bash).
 - `scripts/`: developer tools, e.g. `scripts/isolated` (see Testing).
 - `prompts/`: role prompts. Each loop adapts these.
-- `config.env`: loop settings, sourced as shell; environment variables override.
+- `defaults.env`: 10km's default for every setting (`KEY=value`), changed only here;
+  `tenkm/loop.env.template`: the `loop.env` `10km create` gives a loop (its gates,
+  empty, and project setup, which reach every agent's environment at launch). The operator's settings are `10km config`'s (docs/usage.md,
+  "Settings").
 - `docs/`: requirements, usage, this file.
 - `tests/`: unit and script tests, the conformance map, and an end-to-end smoke
   test with a fake agent.
@@ -79,8 +82,13 @@ run the smoke test when changing scripts, the Dispatcher or the Curator flow.
   in the current directory. `tests/test_isolated.py` tests it.
 - Tests never launch a real agent harness. Every test module imports
   `tests/testenv.py` first, which drops the caller's loop and agent settings and
-  selects `tests/config.env`, where every agent command fails (exit 97) unless the
-  test sets a fake (e.g. `LOOP_AGENT`, `tests/fake-agent`).
+  sets `LOOP_DEFAULTS` to `tests/defaults.env`, read after `defaults.env`, where every
+  agent command fails (exit 97) unless the test sets a fake (e.g. `LOOP_AGENT`,
+  `tests/fake-agent`) in its loop's `config.json`: the environment sets no setting,
+  so `LoopCase`, `ScriptLoop` and their helpers write the 10km settings they are
+  given there (`testenv.write_settings`), and pass the rest (gates, `FAKE_*`) in the
+  environment. Test loops get the template's `loop.env` (empty gates), never a
+  fork's gates.
   `tests/test_no_agent.py` guards this. Tests that run a real harness go in
   `tests/agent/` and run only with `make agent-test` (`tests/agent/README.md`).
 - The end-to-end test, `tests/smoke.sh`, needs Bash, git, jq and Python 3.9+. It
@@ -106,7 +114,7 @@ run the smoke test when changing scripts, the Dispatcher or the Curator flow.
   pending: map a new `Mn` when you add it.
 - `loopstate.schema.json` is generated from the State block of the requirements:
   after changing that block run `python3 -m tenkm.schema` (a test checks it).
-- A loop's gates are plain commands, e.g.
+- A loop's gates are plain commands in its `loop.env`, e.g.
   `WORKER_GATES="10km: python3 tests/run.py -j 4"`.
 
 ## Commits and branches

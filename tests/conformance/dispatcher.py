@@ -40,9 +40,12 @@ MAP = {
              BC + "test_below_the_budget_the_loop_runs_on",
              BC + "test_resume_is_refused_until_resolved_then_raising_lets_it_run"],
     "R331": [LC + "test_start_runs_one_run_loop_and_stop_ends_it",
-             LC + "test_start_starts_a_loop_that_never_started"],
+             LC + "test_start_starts_a_loop_that_never_started",
+             "tests/test_loop.py:TestOwnPython.test_start_in_a_session_is_refused"],
     "R342": [LC + "test_start_initialises_a_loop_that_never_ran",
-             LC + "test_start_refuses_a_missing_database_of_a_loop_that_ran"],
+             LC + "test_start_refuses_a_missing_database_of_a_loop_that_ran",
+             "tests/test_loop.py:TestDoctorFix."
+             "test_never_creates_the_database_of_a_loop_that_has_run"],
     "R332": LC + "test_start_runs_one_run_loop_and_stop_ends_it",
     "R333": LC + "test_pause_keeps_run_loop_and_resume_continues",
     "R334": [LC + "test_pause_keeps_run_loop_and_resume_continues",
@@ -96,7 +99,7 @@ MAP = {
              "tests/test_requirements_loop.py:TestCentralConfig."
              "test_unset_agent_commands_are_empty",
              "tests/test_requirements_loop.py:TestCentralConfig."
-             "test_presets_write_host_env_lines_the_environment_overrides"],
+             "test_presets_are_operator_settings"],
     "R154": "tests/test_requirements_loop.py:TestCentralConfig."
             "test_agent_command_per_role_falls_back_to_loop_agent",
     # Session Time-out

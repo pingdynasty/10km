@@ -81,8 +81,9 @@ class TestDispatchRules(ScriptCase):
             f.write(f"#!{sys.executable}\nimport time\n"
                     f"with open({log!r}, 'a') as f:\n    f.write(f'{{time.time()}}\\n')\n")
         os.chmod(fake, 0o755)
+        self.loop.set(DISPATCH_INTERVAL="0.2")  # config.json: the environment sets none
         p = subprocess.Popen([os.path.join(BIN, "run-loop")], start_new_session=True,
-                             env=dict(self.loop.env, DISPATCH_INTERVAL="0.2"),
+                             env=self.loop.env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         def passes():
@@ -94,7 +95,7 @@ class TestDispatchRules(ScriptCase):
         try:
             self.assertTrue(testenv.wait_for(lambda: len(passes()) >= 3, interval=0.05))
         finally:
-            os.killpg(p.pid, signal.SIGKILL)
+            p.kill()  # this run-loop only; its passes exit by themselves
             p.wait()
         starts = passes()
         gaps = [b - a for a, b in zip(starts, starts[1:])]
@@ -246,6 +247,25 @@ class TestLoopControl(ScriptCase):
         self.assertIsNone(self.runner())
         loop = self.loop.msm("loop", "get")
         self.assertEqual((loop["stopped"], loop["reason"]), (1, "stopped by the operator"))
+
+    @testenv.slow
+    def test_start_and_dispatch_run_with_10kms_python(self):  # R390
+        stub = os.path.join(self.tmp, "old-python")
+        os.makedirs(stub)
+        with open(os.path.join(stub, "python3"), "w") as f:
+            f.write("#!/bin/sh\necho 'python3 on PATH: too old' >&2; exit 1\n")
+        os.chmod(os.path.join(stub, "python3"), 0o755)
+        env = dict(self.loop.env, PATH=stub + os.pathsep + self.loop.env["PATH"])
+        p = subprocess.run([sys.executable, os.path.join(BIN, "10km"), "start"], env=env,
+                           capture_output=True, text=True, timeout=testenv.DEADLINE)
+        self.assertExit(p, 0)
+        self.assertTrue(wait_for(lambda: '"result": "ok"' in (self.heartbeat() or "")),
+                        testenv.read(os.path.join(self.loop.root, ".10km", "run-loop.log")))
+        self.assertNotIn("too old", testenv.read(os.path.join(self.loop.root, ".10km",
+                                                              "run-loop.log")))
+        p = subprocess.run([sys.executable, os.path.join(BIN, "10km"), "stop"], env=env,
+                           capture_output=True, text=True, timeout=testenv.DEADLINE)
+        self.assertExit(p, 0)
 
     def test_start_starts_a_loop_that_never_started(self):  # R331
         self.assertExit(self.loop.run("10km", "resume"), 1)  # nothing to resume yet

@@ -1,7 +1,8 @@
 """Guard: the default test suite cannot launch a real agent harness.
 
-Tests run with the test config (tests/config.env, set by tests/testenv.py), in
-which every agent command fails loudly unless the test sets its own fake. These
+Tests run with the tests' defaults (tests/defaults.env, LOOP_DEFAULTS set by
+tests/testenv.py), in which every agent command fails loudly unless the test sets
+its own fake. These
 tests shadow claude, codex and kiro-cli on PATH with stubs that record any call,
 launch agents without a fake, and check that the test config's failing command
 ran and no harness did.
@@ -24,17 +25,17 @@ STUB = '#!/bin/sh\necho "$0 $*" >> "{log}"\n'
 
 class TestTestConfig(unittest.TestCase):
     def test_every_agent_command_is_the_failing_one(self):
-        self.assertEqual(os.environ.get("LOOP_CONFIG"), testenv.CONFIG)
-        for name in testenv.AGENT_VARS:
+        self.assertEqual(os.environ.get("LOOP_DEFAULTS"), testenv.DEFAULTS)
+        for name in testenv.AGENT_VARS + ("AGENT_PATH",):
             self.assertNotIn(name, os.environ)
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.dict(os.environ, LOOP_ROOT=tmp):  # no test loop: code defaults
             cfg = config.load()
-        self.assertEqual(cfg["LOOP_CONFIG_PATH"], testenv.CONFIG)
         self.assertEqual(cfg["MAX_TASKS_PER_CYCLE"], "0")  # the code's other settings still apply
         for role in ROLES:
             command = cfg.agent_command(role)
-            self.assertIn(f"10km tests: {role.upper()}_AGENT is not set", command)
+            var = "OPERATOR_AGENT" if role == "operator" else "LOOP_AGENT"
+            self.assertIn(f"10km tests: {var} is not set", command)
             self.assertIn("exit 97", command)
             for harness in testenv.HARNESSES:
                 self.assertNotIn(harness, command.replace("10km tests", ""))
@@ -65,7 +66,7 @@ class TestNoHarness(ScriptCase):
             with open(path, "w") as f:
                 f.write(STUB.format(log=self.calls))
             os.chmod(path, 0o755)
-        self.loop.env.pop("LOOP_AGENT")  # ScriptLoop's default fake
+        testenv.unset_settings(self.loop.root, "LOOP_AGENT")  # ScriptLoop's default fake
         self.loop.env["PATH"] = stubs + os.pathsep + self.loop.env["PATH"]
 
     def assertNoHarness(self):
@@ -78,7 +79,7 @@ class TestNoHarness(ScriptCase):
         log = os.path.join(planner["working_directory"], "agent.log")
 
         self.assertTrue(testenv.wait_for(
-            lambda: "10km tests: PLANNER_AGENT is not set" in (testenv.read(log) or "")),
+            lambda: "10km tests: LOOP_AGENT is not set" in (testenv.read(log) or "")),
             "the test config's command did not run")
         self.assertNoHarness()
 

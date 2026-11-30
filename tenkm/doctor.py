@@ -1,8 +1,10 @@
 """tenkm.doctor: `10km doctor` checks that a loop can run, changing nothing (see
 docs/usage.md, "Checking a loop"). Commands are only resolved, never run; the database
-is opened read-only.
+is opened read-only. `10km doctor --fix` (the operator's) first fixes what it safely
+can, says what it did, then checks.
 
     results = doctor.checks(cfg)      # [(ok, name, detail), ...]
+    done = doctor.fix(cfg)            # ["what it fixed", ...]
 """
 import os
 import pathlib
@@ -13,8 +15,8 @@ import sqlite3
 import subprocess
 import sys
 
-from . import config, create, gate, gitutil, init, launchers, msm
-from .config import BIN
+from . import config, configcmd, create, gate, gitutil, init, launchers, msm
+from .locks import lock
 
 GIT_MIN = (2, 26)  # `10km init` reads config with --show-scope
 PYTHON_MIN = (3, 9)
@@ -24,9 +26,19 @@ WARN = "warn"  # a check's status when the loop runs but should be fixed
 
 
 def agent_path(cfg):
-    """The PATH agents and gates get: the loop's bin, this code's bin, the loop's
-    .10km/bin, then AGENT_PATH, else PATH (R386, R387)."""
-    return config.agent_path(cfg, (os.path.join(cfg.central, "loop", "bin"), BIN))
+    """The PATH agents and gates get: AGENT_PATH, else PATH, as loop.env leaves it."""
+    return config.launch_env(cfg, os.environ)[0].get("PATH", "")
+
+
+def loop_env(cfg):
+    """What loop.env sets when sourced, as at an agent's launch but with no 10km
+    setting or gate taken from this environment (so loop.env's own show), and an
+    error or None."""
+    base = dict(os.environ)
+    if cfg.get("AGENT_PATH"):
+        base["PATH"] = cfg["AGENT_PATH"]
+    return config.read_loop_env(cfg.loop_env_path, base,
+                                config.keys() | set(config.LOOP_SETTINGS))
 
 
 def first_word(command):
@@ -43,7 +55,7 @@ def resolve(word, path, cwd=None):
     if "/" in word:
         full = os.path.join(cwd or os.getcwd(), word)
         return full if os.path.isfile(full) and os.access(full, os.X_OK) else None
-    p = subprocess.run(["bash", "-c", 'command -v -- "$1"', "doctor", word],
+    p = subprocess.run([config.bash(), "-c", 'command -v -- "$1"', "doctor", word],
                        env=dict(os.environ, PATH=path), capture_output=True, text=True)
     return p.stdout.strip() or None
 
@@ -79,17 +91,41 @@ def check_tools(cfg):
 
 
 def check_config(cfg):
-    path, error = cfg.get("LOOP_CONFIG_PATH", ""), cfg.get("TENKM_CONFIG_ERROR")
-    if not os.path.exists(path):
-        config = (False, "config.env", f"{path}: missing")
+    """The settings files: defaults.env, loop.env (can't be sourced: a failure; 10km
+    settings or session variables in it: a warning; a gate tier it doesn't set: a
+    warning, "loop.env gates"), config.json (unreadable: a failure; settings `set`
+    refuses: a warning)."""
+    out = [(os.path.isdir(cfg.root), "loop root", cfg.root),
+           (os.path.exists(config.DEFAULTS), "defaults.env", config.DEFAULTS)]
+    path = cfg.loop_env_path
+    loop_set, error = loop_env(cfg)
+    ignored = sorted(k for k in loop_set if k in config.keys() or k in config.SESSION_VARS)
+    unset = [k for k in gate.TIERS.values() if k not in loop_set]
+    if error:
+        out.append((False, "loop.env", f"{error}: agents are launched without it, and "
+                    "their gates fail closed"))
+    elif ignored:
+        out.append((WARN, "loop.env", f"{path} sets {', '.join(ignored)}, which 10km "
+                    "doesn't read: they only reach agents' environment (where 10km's "
+                    "own values replace the settings `10km config show` prints and the "
+                    "session's variables). Remove them in a session; `10km config set` "
+                    "the settings"))
     else:
-        config = (not error, "config.env", f"{path}: {error}" if error else path)
-    host = cfg.get("LOOP_HOST_ENV_PATH", "")
-    host_env = (True, "host.env", host if os.path.exists(host) else f"{host}: none")
-    store, error = cfg.store_path, cfg.get("TENKM_STORE_ERROR")  # R373
-    stored = (not error, "config.json",
-              error or (store if os.path.exists(store) else f"{store}: none"))
-    return [(os.path.isdir(cfg.root), "loop root", cfg.root), host_env, config, stored]
+        out.append((True, "loop.env", path if os.path.exists(path) else f"{path}: none"))
+    if unset and not error:
+        where = path if os.path.exists(path) else f"{path} (none)"
+        out.append((WARN, "loop.env gates", f"{where} doesn't set {', '.join(unset)}: "
+                    "`gate` fails closed for that tier; set it, empty for no gates"))
+    store, error = cfg.store_path, cfg.get("TENKM_STORE_ERROR")
+    if error:
+        out.append((False, "config.json", f"{error}: fix or remove it"))
+    elif cfg.store_ignored:
+        out.append((WARN, "config.json", f"{store} holds {', '.join(cfg.store_ignored)}, "
+                    "which `10km config set` doesn't accept: ignored (`10km doctor --fix` "
+                    "removes them)"))
+    else:
+        out.append((True, "config.json", store if os.path.exists(store) else f"{store}: none"))
+    return out
 
 
 def check_repo(cfg, repo):
@@ -139,6 +175,9 @@ def check_database(cfg):
     """Its integrity, schema version and loop record, read-only."""
     path = cfg.db
     if not os.path.exists(path):
+        if not init.never_ran(cfg):
+            return [(False, "database", f"{path}: missing, but this loop has run before: "
+                                        "check MSM_DB")]
         return [(False, "database", f"{path}: missing; run 10km init")]
     try:
         uri = pathlib.Path(os.path.abspath(path)).as_uri() + "?mode=ro"
@@ -176,13 +215,23 @@ def check_launcher(cfg):
 
 
 def check_agent_path(cfg):
-    """R388: without AGENT_PATH, agents get the PATH of whatever started them."""
-    if cfg.get("AGENT_PATH"):
-        return [(True, "agent PATH", cfg["AGENT_PATH"])]
-    line = create.shell_default("AGENT_PATH", config.caller_path())
-    return [(WARN, "agent PATH", "AGENT_PATH not set: agents get the PATH of the shell that "
-             "started run-loop or the command, and may not find their tools. To pin this "
-             f"PATH, add to {cfg.get('LOOP_HOST_ENV_PATH') or 'host.env'}: {line}")]
+    """AGENT_PATH is set, and agents find the loop's own msm and 10km on their PATH."""
+    if not cfg.get("AGENT_PATH"):
+        return [(WARN, "agent PATH", "AGENT_PATH not set: agents get the PATH of the shell "
+                 "that started run-loop or the command, and may not find their tools or the "
+                 "loop's msm and 10km. `10km doctor --fix` sets it (the loop's bin, then "
+                 "this PATH), or `10km config set AGENT_PATH <path>`")]
+    path, loop_bin = agent_path(cfg), os.path.join(cfg.repo_path("loop"), "bin")
+    wrong = []
+    for tool in ("msm", "10km"):
+        where = resolve(tool, path)
+        if not where or os.path.realpath(where) != os.path.realpath(os.path.join(loop_bin, tool)):
+            wrong.append(f"{tool} is {where or 'not found'}")
+    if wrong:
+        return [(WARN, "agent PATH", f"{'; '.join(wrong)} on agents' PATH, not the loop's "
+                 f"own in {loop_bin}: put it first in AGENT_PATH (`10km config set "
+                 f"AGENT_PATH <path>`); AGENT_PATH={cfg['AGENT_PATH']}")]
+    return [(True, "agent PATH", cfg["AGENT_PATH"])]
 
 
 def check_agents(cfg):
@@ -191,10 +240,11 @@ def check_agents(cfg):
 
 
 def check_gates(cfg):
-    path = agent_path(cfg)
+    """Each gate loop.env sets resolves, on the PATH agents get."""
+    path, loop_set = agent_path(cfg), loop_env(cfg)[0]
     return [check_command(f"{tier} gate {i}", command, path, cfg.repo_path(repo))
-            for tier in ("worker", "validation")
-            for i, (repo, command) in enumerate(gate.gates(cfg, tier), 1)]
+            for tier in gate.TIERS
+            for i, (repo, command) in enumerate(gate.gates(cfg, tier, loop_set) or [], 1)]
 
 
 def checks(cfg):
@@ -208,10 +258,61 @@ def checks(cfg):
     return out
 
 
+def fix(cfg):
+    """Fix what can be fixed safely, as the operator: a missing AGENT_PATH, as
+    `10km create` writes it, from the PATH this command was started with; settings config.json holds that `set` refuses; init
+    for missing hooks and branch settings, or a database the loop never had. Returns
+    what it did, one line each; raises configcmd.ConfigError if refused."""
+    configcmd.check_operator(cfg)
+    done = []
+    with lock(cfg, "config"):
+        stored = None if cfg.get("TENKM_STORE_ERROR") else configcmd._read(cfg)
+        if stored is not None:
+            changed = dict(stored)
+            if not cfg.get("AGENT_PATH"):
+                changed["AGENT_PATH"] = create.agent_path(
+                    os.path.join(cfg.repo_path("loop"), "bin"), python=create.python_dir())
+                done.append("agent PATH: set AGENT_PATH to the loop's bin, then this PATH, "
+                            f"in {cfg.store_path}")
+            for name in cfg.store_ignored:
+                changed.pop(name, None)
+                done.append(f"config.json: removed {name}, which `10km config set` "
+                            "doesn't accept")
+            if changed != stored:
+                configcmd._write(cfg, changed)
+    if os.path.isdir(cfg.central) and shutil.which("git") \
+            and os.path.exists(os.path.join(cfg.repo_path("loop"), ".git")):
+        unregistered = [name for good, name, detail in check_repos(cfg)
+                        if not good and "run 10km init" in detail]
+        missing_db = not os.path.exists(cfg.db)
+        if missing_db and not init.never_ran(cfg):
+            # A new, empty database would split the loop's state: leave it to the operator.
+            done.append(f"database: not created: {init.has_run_message(cfg)}")
+            if unregistered:
+                init.register(cfg)
+                done.append(f"repos: registered ({', '.join(unregistered)})")
+        elif unregistered or missing_db:
+            init.run(cfg)
+            done.append("repos: ran `10km init` ("
+                        + ", ".join(unregistered + (["database"] if missing_db else [])) + ")")
+    return done
+
+
 def main(cfg, argv=()):
-    if argv:
-        print("usage: 10km doctor", file=sys.stderr)
+    argv = list(argv)
+    fixing = argv == ["--fix"]
+    if argv and not fixing:
+        print("usage: 10km doctor [--fix]", file=sys.stderr)
         return 2
+    if fixing:
+        try:
+            done = fix(cfg)
+        except (configcmd.ConfigError, msm.MSMError, OSError) as e:
+            print(f"10km doctor --fix: {getattr(e, 'message', e)}", file=sys.stderr)
+            return 1
+        for line in done or ["nothing to fix"]:
+            print(f"fix  {line}")
+        cfg = config.load(cfg.root)
     results = checks(cfg)
     for good, name, detail in results:
         print(f"{'warn' if good == WARN else 'ok  ' if good else 'FAIL'} {name}: {detail}")

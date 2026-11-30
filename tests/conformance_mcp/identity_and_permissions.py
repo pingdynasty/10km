@@ -10,6 +10,7 @@ MAP = {
             f"{W}:TestIdentity.test_server_environment_by_default"],
     "M29": f"{W}:TestIdentity.test_loop_session_absent_for_the_operator",
     "M30": [f"{W}:TestIdentity.test_loop_session_passed_through",
+            f"{W}:TestStart.test_start_and_dispatch_are_refused_in_a_session",
             f"{W}:TestIdentity.test_msm_rules_apply_not_the_servers"],
     "M31": [f"{W}:TestIdentity.test_read_only_hides_the_write_tools",
             f"{W}:TestIdentity.test_read_only_command"],

@@ -12,11 +12,13 @@
                                   (--now: also stop running agents and their gates)
   10km metrics [--cycle N] [--json]
                                   sessions, times, commits and usage per cycle and role
-  10km dispatch                   one Dispatcher pass
+  10km dispatch                   one Dispatcher pass (refused in a session)
   10km config get KEY             a setting's effective value and where it comes from
-  10km config set KEY VALUE       set it in <root>/.10km/config.json, at once
-  10km config unset KEY           remove it from config.json
-  10km config list                every setting `config set` accepts
+  10km config set KEY VALUE       set it in <root>/.10km/config.json (operator)
+  10km config unset KEY           remove it from config.json: back to its default
+  10km config show                the settings agents get, NAME=value, shell-quoted
+                                  (eval "$(10km config show)"); no commands
+  10km config list                every setting, as `config get` shows it
                                   (KEY: BUDGET_TOTAL or budget.total)
   10km session start <username> [--no-agent] [-- message]
                                   start an operator session
@@ -35,10 +37,9 @@
                                   create a session (prints JSON)
   10km session done <name>        mark a session done
   10km notify <title> [body] [--priority critical|default|passive] [--key K]
-  10km doctor                     check that the loop can run
+  10km doctor [--fix]             check that the loop can run (--fix: what it safely can)
   10km launch-test [role] [--timeout SECONDS]
                                   launch a trivial agent outside the loop state
-  10km gate worker|validation     run a tier's gates in the central worktrees
   10km mcp [--read-only]          serve the loop over MCP on stdin and stdout
   10km msm ...                    the state machine
 """
@@ -47,7 +48,7 @@ import os
 import subprocess
 import sys
 
-from . import (config, control, dispatch, doctor, gate, init, launchtest, metrics, msm, notify,
+from . import (config, control, dispatch, doctor, init, launchtest, metrics, msm, notify,
                opsessions, sessions, status)
 
 
@@ -157,15 +158,17 @@ def _start_terminal(cfg, args):
 
 
 def run_operator_agent(cfg, cwd, message="", session=None, one_shot=False):
-    """Run OPERATOR_AGENT in cwd with FIRST_MESSAGE set to message (may be empty).
+    """Run OPERATOR_AGENT in cwd with FIRST_MESSAGE set to message (may be empty),
+    with config.bash(): bash on this process's PATH, else /bin/bash (the agent's PATH,
+    AGENT_PATH, may hold none).
     ONE_SHOT=1 asks for a non-interactive run."""
     env = opsessions.operator_env(cfg, session, message, one_shot)
     command = cfg.agent_command("operator")
     if not command:
-        print("no agent command for the operator: set OPERATOR_AGENT in host.env",
+        print("no agent command for the operator: `10km config set OPERATOR_AGENT <command>`",
               file=sys.stderr)
         return 1
-    return subprocess.call(["bash", "-c", command], cwd=cwd, env=env)
+    return subprocess.call([config.bash(), "-c", command], cwd=cwd, env=env)
 
 
 def _kickoff(argv, cfg):
@@ -260,8 +263,8 @@ def main(argv=None):
         return control.main(cfg, command, args)
     if command == "metrics":
         return _metrics(args, cfg)
-    if command == "dispatch":
-        return dispatch.run_pass(cfg)
+    if command == "dispatch":  # R384: acts for the operator, not for a session
+        return dispatch.refused_in_session("dispatch") or dispatch.run_pass(cfg)
     if command == "config":
         from . import configcmd
         return configcmd.main(cfg, args)
@@ -271,8 +274,6 @@ def main(argv=None):
         return _kickoff(args, cfg)
     if command == "notify":
         return _notify(args, cfg)
-    if command == "gate":
-        return gate.operator_main(cfg, args)
     if command == "doctor":
         return doctor.main(cfg, args)
     if command == "launch-test":

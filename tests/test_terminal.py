@@ -47,7 +47,7 @@ class TestHost(unittest.TestCase):
         out = open(os.path.join(self.dir, "host.out"), "wb")
         self.addCleanup(out.close)
         p = subprocess.Popen([sys.executable, "-I", HOST, self.dir, str(cols), str(rows),
-                              str(grace)], env=env, stdin=subprocess.DEVNULL, stdout=out,
+                              str(grace), shutil.which("bash")], env=env, stdin=subprocess.DEVNULL, stdout=out,
                              stderr=out, start_new_session=True)
         self.addCleanup(self.end, p)  # the host it started; the host ends its agent
         self.assertTrue(wait_for(lambda: b"fake> " in self.log() or p.poll() is not None))

@@ -137,9 +137,8 @@ def _own(m, title):
 
 def _how(cfg, s, resume=True):
     source = s["source"] or "?"
-    where = {"environment": "the environment, which overrides `10km config`",
-             "config.json": "`10km config set`",
-             "host.env": "host.env", "config.env": "config.env"}.get(source, source)
+    where = {"config.json": "`10km config set`",
+             "defaults.env": "defaults.env"}.get(source, source)
     return (f"BUDGET_TOTAL is {cfg.get('BUDGET_TOTAL')} (set in {where}); spend is the "
             f"sum of every run's {'credits' if s['unit'] == 'credits' else 'total_cost_usd'}"
             " in the usage log. To go on, raise the budget (`10km config set budget.total "

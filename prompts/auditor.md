@@ -33,15 +33,16 @@ prompts, scripts, plan, goals, deliverables, BACKLOG.md and LEARNINGS.md.
      `$LOOP_ROOT/.10km/evidence/gates.jsonl` (one JSON object per line; skip lines
      that don't parse; filter by `ended_at`) and their logs, open sessions'
      `$LOOP_ROOT/<session>/agent.log`, and closed sessions' kept logs
-     (`msm session get <name>`, `agent_log`, with `HISTORY_LOGS=on`).
+     (`msm session get <name>`, `agent_log`, with `$HISTORY_LOGS` on).
    - Failures: expiries per role and reason, and authentication or login errors
      in agent logs and harness output. Only the operator can log in: raise those
      as a `blocking` escalation to the operator, unless an open one covers them.
    - Time-out headroom: each role's longest and typical session (`msm session
      list`: `started_at`, `ended_at`), and the gate time in its sessions
-     (gates.jsonl `secs` per session), against its time-out: `<ROLE>_TIMEOUT`,
-     else `SESSION_TIMEOUT`, as set in `$LOOP_ROOT/central/loop/config.env` and
-     overridden by `$LOOP_ROOT/host.env`. Above about 80%, say so in the report
+     (gates.jsonl `secs` per session), against its time-out in seconds:
+     `$PLANNER_TIMEOUT`, `$WORKER_TIMEOUT`, `$CURATOR_TIMEOUT`, `$AUDITOR_TIMEOUT`
+     (each role's effective time-out; `$SESSION_TIMEOUT` is the default). Above
+     about 80%, say so in the report
      and raise a `high` escalation to the operator with the figures, unless an
      open one covers it; don't change time-outs yourself. (`GATE_WAIT` is how long
      one `gate` call waits, kept under the harness's tool-call limit, not a limit

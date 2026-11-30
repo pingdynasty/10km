@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -108,25 +109,29 @@ class TestStatus(LoopCase):
 
 
 class TestCentralConfig(LoopCase):
-    def test_scripts_read_config_env_from_the_central_loop_worktree(self):  # R14 R15
-        path = os.path.join(self.cfg.central, "loop", "config.env")
+    def test_launches_source_loop_env_from_the_central_loop_worktree(self):  # R14 R15
+        path = os.path.join(self.cfg.central, "loop", "loop.env")
+        self.assertEqual(config.loop_env_path(self.root), path)
         with open(path, "a") as f:
-            f.write('TENKM_TEST_SETTING="from central"\n')
-        self.assertEqual(config.load()["TENKM_TEST_SETTING"], "from central")
-        os.environ.pop("LOOP_CONFIG")  # as the loop runs; LoopCase restores it
-        self.assertEqual(config.load()["LOOP_CONFIG_PATH"], path)
-        self.assertEqual(config.load()["TENKM_TEST_SETTING"], "from central")
+            f.write('GATE_WAIT=12\nPROJECT_TOOL="from central"\n')
+        cfg = config.load()
+        self.assertNotIn("GATE_WAIT", cfg)  # 10km's commands don't read it
+        self.assertEqual(config.launch_env(cfg, {})[0]["PROJECT_TOOL"], "from central")
+        worktree = sessions.create(cfg, "operator", "alice")["working_directory"]
+        with open(os.path.join(worktree, "loop", "loop.env"), "a") as f:
+            f.write("GATE_WAIT=99\n")  # a session's change: not used until merged
+        self.assertEqual(config.launch_env(cfg, {})[0]["GATE_WAIT"], "12")
 
     def test_unset_agent_commands_are_empty(self):  # R153
         cfg = config.Config()
         self.assertEqual((cfg.agent_command("worker"), cfg.agent_command("operator")), ("", ""))
 
-    def test_presets_write_host_env_lines_the_environment_overrides(self):  # R153
-        host = config.host_env_path(self.root)
-        with open(host, "w") as f:
-            f.write("\n".join(presets.host_env_lines("kiro")) + "\n")
-        os.environ.pop("LOOP_AGENT")
-        cfg = config.load()
+    def test_presets_are_operator_settings(self):  # R153
+        os.makedirs(self.cfg.state_dir, exist_ok=True)
+        with open(self.cfg.store_path, "w") as f:
+            json.dump(presets.settings("kiro"), f)
+        with mock.patch.dict(os.environ, LOOP_AGENT="mine"):  # the environment sets none
+            cfg = config.load()
         self.assertEqual(cfg.agent_command("worker"), presets.command("kiro", "LOOP_AGENT"))
         self.assertEqual(self.reload(LOOP_AGENT="mine").agent_command("worker"), "mine")
 

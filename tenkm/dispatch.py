@@ -15,7 +15,6 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from . import budget, config, launchers, msm, notify, sessions, usage
-from .config import BIN, CODE_ROOT
 from .locks import lock
 
 
@@ -204,15 +203,25 @@ class Pass:
         return "\n".join(parts)
 
     def agent_env(self, name, prompt_file, first_message):
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("LOOP_SESSION", "TENKM_"))}
-        loop_code = os.path.join(self.cfg.central, "loop")
-        code = loop_code if os.path.isdir(os.path.join(loop_code, "tenkm")) else CODE_ROOT
+        """An agent's environment (R384): the caller's, with PATH and loop.env's
+        variables (config.launch_env), then the settings its prompt reads
+        (config.shown_settings, as `10km config show` prints them), then the
+        session's variables. If loop.env can't be sourced, the agent gets none of
+        it, so its gates fail closed (R392); that is logged."""
+        base = {k: v for k, v in os.environ.items() if not k.startswith(("LOOP_SESSION", "TENKM_"))}
+        code = os.path.join(self.cfg.central, "loop")  # the loop's own 10km, as for operators
+        env, error = config.launch_env(self.cfg, base)
+        if error:
+            log(f"config error: {error}; {name} is launched without it, and its gates "
+                "fail closed")
+        env.update(config.shown_settings(self.cfg))
+        for k in config.SESSION_VARS:
+            env.pop(k, None)
         env.update(SESSION=name, LOOP_SESSION=name, PROMPT_FILE=prompt_file,
                    FIRST_MESSAGE=first_message, LOOP_ROOT=self.cfg.root, MSM_DB=self.cfg.db,
-                   MAX_TASKS_PER_CYCLE=str(self.cfg.int("MAX_TASKS_PER_CYCLE", 0)),
-                   MSM_LOG=self.cfg.action_log,
+                   MSM_LOG=self.cfg.action_log, USAGE_LOG=self.cfg.usage_log,
                    PYTHONPATH=os.pathsep.join(p for p in (code, env.get("PYTHONPATH")) if p))
-        return config.set_agent_path(self.cfg, env, (os.path.join(code, "bin"), BIN))
+        return env
 
     # --- auditor -----------------------------------------------------------
     def auditor_due(self, m):
@@ -323,6 +332,18 @@ def last_heartbeat(cfg):
     return beat if isinstance(beat, dict) else None
 
 
+def refused_in_session(command):
+    """`10km start` and `10km dispatch` act for the operator, not for a session: with
+    LOOP_SESSION set, say so and return 1 (R384); else None."""
+    session = os.environ.get("LOOP_SESSION")
+    if not session:
+        return None
+    print(f"10km {command}: refused in session {session} (LOOP_SESSION is set): run it "
+          f"from the operator's shell. {'run-loop' if command == 'start' else 'The Dispatcher'} "
+          "acts for the operator, not for a session.", file=sys.stderr)
+    return 1
+
+
 def run_pass(cfg=None, now=None):
     """One Dispatcher pass. Returns an exit status."""
     os.environ.pop("LOOP_SESSION", None)  # the Dispatcher acts for the operator
@@ -339,9 +360,8 @@ def run_pass(cfg=None, now=None):
 
 def _pass(cfg, now):
     """The pass; returns its result for the heartbeat, None if another runs."""
-    for error in ("TENKM_CONFIG_ERROR", "TENKM_STORE_ERROR"):
-        if cfg.get(error):
-            log(f"config error: {cfg[error]}")
+    if cfg.get("TENKM_STORE_ERROR"):
+        log(f"config error: {cfg['TENKM_STORE_ERROR']}")
     p = Pass(cfg, now)
     with lock(cfg, "dispatch", blocking=False) as locked:
         if not locked:
@@ -366,7 +386,7 @@ def _pass(cfg, now):
 
 
 def main(argv=None):
-    return run_pass()
+    return refused_in_session("dispatch") or run_pass()
 
 
 if __name__ == "__main__":

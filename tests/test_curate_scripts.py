@@ -439,7 +439,7 @@ class TestPublish(CurateScriptCase):
     def test_refuses_a_dirty_central_repo(self):
         """R250."""
         cur, w1, w2 = self.merged()
-        with open(os.path.join(self.loop.repo("loop"), "config.env"), "a") as f:
+        with open(os.path.join(self.loop.repo("loop"), "loop.env"), "a") as f:
             f.write("# local edit\n")
         before = self.main("project")
         self.assertFails(self.step(cur, "publish", "--accepted", w1, "--rejected", w2), 1,
@@ -551,7 +551,7 @@ class TestCleanup(CurateScriptCase):
     def test_warns_about_a_dirty_central_repo(self):
         """R255."""
         cur, planner, w1, w2 = self.published()
-        with open(os.path.join(self.loop.repo("loop"), "config.env"), "a") as f:
+        with open(os.path.join(self.loop.repo("loop"), "loop.env"), "a") as f:
             f.write("# local edit\n")
         out = self.step_ok(cur, "cleanup")
         self.assertEqual(out["warnings"], ["central/loop has uncommitted changes"])

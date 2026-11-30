@@ -62,8 +62,8 @@ Python 3.9+ (standard library only; an older one is refused with a message), Bas
 git 2.26+ and an agent CLI such as `pi`, `hermes`, `claude`, `codex` or `kiro-cli`.
 
 The loop root (`LOOP_ROOT`) is a directory holding 10km, your worktrees (`central/`),
-this host's settings (`host.env`) and the database (`.10km/loop.db` unless `MSM_DB`
-says otherwise). If `LOOP_ROOT` isn't set, the scripts guess it from where they are.
+your shell's setup (`host.env`), your settings (`.10km/config.json`) and the database
+(`.10km/loop.db` unless `MSM_DB` says otherwise). If `LOOP_ROOT` isn't set, the scripts guess it from where they are.
 
 ```sh
 git clone <10km or your fork> ~/10km
@@ -76,13 +76,17 @@ git clone <10km or your fork> ~/10km
 `10km create` clones 10km into `central/loop` on a branch of the loop's own (`myloop`;
 `--branch` to choose), so the loop's changes stay off `main`, and 10km's updates can be
 merged from `origin` (where your 10km came from) or `local` (`~/10km`), both fetch
-only. It writes `host.env` with the agent's commands, the `PATH` agents get
-(`AGENT_PATH`: the one `10km create` ran with, so run it where your agent CLI is on
-`PATH`), and lines that set up your shell when you source it, and creates the
+only. It writes the loop's own settings (`central/loop/loop.env`: gates and project
+setup, changed through merges, which every agent gets in its environment at launch),
+yours (`.10km/config.json`: the agent's commands and the `PATH` agents start with,
+`AGENT_PATH`: the loop's `central/loop/bin`, then the `PATH` `10km create` ran with,
+so run it where your agent CLI is on `PATH`; `10km config` reads and changes them,
+and the environment doesn't override them),
+and `host.env`, which sets up your shell when you source it, and creates the
 database.
 
-`10km start` runs `run-loop` in the background; `10km pause`, `resume` and `stop`
-control the loop. Or call `10km dispatch` from cron or another scheduler instead.
+`10km start` runs `run-loop` in the background, with your shell's environment (it
+refuses in an agent's session); `10km pause`, `resume` and `stop` control the loop. Or call `10km dispatch` from cron or another scheduler instead.
 
 Remember that the monkeys may use and abuse any tools you give them access to. It
 would be a mistake not to give them a sandbox.

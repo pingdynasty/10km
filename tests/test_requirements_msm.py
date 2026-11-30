@@ -146,11 +146,20 @@ class TestLoopRecord(MsmCase):
         planner = self.ok("session", "create", "planner")["name"]
         tasks = [{"shortname": s, "instructions": s, "branch": planner} for s in "abc"]
         data = {"planner_session": planner, "headline": "h", "tasks": tasks}
-        self.env["MAX_TASKS_PER_CYCLE"] = "2"
+        testenv.write_settings(self.root, MAX_TASKS_PER_CYCLE="2")  # msm reads the setting
         self.fails(1, "cycle", "create", json.dumps(data))
-        self.env["MAX_TASKS_PER_CYCLE"] = "0"  # no limit
+        self.env["MAX_TASKS_PER_CYCLE"] = "0"  # the environment sets no setting (R14)
+        self.fails(1, "cycle", "create", json.dumps(data))
+        testenv.write_settings(self.root, MAX_TASKS_PER_CYCLE="0")  # no limit
         self.assertEqual(len(self.ok("cycle", "create", json.dumps(data))["tasks"]), 3)
-        self.env["MAX_TASKS_PER_CYCLE"] = "2"
+        with open(os.path.join(self.root, ".10km", "config.json"), "w") as f:
+            f.write("{broken")  # unreadable: the default (no limit), with a warning
+        code, out, err = self.run_msm("cycle", "create", json.dumps(data))
+        self.assertEqual((code, len(out["tasks"])), (0, 3))
+        self.assertIn("msm: warning: ", err)
+        self.assertIn("MAX_TASKS_PER_CYCLE is its default", err)
+        os.remove(os.path.join(self.root, ".10km", "config.json"))
+        testenv.write_settings(self.root, MAX_TASKS_PER_CYCLE="2")
         data["tasks"] = tasks[:2]
         self.assertEqual(len(self.ok("cycle", "create", json.dumps(data))["tasks"]), 2)
 

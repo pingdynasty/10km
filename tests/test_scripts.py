@@ -19,14 +19,15 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
-from tenkm import create  # noqa: E402
 from tenkm.launchers import process  # noqa: E402
 from testenv import BIN, CODE, SUFFIX, read_env, wait_for  # noqa: E402
 
 
 class ScriptLoop:
     """A temporary loop: <base>/root with central/loop and central/project, and its
-    database at <base>/state/loop.db. Settings are passed as environment variables."""
+    database at <base>/state/loop.db. 10km settings (names in defaults.env) go in its
+    config.json, as `10km config set` would, and stay; other variables (gates,
+    FAKE_*) in the environment of the commands run."""
 
     def __init__(self, base, **settings):
         self.base = base
@@ -34,17 +35,33 @@ class ScriptLoop:
         self.db = os.path.join(base, "state", "loop.db")
         os.makedirs(os.path.dirname(self.db))
         self.env = dict(testenv.clean_env(), **testenv.GIT_ID, **testenv.HOST_GIT_OFF)
-        self.env.update(LOOP_ROOT=self.root, MSM_DB=self.db, NOTIFY_CMD="",
-                        LOOP_AGENT="sleep 30", KILL_GRACE="2")
-        self.env.update(settings)
         self.central = os.path.join(self.root, "central")
+        # Agents find the loop's commands (gate, curate-*) on AGENT_PATH, as `10km
+        # create` writes it (R384).
+        self.env.update(LOOP_ROOT=self.root, MSM_DB=self.db)
+        self.set(**dict(dict(NOTIFY_CMD="", LOOP_AGENT="sleep 30", KILL_GRACE="2",
+                             AGENT_PATH=os.pathsep.join([os.path.join(self.central, "loop",
+                                                                      "bin"),
+                                                         self.env.get("PATH", os.defpath)])),
+                        **settings))
         testenv.loop_repo(os.path.join(self.central, "loop"))
         testenv.project_repo(os.path.join(self.central, "project"))
         self.ok("init")
 
-    def run(self, script, *args, session=None, env=None, timeout=testenv.DEADLINE):
-        """Run bin/<script> with the loop's environment. session sets LOOP_SESSION."""
-        e = dict(self.env, **(env or {}))
+    def set(self, **values):
+        """10km settings into config.json (they stay), the rest into the environment."""
+        settings, rest = testenv.split_settings(values)
+        testenv.write_settings(self.root, **settings)
+        self.env.update(rest)
+
+    def run(self, script, *args, session=None, env=None, environ=None,
+            timeout=testenv.DEADLINE):
+        """Run bin/<script> with the loop's environment, and env: its 10km settings
+        set in config.json first (they stay), the rest for this run only; environ
+        goes in its environment as is, settings too. session sets LOOP_SESSION."""
+        settings, rest = testenv.split_settings(env or {})
+        testenv.write_settings(self.root, **settings)
+        e = dict(self.env, **rest, **(environ or {}))
         if session:
             e["LOOP_SESSION"] = session
         return subprocess.run([os.path.join(BIN, script), *args], env=e, capture_output=True,
@@ -317,7 +334,7 @@ class TestGateScript(GateCase):
         self.assertEqual(results, [])
 
     def test_passes_then_skips_on_the_same_tree_in_any_session(self):
-        gates = "echo one\nloop: test -f config.env"
+        gates = "echo one\nloop: test -f loop.env"
         p, results = self.gate(gates)
         self.assertExit(p, 0)
         self.assertEqual([(r["repo"], r["result"]) for r in results],
@@ -577,42 +594,52 @@ class TestDispatchScript(ScriptCase):
             self.assertIn(f.read(), text)
         self.assertTrue(os.path.exists(os.path.join(directory, "agent.log")))
 
-    def test_agent_path_from_host_env_is_the_agents_path(self):  # R386 R389
+    def test_agent_path_and_loop_env_reach_agents_and_their_gates(self):  # R384 R338
         tools = testenv.pinned_tools(self)
-        pinned = tools + os.pathsep + os.environ["PATH"]   # the caller's PATH lacks tools
-        with open(os.path.join(self.loop.root, "host.env"), "w") as f:
-            f.write('PATH="/host/tools:$PATH"\n'      # 10km's own, not agents' (R389)
-                    + create.shell_default("AGENT_PATH", pinned) + "\n")
-        own = os.path.join(self.loop.root, ".10km", "bin")
-        os.makedirs(own)
-        self.loop.start()
+        loop_bin = os.path.join(self.loop.central, "loop", "bin")
+        pinned = os.pathsep.join([loop_bin, tools, os.environ["PATH"]])  # the caller's lacks tools
+        testenv.unset_settings(self.loop.root, "AGENT_PATH")
+        self.loop.ok("10km", "config", "set", "AGENT_PATH", pinned)
         gates = ('pinned-tool > "$SCRATCH_DIR/gate.txt"; '
-                 'printf %s "$PATH" > "$SCRATCH_DIR/gate.path"')
-        agent = ('pinned-tool > tool.txt; printf %s "$PATH" > path.txt; '
-                 'gate worker > gate.json; msm session done "$SESSION"')
-        self.dispatch(LOOP_AGENT=agent, WORKER_GATES=gates)
-        [planner] = self.loop.sessions("planner")
-        name, directory = planner["name"], planner["working_directory"]
-        self.assertTrue(wait_for(lambda: self.loop.msm("session", "get", name)["status"]
-                                 == "done"))
-        path = os.pathsep.join([os.path.join(self.loop.central, "loop", "bin"), BIN, own,
-                                pinned])
-        self.assertEqual(testenv.read(os.path.join(directory, "path.txt")), path)
-        self.assertEqual(testenv.read(os.path.join(directory, "tool.txt")), "pinned\n")
-        scratch = os.path.join(directory, "scratch")
-        self.assertEqual(testenv.read(os.path.join(scratch, "gate.txt")), "pinned\n")
-        self.assertEqual(testenv.read(os.path.join(scratch, "gate.path")), path)
-
-    def test_without_agent_path_agents_get_the_callers_path(self):  # R387
+                 'printf %s "$PATH" > "$SCRATCH_DIR/gate.path"; '
+                 'printf %s "$PROJECT_TOOL" > "$SCRATCH_DIR/gate.tool"')
+        with open(os.path.join(self.loop.repo("loop"), "loop.env"), "w") as f:
+            f.write(f"WORKER_GATES={shlex.quote(gates)}\n"
+                    'PROJECT_TOOL=/opt/project-tool\nPATH="/loop/tools:$PATH"\n')
         self.loop.start()
-        agent = 'printf %s "$PATH" > path.txt; msm session done "$SESSION"'
+        agent = ('pinned-tool > tool.txt; printf %s "$PATH" > path.txt; env > env.txt; '
+                 'gate worker > gate.json; msm session done "$SESSION"')
         self.dispatch(LOOP_AGENT=agent)
         [planner] = self.loop.sessions("planner")
         name, directory = planner["name"], planner["working_directory"]
         self.assertTrue(wait_for(lambda: self.loop.msm("session", "get", name)["status"]
                                  == "done"))
-        self.assertEqual(testenv.read(os.path.join(directory, "path.txt")), os.pathsep.join(
-            [os.path.join(self.loop.central, "loop", "bin"), BIN, self.loop.env["PATH"]]))
+        path = "/loop/tools" + os.pathsep + pinned  # AGENT_PATH, as loop.env adds to it
+        self.assertEqual(testenv.read(os.path.join(directory, "path.txt")), path)
+        self.assertEqual(testenv.read(os.path.join(directory, "tool.txt")), "pinned\n")
+        env = read_env(os.path.join(directory, "env.txt"))
+        self.assertEqual(env["PROJECT_TOOL"], "/opt/project-tool")
+        self.assertEqual((env["BACKLOG_SIZE"], env["BUDGET_TOTAL"]), ("50", ""))  # config show's
+        for setting in ("AGENT_PATH", "GATE_WAIT"):
+            self.assertNotIn(setting, env)  # neither its PATH nor a loop.env setting it lacks
+        self.assertIn("WORKER_GATES", env)  # what loop.env sets reaches the agent
+        scratch = os.path.join(directory, "scratch")
+        self.assertEqual(testenv.read(os.path.join(scratch, "gate.txt")), "pinned\n")
+        self.assertEqual(testenv.read(os.path.join(scratch, "gate.path")), path)
+        self.assertEqual(testenv.read(os.path.join(scratch, "gate.tool")), "/opt/project-tool")
+
+    def test_without_agent_path_agents_get_the_callers_path(self):  # R384
+        testenv.unset_settings(self.loop.root, "AGENT_PATH")
+        self.loop.start()
+        msm = shlex.quote(os.path.join(BIN, "msm"))  # not on the caller's PATH
+        agent = f'printf %s "$PATH" > path.txt; {msm} session done "$SESSION"'
+        self.dispatch(LOOP_AGENT=agent)
+        [planner] = self.loop.sessions("planner")
+        name, directory = planner["name"], planner["working_directory"]
+        self.assertTrue(wait_for(lambda: self.loop.msm("session", "get", name)["status"]
+                                 == "done"))
+        self.assertEqual(testenv.read(os.path.join(directory, "path.txt")),
+                         self.loop.env["PATH"])  # no bin directories in front
 
     def test_rerun_launches_nothing_twice(self):
         self.loop.start()
@@ -722,7 +749,7 @@ class TestDispatchScript(ScriptCase):
         self.assertEqual(self.loop.sessions(), [])
         self.assertEqual(self.loop.branches("loop"), ["main"])
         self.assertEqual(sorted(os.listdir(self.loop.root)), [".10km", "central"])
-        self.dispatch()  # once fixed, the next pass launches
+        self.dispatch(LOOP_AGENT="sleep 30")  # once fixed, the next pass launches
         self.assertEqual(len(self.loop.sessions("planner")), 1)
 
     def test_taken_branch_names_are_retried_then_given_up(self):
@@ -741,20 +768,21 @@ class TestDispatchScript(ScriptCase):
         self.dispatch()
         self.assertEqual(len(self.loop.sessions("planner")), 1)
 
-    def test_calling_session_is_ignored(self):
+    def test_refused_in_a_session(self):  # R384
         self.loop.start()
-        # Run from inside a session that no longer exists: the Dispatcher acts for
-        # the operator, so this must not make msm refuse its changes.
-        self.dispatch(LOOP_SESSION="cycle9-worker1-gonegone")
-        [planner] = self.loop.sessions("planner")
-        self.assertTrue(planner["handle"].startswith("process:"))
+        for command in (("dispatch",), ("10km", "dispatch")):
+            p = self.loop.run(*command, environ={"LOOP_SESSION": "cycle9-worker1-gonegone"})
+            self.assertExit(p, 1)
+            self.assertIn("10km dispatch: refused in session cycle9-worker1-gonegone "
+                          "(LOOP_SESSION is set): run it from the operator's shell. The "
+                          "Dispatcher acts for the operator, not for a session.", p.stderr)
+        self.assertEqual(self.loop.sessions(), [])  # nothing launched
 
     def test_broken_config_is_reported_and_the_pass_still_runs(self):
         self.loop.start()
-        bad = os.path.join(self.tmp, "bad.env")
-        with open(bad, "w") as f:
+        with open(os.path.join(self.loop.repo("loop"), "loop.env"), "w") as f:
             f.write("if then\n")
-        out = self.dispatch(LOOP_CONFIG=bad)
+        out = self.dispatch()
         self.assertIn("config error", out)
         self.assertEqual(len(self.loop.sessions("planner")), 1)
 

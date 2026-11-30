@@ -1,8 +1,10 @@
 """10km create (R339-R341, R343)."""
+import json
 import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -12,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from testenv import BIN, CODE  # noqa: E402
-from tenkm import config, create, presets, runloop  # noqa: E402
+from tenkm import config, create, doctor, presets, runloop  # noqa: E402
 
 SLOW = True  # creates and starts whole loops: in make test-all only
 
@@ -59,18 +61,51 @@ class TestCreate(CreateCase):
             self.assertEqual(self.git(loop, "remote", "get-url", "--push", remote), "no-push")
         self.assertIn("10km kickoff", p.stdout)
 
-    def test_writes_host_env_and_initialises(self):  # R341
+    def settings(self, root):
+        with open(os.path.join(root, ".10km", "config.json")) as f:
+            return json.load(f)
+
+    def test_writes_the_loops_files_and_initialises(self):  # R341
         self.assertEqual(self.create("myloop", "--agent", "kiro").returncode, 0)
         root = os.path.join(self.tmp, "myloop")
-        with open(os.path.join(root, "host.env")) as f:
-            self.assertIn(presets.command("kiro", "LOOP_AGENT"), f.read())
+        self.assertEqual(self.settings(root), {
+            "AGENT_PATH": os.pathsep.join([os.path.join(self.loop(), "bin"), self.env["PATH"]]),
+            "LOOP_AGENT": presets.command("kiro", "LOOP_AGENT"),
+            "OPERATOR_AGENT": presets.command("kiro", "OPERATOR_AGENT")})
+        store = os.path.join(root, ".10km", "config.json")
+        self.assertEqual(stat.S_IMODE(os.stat(store).st_mode), 0o600)
+        with open(os.path.join(self.loop(), "loop.env")) as f, open(config.LOOP_TEMPLATE) as t:
+            self.assertEqual(f.read(), t.read())
+        self.assertEqual(self.git(self.loop(), "status", "--porcelain"), "")  # committed
+        host = testenv.read(os.path.join(root, "host.env"))
+        for word in ("AGENT", "kiro"):
+            self.assertNotIn(word, host)  # only the shell's setup
         env = dict(self.env, LOOP_ROOT=root)
-        env.pop("LOOP_CONFIG")
+        env.pop("LOOP_DEFAULTS")
         p = subprocess.run([os.path.join(self.loop(), "bin", "10km"), "status"], env=env,
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("Loop: stopped", p.stdout)
         self.assertTrue(os.path.exists(os.path.join(root, ".10km", "loop.db")))
+        p = subprocess.run([os.path.join(self.loop(), "bin", "10km"), "config", "get",
+                            "loop.agent"], env=env, capture_output=True, text=True)
+        self.assertTrue(p.stdout.startswith("LOOP_AGENT=kiro-cli chat"), p.stdout)
+
+    def test_a_sources_gates_are_not_copied(self):  # R341
+        with open(os.path.join(self.src, "loop.env"), "w") as f:
+            f.write('WORKER_GATES="make test"\n')
+        self.git(self.src, "commit", "-q", "-am", "the source loop's gates")
+        self.assertEqual(self.create("myloop").returncode, 0)
+        with open(os.path.join(self.loop(), "loop.env")) as f, open(config.LOOP_TEMPLATE) as t:
+            self.assertEqual(f.read(), t.read())
+        self.assertEqual(self.git(self.loop(), "status", "--porcelain"), "")
+        self.assertEqual(self.git(self.loop(), "log", "-1", "--format=%s"),
+                         "loop.env: the loop's own settings")
+        self.assertEqual(self.git(self.loop(), "rev-parse", "HEAD~1"),
+                         self.git(self.src, "rev-parse", "HEAD"))
+        env = dict(self.env, LOOP_ROOT=os.path.join(self.tmp, "myloop"))
+        with mock.patch.dict(os.environ, env, clear=True):  # what agents get: no gates
+            self.assertEqual(config.launch_env(config.load(), {})[0]["WORKER_GATES"], "")
 
     def test_host_env_sets_up_a_shell(self):  # R343
         self.assertEqual(self.create("myloop").returncode, 0)
@@ -93,34 +128,54 @@ class TestCreate(CreateCase):
                            capture_output=True, text=True)
         self.assertEqual(p.stdout, "/elsewhere")
 
-    def test_host_env_pins_the_creating_path(self):  # R385 R343
-        odd = [os.path.join(self.tmp, "with space", "bin"), os.path.join(self.tmp, "do$llar")]
+    def test_agent_path_is_the_loops_bin_then_the_creating_path(self):  # R341
+        odd = [os.path.join(self.tmp, "with space", "bin"), os.path.join(self.tmp, "do$llar'q")]
         path = os.pathsep.join(odd + [self.env["PATH"]])
         p = subprocess.run([os.path.join(self.src, "bin", "10km"), "create",
                             os.path.join(self.tmp, "myloop")],
                            env=dict(self.env, PATH=path), capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         root = os.path.realpath(os.path.join(self.tmp, "myloop"))
-        host = os.path.join(root, "host.env")
-        self.assertIn("Edit it when tools move", testenv.read(host))
-        bindir = os.path.join(root, "central", "loop", "bin")
-        script = ('unset LOOP_ROOT AGENT_PATH; PATH="$2"; . "$1"; '
-                  'printf "%s\n%s" "$AGENT_PATH" "$PATH"')
-        for sh in [s for s in ("bash", "zsh") if shutil.which(s)]:
-            p = subprocess.run([shutil.which(sh), "-c", script, sh, host, "/usr/bin:/bin"],
-                               env=self.env, capture_output=True, text=True)
-            self.assertEqual(p.returncode, 0, f"{sh}: {p.stderr}")
-            agent_path, shell_path = p.stdout.split("\n")
-            self.assertEqual(agent_path, path, sh)
-            self.assertEqual(os.path.realpath(shell_path.split(":")[0]), bindir, sh)
-            self.assertEqual(shell_path.split(":", 1)[1], "/usr/bin:/bin", sh)  # R343
-        with mock.patch.dict(os.environ, clear=True):       # config.load exports host.env
-            os.environ.update(self.env)
-            self.assertEqual(config.load(root)["AGENT_PATH"], path)  # as 10km reads it
-        p = subprocess.run(["bash", "-c", '. "$1"; printf %s "$AGENT_PATH"', "bash", host],
-                           env=dict(self.env, AGENT_PATH="/elsewhere"),
+        agent_path = os.pathsep.join([os.path.join(self.loop(), "bin"), path])
+        self.assertEqual(self.settings(root), {"AGENT_PATH": agent_path})
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            cfg = config.load(root)
+            self.assertEqual(cfg["AGENT_PATH"], agent_path)  # as 10km reads it
+            self.assertEqual(doctor.check_agent_path(cfg), [(True, "agent PATH", agent_path)])
+
+    def test_host_env_puts_the_python_running_10km_on_path(self):  # R343 R341
+        stub = os.path.join(self.tmp, "old-python")
+        os.makedirs(stub)
+        with open(os.path.join(stub, "python3"), "w") as f:
+            f.write("#!/bin/sh\necho 'too old' >&2; exit 1\n")
+        os.chmod(os.path.join(stub, "python3"), 0o755)
+        path = stub + os.pathsep + self.env["PATH"]
+        python = create.python_dir(path=path)
+        if python is None:
+            self.skipTest(f"{sys.executable}'s directory has no python3 that is it")
+        p = subprocess.run([sys.executable, os.path.join(self.src, "bin", "10km"), "create",
+                            os.path.join(self.tmp, "myloop")],
+                           env=dict(self.env, PATH=path), capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        host = os.path.join(self.tmp, "myloop", "host.env")
+        p = subprocess.run(["bash", "-c", '. "$1"; . "$1"; printf "%s\n" "$PATH"; '
+                            'python3 -c "import sys; print(sys.version_info >= (3, 9))"',
+                            "bash", host], env=dict(self.env, PATH=path),
                            capture_output=True, text=True)
-        self.assertEqual(p.stdout, "/elsewhere")            # the environment overrides it
+        lines = p.stdout.splitlines()
+        parts = lines[0].split(os.pathsep)
+        self.assertEqual(parts[1:3], [python, stub], p.stdout)  # after the loop's bin, once
+        self.assertEqual(parts.count(python), path.split(os.pathsep).count(python) + 1)  # once
+        self.assertEqual(lines[1:], ["True"], p.stderr)
+        self.assertIsNone(create.python_dir(path=python))  # already first: nothing to add
+        settings = self.settings(os.path.join(self.tmp, "myloop"))
+        self.assertEqual(settings["AGENT_PATH"], os.pathsep.join(
+            [os.path.join(self.loop(), "bin"), python, path]))  # R341
+        self.assertEqual(create.operator_settings("/l/bin", path="/a:/l/bin:/b", python="/py"),
+                         {"AGENT_PATH": "/l/bin:/py:/a:/b"})
+        self.assertEqual(create.operator_settings("/l/bin", path="/a:/b"),
+                         {"AGENT_PATH": "/l/bin:/a:/b"})
+        self.assertEqual(create.agent_path("/l/bin", path=""), "/l/bin")
 
     def test_without_an_agent_says_so(self):  # R341
         p = self.create("myloop")
@@ -138,6 +193,13 @@ class TestCreate(CreateCase):
         self.assertEqual(self.create("again").returncode, 0)
         p = self.create("again")
         self.assertIn("already exists", p.stderr)
+        stale = os.path.join(self.tmp, "stale", ".10km")  # an earlier loop's state, no db
+        os.makedirs(stale)
+        open(os.path.join(stale, "dispatch.json"), "w").close()
+        p = self.create("stale")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("this loop has run before: check MSM_DB", p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
         plain = os.path.join(self.tmp, "plain")
         shutil.copytree(self.src, plain, ignore=shutil.ignore_patterns(".git"))
         with self.assertRaises(create.CreateError):
@@ -221,7 +283,7 @@ class TestContainer(CreateCase):
         """Run container-start as the image does; wait for its run-loop; stop it."""
         env = dict(self.fake_harness("kiro-cli"), TENKM_SOURCE=self.src, LOOP_ROOT=root,
                    AGENT="kiro", LOOP_NAME="myloop")
-        env.pop("LOOP_CONFIG")
+        env.pop("LOOP_DEFAULTS")
         log = os.path.join(self.tmp, "container.log")
         with open(log, "w") as f:
             p = subprocess.Popen([os.path.join(BIN, "container-start")], env=env, stdout=f,
@@ -241,8 +303,8 @@ class TestContainer(CreateCase):
         self.assertIn("Created the loop", out)
         loop = os.path.join(root, "central", "loop")
         self.assertEqual(self.git(loop, "symbolic-ref", "--short", "HEAD"), "myloop")
-        with open(os.path.join(root, "host.env")) as f:
-            self.assertIn(presets.command("kiro", "LOOP_AGENT"), f.read())
+        with open(os.path.join(root, ".10km", "config.json")) as f:
+            self.assertEqual(json.load(f)["LOOP_AGENT"], presets.command("kiro", "LOOP_AGENT"))
         self.assertNotIn("Created the loop", self.start_container(root))
 
 

@@ -53,14 +53,21 @@ class OpError(Exception):
 
 
 def operator_env(cfg, session=None, message="", one_shot=False, base=None):
-    """The environment OPERATOR_AGENT runs in: the loop's, the session's, and
-    FIRST_MESSAGE and ONE_SHOT=1 as asked (R127); PATH as for every agent (R386)."""
-    env = {k: v for k, v in (os.environ if base is None else base).items()
-           if k not in ("LOOP_SESSION", "SESSION", "FIRST_MESSAGE", "ONE_SHOT")}
+    """The environment OPERATOR_AGENT runs in (R384): the caller's, with PATH and
+    loop.env's variables as for every agent (config.launch_env), then the session's
+    variables, FIRST_MESSAGE and ONE_SHOT=1 as asked (R127). Not the settings
+    `10km config show` prints, as the Dispatcher's agents get: the operator's agent
+    reads and changes settings with `10km config`. If loop.env can't be sourced, it
+    says so on stderr, and the agent is launched without it (R392)."""
+    env, error = config.launch_env(cfg, os.environ if base is None else base)
+    if error:
+        print(f"config error: {error}; the agent is launched without it", file=sys.stderr)
+    for k in config.SESSION_VARS:
+        env.pop(k, None)
     loop = cfg.repo_path("loop")
     env.update(LOOP_ROOT=cfg.root, MSM_DB=cfg.db, MSM_LOG=cfg.action_log,
+               USAGE_LOG=cfg.usage_log,
                PYTHONPATH=os.pathsep.join(p for p in (loop, env.get("PYTHONPATH")) if p))
-    config.set_agent_path(cfg, env, (os.path.join(loop, "bin"),))
     if session:
         env.update(LOOP_SESSION=session, SESSION=session)
     if message:
@@ -85,8 +92,8 @@ def start_one_shot(cfg, user, message):
         raise OpError(msm.EINVAL, "--detach needs the instructions: "
                                   "10km session start <username> --detach -- <message>")
     if not cfg.agent_command("operator"):
-        raise OpError(msm.EINVAL, "no agent command for the operator: set OPERATOR_AGENT "
-                                  "in host.env")
+        raise OpError(msm.EINVAL, "no agent command for the operator: "
+                                  "`10km config set OPERATOR_AGENT <command>`")
     try:
         s = sessions.create(cfg, "operator", user, kind=ONE_SHOT)
     except sessions.SessionError as e:
@@ -99,7 +106,7 @@ def start_one_shot(cfg, user, message):
         _write_json(directory, AGENT_STATUS, {"code": None})
         env[ONE_SHOT_VAR] = cfg.agent_command("operator")
         wrapper = " ".join(shlex.quote(a) for a in (sys.executable, "-I", WRAPPER, directory,
-                                                    str(_grace(cfg))))
+                                                    str(_grace(cfg)), config.bash()))
         with msm.transaction(cfg.db) as m:  # as the Dispatcher does, before the launch
             m.session_update(name, {"handle": f"pending:{os.getpid()}"})
         # The agent works in the session's loop worktree, as in a terminal (R127).
@@ -275,7 +282,7 @@ def _launch_terminal(cfg, s, cols, rows):
     env["TENKM_TERMINAL_AGENT"] = cfg.agent_command("operator")
     grace = _grace(cfg)  # the host stops the agent first
     host = " ".join(shlex.quote(a) for a in (sys.executable, "-I", HOST, directory, str(cols),
-                                             str(rows), str(grace)))
+                                             str(rows), str(grace), config.bash()))
     with msm.transaction(cfg.db) as m:  # as the Dispatcher does, before the launch
         m.session_update(name, {"handle": f"pending:{os.getpid()}"})
     handle = launchers.get(cfg).launch(_HostConfig(cfg, f"exec {host}"), dict(
@@ -300,8 +307,8 @@ def start_interactive(cfg, user, cols=DEFAULT_COLS, rows=DEFAULT_ROWS):
     detached; print the session name. Without OPERATOR_AGENT nothing is created."""
     _check_size(cols, rows)
     if not cfg.agent_command("operator"):
-        raise OpError(msm.EINVAL, "no agent command for the operator: set OPERATOR_AGENT "
-                                  "in host.env")
+        raise OpError(msm.EINVAL, "no agent command for the operator: "
+                                  "`10km config set OPERATOR_AGENT <command>`")
     try:
         s = sessions.create(cfg, "operator", user, kind=INTERACTIVE)
     except sessions.SessionError as e:

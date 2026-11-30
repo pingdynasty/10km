@@ -20,6 +20,8 @@ import subprocess
 import time
 from datetime import datetime
 
+from .. import config
+
 PS_ENV = dict(os.environ, TZ="UTC", LC_ALL="C")
 
 
@@ -87,11 +89,13 @@ def _state(handle):
 
 
 def launch(cfg, session, role, env, log_path):
+    """Run the role's agent command with config.bash() (bash on this process's PATH,
+    else /bin/bash), not env's (AGENT_PATH may hold none), in a new process group."""
     command = cfg.agent_command(role)
     if not command:
-        raise RuntimeError(f"no agent command for {role}: set LOOP_AGENT or {role.upper()}_AGENT in host.env")
+        raise RuntimeError(f"no agent command for {role}: `10km config set LOOP_AGENT <command>` (or {role.upper()}_AGENT)")
     with open(log_path, "ab") as log:
-        p = subprocess.Popen(["bash", "-c", command], cwd=session["working_directory"],
+        p = subprocess.Popen([config.bash(), "-c", command], cwd=session["working_directory"],
                              env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                              start_new_session=True)
     return f"process:{p.pid}:{_ps(p.pid, 'lstart')}"

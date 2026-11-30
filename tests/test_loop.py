@@ -2,9 +2,9 @@
 
 Run: python3 -m unittest discover tests
 """
+import io
 import json
 import os
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -17,8 +17,8 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from tenkm import (config, configcmd, create, dispatch, doctor, init, notify,  # noqa: E402
-                   opsessions, sessions, msm)
+from tenkm import (config, configcmd, create, dispatch, doctor, init,  # noqa: E402
+                   notify, opsessions, sessions, msm)
 
 
 class LoopCase(unittest.TestCase):
@@ -31,10 +31,12 @@ class LoopCase(unittest.TestCase):
         warnings.filterwarnings("ignore", "subprocess .* is still running", ResourceWarning)
         self.tmp = tempfile.TemporaryDirectory()
         self.root = os.path.join(self.tmp.name, "root")
-        env = dict(testenv.GIT_ID, **testenv.HOST_GIT_OFF, LOOP_ROOT=self.root,
-                   LOOP_AGENT="sleep 30", NOTIFY_CMD="")
-        self.patch = mock.patch.dict(os.environ, dict(env, **self.env))
+        settings, env = testenv.split_settings(dict(dict(LOOP_AGENT="sleep 30", NOTIFY_CMD=""),
+                                                    **self.env))
+        env.update(testenv.GIT_ID, **testenv.HOST_GIT_OFF, LOOP_ROOT=self.root)
+        self.patch = mock.patch.dict(os.environ, env)
         self.patch.start()
+        testenv.write_settings(self.root, **settings)  # as `10km config set` (R14)
         self.cfg = config.load()
         testenv.loop_repo(self.cfg.repo_path("loop"))
         testenv.project_repo(self.cfg.repo_path("project"))
@@ -52,7 +54,11 @@ class LoopCase(unittest.TestCase):
         self.tmp.cleanup()
 
     def reload(self, **overrides):
-        with mock.patch.dict(os.environ, overrides):
+        """The settings after setting overrides: 10km settings in config.json (they
+        stay), the rest in the environment for this load only."""
+        settings, env = testenv.split_settings(overrides)
+        testenv.write_settings(self.root, **settings)
+        with mock.patch.dict(os.environ, env):
             return config.load()
 
     def m(self):
@@ -101,126 +107,441 @@ class TestOlderDatabase(unittest.TestCase):
 
 
 class TestConfig(LoopCase):
-    def test_environment_overrides_config(self):
+    def test_config_json_sets_and_the_environment_doesnt(self):  # R14
         self.assertEqual(self.cfg.int("MAX_TASKS_PER_CYCLE", 9), 0)
         self.assertEqual(self.reload(MAX_TASKS_PER_CYCLE="7").int("MAX_TASKS_PER_CYCLE", 0), 7)
         self.assertEqual(self.cfg.repos(), ["loop", "project"])
         self.assertEqual(self.reload(WORKER_TIMEOUT="5").timeout("worker"), 5)
         self.assertEqual(self.cfg.timeout("planner"), 3600)
+        with mock.patch.dict(os.environ, MAX_TASKS_PER_CYCLE="8", PLANNER_TIMEOUT="9"):
+            cfg = config.load()
+        self.assertEqual((cfg.int("MAX_TASKS_PER_CYCLE", 0), cfg.timeout("planner")), (7, 3600))
 
 
-class TestHostEnv(LoopCase):
-    def write_host_env(self, text):
-        with open(config.host_env_path(self.root), "w") as f:
-            f.write(text)
+def write(path, text):
+    with open(path, "w") as f:
+        f.write(text)
 
-    def test_host_env_is_read_first_and_exported(self):  # R338
-        self.write_host_env('MAX_TASKS_PER_CYCLE="${MAX_TASKS_PER_CYCLE-4}"\n'
-                            'HOST_TOOL="${HOST_TOOL-/opt/tool}"\n')
-        os.environ.pop("HOST_TOOL", None)
+
+class TestSettingsFiles(LoopCase):
+    """R14, R15, R338, R383: each setting's home, the precedence, nothing exported."""
+
+    def loop_env(self, text):
+        write(config.loop_env_path(self.root), text)
+
+    def store(self, data):
+        os.makedirs(self.cfg.state_dir, exist_ok=True)
+        write(self.cfg.store_path, json.dumps(data))
+
+    def test_config_json_then_defaults_and_no_environment_or_loop_env(self):  # R14 R15
+        self.loop_env('GATE_WAIT=100\nWORKER_GATES="one\nloop: two"\nBACKLOG_SIZE=3\n'
+                      'PROJECT_TOOL="$HOME/tool"\n')
+        self.store({"MAX_TASKS_PER_CYCLE": "5", "BACKLOG_SIZE": 9})
         cfg = config.load()
-        self.assertEqual(cfg.int("MAX_TASKS_PER_CYCLE", 0), 4)  # over config.env's 0
-        self.assertEqual(os.environ["HOST_TOOL"], "/opt/tool")  # agents and gates get it
-        self.assertNotIn("DISPATCH_INTERVAL", set(os.environ) - set(self.patch.values))
-        cfg = self.reload(MAX_TASKS_PER_CYCLE="7", HOST_TOOL="/usr/bin/tool")
-        self.assertEqual(cfg.int("MAX_TASKS_PER_CYCLE", 0), 7)  # the environment wins
-        self.assertEqual(cfg["HOST_TOOL"], "/usr/bin/tool")
+        self.assertEqual((cfg["BACKLOG_SIZE"], cfg.source("BACKLOG_SIZE")), ("9", "config.json"))
+        self.assertEqual((cfg["MAX_TASKS_PER_CYCLE"], cfg.source("MAX_TASKS_PER_CYCLE")),
+                         ("5", "config.json"))
+        self.assertEqual((cfg["AUDIT_TIME"], cfg.source("AUDIT_TIME")), ("07:00", "defaults.env"))
+        self.assertEqual(cfg.source("NO_SUCH"), None)
+        for name in ("GATE_WAIT", "WORKER_GATES", "PROJECT_TOOL", "PATH", "HOME"):
+            self.assertNotIn(name, cfg)  # loop.env's, and the environment's, aren't settings
+        with mock.patch.dict(os.environ, GATE_WAIT="7", MAX_TASKS_PER_CYCLE="8",
+                             AUDIT_TIME="09:00", WORKER_GATES="env"):
+            cfg = config.load()
+            env, error = config.launch_env(cfg, os.environ)
+        self.assertEqual((cfg["MAX_TASKS_PER_CYCLE"], cfg["AUDIT_TIME"]), ("5", "07:00"))
+        self.assertNotIn("WORKER_GATES", cfg)
+        self.assertIsNone(error)
+        self.assertEqual((env["PROJECT_TOOL"], env["GATE_WAIT"], env["WORKER_GATES"]),
+                         (os.environ["HOME"] + "/tool", "100", "one\nloop: two"))  # R384
 
-    def test_broken_host_env_is_reported(self):  # R338
-        self.write_host_env("exit 3\n")
+    def test_state_paths_and_the_root_come_from_the_environment(self):  # R14
+        cfg = self.reload(MSM_DB="s/db", USAGE_LOG="s/usage")
+        self.assertEqual((cfg.db, cfg.usage_log), (os.path.join(self.root, "s/db"),
+                                                   os.path.join(self.root, "s/usage")))
+        self.store({"MSM_DB": "elsewhere.db"})  # not a setting: ignored and reported
         cfg = config.load()
-        self.assertIn("host.env failed", cfg["TENKM_CONFIG_ERROR"])
+        self.assertEqual(cfg.db, os.path.join(self.root, ".10km", "loop.db"))
+        self.assertEqual(cfg.store_ignored, ["MSM_DB"])
+
+    def test_loop_env_holds_only_the_loops_settings(self):  # R383 R391
+        self.loop_env('MAX_TASKS_PER_CYCLE=9\nLOOP_AGENT=evil\nMSM_DB=elsewhere.db\n'
+                      'PATH="/loop/tools:$PATH"\nPROJECT_NAME=alpha\nSESSION=x\n'
+                      'WORKER_GATES=""\nVALIDATION_GATES=""\n')
+        cfg = config.load()
+        self.assertEqual((cfg["MAX_TASKS_PER_CYCLE"], cfg.source("MAX_TASKS_PER_CYCLE")),
+                         ("0", "defaults.env"))
+        self.assertEqual(cfg.agent_command("worker"), "sleep 30")  # LoopCase's config.json
+        self.assertEqual(cfg.db, os.path.join(self.root, ".10km", "loop.db"))
+        self.assertEqual(cfg.project_name, "project")  # a setting of config.json's
+        [check] = [c for c in doctor.check_config(cfg) if c[1] == "loop.env"]
+        self.assertEqual(check[0], doctor.WARN)
+        self.assertIn("sets LOOP_AGENT, MAX_TASKS_PER_CYCLE, MSM_DB, PROJECT_NAME, SESSION, "
+                      "which 10km doesn't read: they only reach agents' environment",
+                      check[2])  # PATH and the gates are allowed
+        env = dispatch.Pass(cfg).agent_env("s1", "/p", "hi")  # they do reach agents
+        self.assertEqual((env["LOOP_AGENT"], env["PATH"]),
+                         ("evil", "/loop/tools" + os.pathsep + os.environ["PATH"]))
+        self.assertEqual((env["MAX_TASKS_PER_CYCLE"], env["PROJECT_NAME"], env["MSM_DB"],
+                          env["SESSION"]), ("0", "", cfg.db, "s1"))  # but not over the
+        # settings `10km config show` prints and the session's variables
+        self.store({"PROJECT_NAME": "beta"})
+        self.assertEqual(config.load().project_name, "beta")
+
+    def test_doctor_warns_when_loop_env_sets_no_gates(self):  # R391 R392
+        def checks():
+            return {c[1]: c for c in doctor.check_config(self.cfg)
+                    if c[1].startswith("loop.env")}
+        self.loop_env('VALIDATION_GATES=""\nBACKLOG_SIZE=3\n')
+        found = checks()  # both warnings, neither hiding the other
+        self.assertEqual((found["loop.env"][0], found["loop.env gates"][0]),
+                         (doctor.WARN, doctor.WARN))
+        self.assertIn("sets BACKLOG_SIZE, which 10km doesn't read", found["loop.env"][2])
+        self.assertIn("doesn't set WORKER_GATES: `gate` fails closed for that tier",
+                      found["loop.env gates"][2])
+        self.loop_env('WORKER_GATES="true"\nVALIDATION_GATES=""\n')
+        found = checks()
+        self.assertIs(found["loop.env"][0], True)
+        self.assertNotIn("loop.env gates", found)
+
+    def test_gates_come_only_from_this_loop_env(self):  # R384 R392
+        caller = {"PATH": "/caller", "WORKER_GATES": "true", "VALIDATION_GATES": "true",
+                  "GATE_WAIT": "1"}  # exported in the launching shell
+        self.loop_env('VALIDATION_GATES="make check"\n')
+        env, error = config.launch_env(self.cfg, caller)
+        self.assertIsNone(error)
+        self.assertEqual(env["VALIDATION_GATES"], "make check")
+        self.assertNotIn("WORKER_GATES", env)  # a tier loop.env doesn't set: unset
+        self.assertNotIn("GATE_WAIT", env)
+        self.loop_env('WORKER_GATES="true"\nif then\n')  # broken: no gate at all
+        env, error = config.launch_env(self.cfg, caller)
+        self.assertIn("loop.env failed", error)
+        self.assertEqual(env, {"PATH": "/caller"})
+        with mock.patch.dict(os.environ, caller):
+            agent = dispatch.Pass(self.cfg).agent_env("s1", "/p", "hi")
+            operator = opsessions.operator_env(self.cfg, "s1")
+        for e in (agent, operator):
+            for name in config.LOOP_SETTINGS:
+                self.assertNotIn(name, e)
+
+    def test_nothing_is_exported_and_a_change_applies_to_the_next_load(self):  # R338 R383
+        before = dict(os.environ)
+        self.store({"BUDGET_TOTAL": "50"})
+        cfg = config.load()
+        self.assertEqual(cfg["BUDGET_TOTAL"], "50")
+        self.assertEqual(dict(os.environ), before)  # no setting stands for the environment
+        self.store({"BUDGET_TOTAL": "60"})
+        self.assertEqual(config.load()["BUDGET_TOTAL"], "60")  # the next pass or command
+
+    def test_a_broken_loop_env_is_a_config_error_at_a_launch(self):  # R383 R392
+        for text in ("GATE_WAIT=2\nif then\n", "exit 0\n", "exit 3\n"):
+            self.loop_env(text)
+            cfg = config.load()  # 10km's commands don't source it
+            self.assertNotIn("TENKM_CONFIG_ERROR", cfg)
+            env, error = config.launch_env(cfg, {"PATH": "/caller"})
+            self.assertIn("loop.env failed", error)
+            self.assertEqual(env, {"PATH": "/caller"})
+            [check] = [c for c in doctor.check_config(cfg) if c[1] == "loop.env"]
+            self.assertIs(check[0], False)
+            self.assertIn("loop.env failed", check[2])
+
+    def test_a_loop_env_that_hangs_is_a_config_error(self):  # R392
+        fifo = os.path.join(self.tmp.name, "never-written")
+        os.mkfifo(fifo)  # opening it to read blocks until a writer comes: none does
+        self.loop_env(f'read -r x < "{fifo}"\n')
+        out, error = config.read_loop_env(config.loop_env_path(self.root), dict(os.environ),
+                                          config.keys(), timeout=0.2)
+        self.assertEqual(out, {})
+        self.assertIn("loop.env failed", error)
+        self.assertIn("took over 0.2 s", error)
+        with mock.patch.object(config, "LOOP_ENV_TIMEOUT", 0.2):
+            env, error = config.launch_env(self.cfg, {"PATH": "/caller"})
+        self.assertEqual(env, {"PATH": "/caller"})
+        self.assertIn("took over 0.2 s", error)
+        self.assertEqual(config.LOOP_ENV_TIMEOUT, 10)  # the default
+
+    def test_defaults_file_is_plain_key_value(self):  # R14
+        path = os.path.join(self.tmp.name, "defaults.env")
+        write(path, '# a comment\nA=1\nB="two words"\nC=echo \'$x\' >&2; exit 9\n'
+                    'D=\n  # E=5\nnot a line\n')
+        self.assertEqual(config.read_defaults(path),
+                         {"A": "1", "B": "two words", "C": "echo '$x' >&2; exit 9", "D": ""})
+        defaults = config.read_defaults()
+        for name in ("LOOP_AGENT", "AGENT_PATH", "BUDGET_TOTAL", "WORKER_TIMEOUT"):
+            self.assertEqual(defaults[name], "")
+        self.assertEqual(defaults["SESSION_TIMEOUT"], "3600")
+        for name in config.LOOP_SETTINGS + config.STATE_PATHS:
+            self.assertNotIn(name, defaults)  # not 10km settings
 
 
-class TestShellDefault(unittest.TestCase):
-    def test_any_path_is_written_to_read_back_exactly(self):  # R385
-        values = ["/a b:/x$y:/q\"r:/b\\s:/t`t:~/h:/s*:/n!", "/sq'x:/br}c:/n\nl", ""]
-        for value in values:
-            line = create.shell_default("AGENT_PATH", value)
-            for sh in [s for s in ("bash", "zsh") if shutil.which(s)]:
-                p = subprocess.run([shutil.which(sh), "-c", line + '; printf %s "$AGENT_PATH"'],
-                                   env={}, capture_output=True, text=True)
-                self.assertEqual(p.stdout, value, f"{sh}: {line}")
-            p = subprocess.run(["bash", "-c", line + '; printf %s "$AGENT_PATH"'],
-                               env={"AGENT_PATH": "/env"}, capture_output=True, text=True)
-            self.assertEqual(p.stdout, "/env")  # the environment overrides it
+class TestAgentEnvironment(LoopCase):
+    """R384: the environment and PATH agents get, without launching agents."""
 
-
-class TestAgentPath(LoopCase):
-    """R386-R389 without launching agents: the PATH agents' environments get."""
-
-    def write_host_env(self, *lines):
-        with open(config.host_env_path(self.root), "w") as f:
-            f.write("\n".join(lines) + "\n")
-
-    def test_bins_then_own_bin_then_agent_path_else_the_callers(self):  # R386 R387
+    def test_path_is_agent_path_else_the_callers_and_loop_env_adds_to_it(self):  # R384
         cfg = self.reload(AGENT_PATH="/pinned:/usr/bin")
-        self.assertEqual(config.agent_path(cfg, ("/front",), "/caller"), "/front:/pinned:/usr/bin")
-        own = os.path.join(self.root, ".10km", "bin")
-        os.makedirs(own)
-        self.assertEqual(config.agent_path(cfg, ("/front",), "/caller"),
-                         os.pathsep.join(["/front", own, "/pinned:/usr/bin"]))
-        os.environ.pop("AGENT_PATH", None)
-        self.assertEqual(config.agent_path(config.load(), ("/front",), "/caller"),
-                         os.pathsep.join(["/front", own, "/caller"]))
+        self.assertEqual(config.launch_env(cfg, {"PATH": "/caller"})[0]["PATH"],
+                         "/pinned:/usr/bin")
+        os.makedirs(os.path.join(self.root, ".10km", "bin"))  # no longer anything special
+        self.assertEqual(config.launch_env(cfg, {"PATH": "/caller"})[0]["PATH"],
+                         "/pinned:/usr/bin")
+        cfg = self.reload(AGENT_PATH="")
+        self.assertEqual(config.launch_env(cfg, {"PATH": "/caller"})[0]["PATH"], "/caller")
+        write(config.loop_env_path(self.root), 'PATH="/opt/tool/bin:$PATH"\n')
+        self.assertEqual(config.launch_env(cfg, {"PATH": "/caller"})[0]["PATH"],
+                         "/opt/tool/bin:/caller")
+        cfg = self.reload(AGENT_PATH="/pinned")
+        self.assertEqual(config.launch_env(cfg, {"PATH": "/caller"})[0]["PATH"],
+                         "/opt/tool/bin:/pinned")
 
-    def test_agent_environments_get_it_and_are_marked(self):  # R386 R387
-        loop_bin = os.path.join(self.cfg.repo_path("loop"), "bin")
+    def test_agents_get_loop_env_shown_settings_and_session_variables(self):  # R384
         caller = os.environ["PATH"]
-        pinned = "/pinned" + os.pathsep + caller
-        with mock.patch.dict(os.environ, {config.PINNED: "1"}):
-            cfg = self.reload(AGENT_PATH=pinned)
-            env = dispatch.Pass(cfg).agent_env("s1", "/p", "hi")
-            self.assertEqual(env["PATH"], os.pathsep.join([loop_bin, config.BIN, pinned]))
-            self.assertEqual(env[config.PINNED], "1")
-            env = opsessions.operator_env(cfg, "s1", base={"PATH": "/caller"})
-            self.assertEqual(env["PATH"], os.pathsep.join([loop_bin, pinned]))
-            self.assertEqual(env[config.PINNED], "1")
-            os.environ.pop("AGENT_PATH", None)
+        write(config.loop_env_path(self.root), "PROJECT_TOOL=/opt/tool\nGATE_WAIT=5\n"
+                                               "OTHER=loop\nLOOP_SESSION=evil\n"
+                                               "USAGE_LOG=evil\n")
+        os.makedirs(self.cfg.state_dir, exist_ok=True)
+        write(self.cfg.store_path, json.dumps({"AGENT_PATH": "/pinned" + os.pathsep + caller,
+                                               "BUDGET_TOTAL": "10", "BACKLOG_SIZE": "7",
+                                               "NOTIFY_CMD": "curl secret",
+                                               "WORKER_AGENT": "agent --key k",
+                                               "SESSION_TIMEOUT": "600", "WORKER_TIMEOUT": "60"}))
+        with mock.patch.dict(os.environ, OTHER="caller's", GATE_WAIT="1", BACKLOG_SIZE="99"):
             cfg = config.load()
             env = dispatch.Pass(cfg).agent_env("s1", "/p", "hi")
-            self.assertEqual(env["PATH"], os.pathsep.join([loop_bin, config.BIN, caller]))
-            self.assertNotIn(config.PINNED, env)
-            env = opsessions.operator_env(cfg, base={"PATH": "/caller", config.PINNED: "1"})
-            self.assertEqual(env["PATH"], os.pathsep.join([loop_bin, "/caller"]))
-            self.assertNotIn(config.PINNED, env)      # not inherited without AGENT_PATH
-
-    def test_a_command_in_a_pinned_agent_keeps_its_path(self):  # R389
-        start = os.environ["PATH"]
-        self.write_host_env('PATH="/host/tools:$PATH"',
-                            create.shell_default("AGENT_PATH", "/pinned" + os.pathsep + start))
-        os.environ.pop("AGENT_PATH", None)
-        cfg = config.load()                            # run-loop
-        self.assertEqual(os.environ["PATH"], "/host/tools:" + start)
+            self.assertEqual(env["PATH"], "/pinned" + os.pathsep + caller)  # no bin in front
+            self.assertEqual((env["PROJECT_TOOL"], env["OTHER"], env["GATE_WAIT"]),
+                             ("/opt/tool", "loop", "5"))  # loop.env's win over the caller's
+            self.assertEqual((env["LOOP_SESSION"], env["SESSION"], env["FIRST_MESSAGE"],
+                              env["LOOP_ROOT"], env["MSM_DB"], env["MSM_LOG"],
+                              env["USAGE_LOG"]),
+                             ("s1", "s1", "hi", self.root, cfg.db, cfg.action_log,
+                              cfg.usage_log))
+            shown = config.shown_settings(cfg)  # what `10km config show` prints
+            self.assertEqual({k: env[k] for k in shown}, shown)
+            self.assertEqual({k: env[k] for k in (
+                "BACKLOG_SIZE", "MAX_TASKS_PER_CYCLE", "IDLE_CYCLE_LIMIT", "HISTORY_LOGS",
+                "SESSION_TIMEOUT", "PLANNER_TIMEOUT", "WORKER_TIMEOUT", "BUDGET_TOTAL",
+                "AUDIT_TIME")}, {
+                "BACKLOG_SIZE": "7", "MAX_TASKS_PER_CYCLE": "0", "IDLE_CYCLE_LIMIT": "3",
+                "HISTORY_LOGS": "off", "SESSION_TIMEOUT": "600", "PLANNER_TIMEOUT": "600",
+                "WORKER_TIMEOUT": "60", "BUDGET_TOTAL": "10", "AUDIT_TIME": "07:00"})
+            for name in ("NOTIFY_CMD", "WORKER_AGENT", "LOOP_AGENT", "LAUNCHER"):
+                self.assertNotIn(name, env)  # commands, which may hold secrets
+            env = opsessions.operator_env(cfg, "s1", "go", one_shot=True, base={"PATH": "/caller"})
+            self.assertEqual(env["PATH"], "/pinned" + os.pathsep + caller)
+            self.assertEqual((env["PROJECT_TOOL"], env["LOOP_SESSION"], env["ONE_SHOT"],
+                              env["FIRST_MESSAGE"], env["GATE_WAIT"], env["USAGE_LOG"]),
+                             ("/opt/tool", "s1", "1", "go", "5", cfg.usage_log))
+            for name in ("BACKLOG_SIZE", "BUDGET_TOTAL", "WORKER_TIMEOUT", "NOTIFY_CMD"):
+                self.assertNotIn(name, env)  # the operator's agent reads `10km config`
+        os.remove(self.cfg.store_path)
+        cfg = config.load()
         env = dispatch.Pass(cfg).agent_env("s1", "/p", "hi")
-        self.assertTrue(env["PATH"].endswith(os.pathsep + "/pinned" + os.pathsep + start))
-        with mock.patch.dict(os.environ, env, clear=True):
-            config.load()                              # e.g. `10km gate` in the agent
-            self.assertEqual(os.environ["PATH"], env["PATH"])
-        env.pop(config.PINNED)
-        with mock.patch.dict(os.environ, env, clear=True):
-            config.load()                              # unpinned: host.env's PATH applies
-            self.assertEqual(os.environ["PATH"], "/host/tools:" + env["PATH"])
+        self.assertEqual(env["PATH"], caller)
+        env = opsessions.operator_env(cfg, base={"PATH": "/caller"})
+        self.assertEqual(env["PATH"], "/caller")
+        self.assertNotIn("LOOP_SESSION", env)  # loop.env doesn't set the session's
 
-    def test_an_edit_applies_to_the_next_load(self):  # R386
-        self.write_host_env('AGENT_PATH="${AGENT_PATH-/old}"')
-        os.environ.pop("AGENT_PATH", None)
-        self.assertEqual(config.load()["AGENT_PATH"], "/old")   # run-loop exports it
-        self.write_host_env('AGENT_PATH="${AGENT_PATH-/new}"')
-        self.assertEqual(config.load()["AGENT_PATH"], "/new")   # the next pass reads it
+    def test_a_command_in_an_agent_reads_the_current_settings(self):  # R384 R338
+        write(config.loop_env_path(self.root), "GATE_WAIT=100\nPROJECT_TOOL=/opt/tool\n")
+        with mock.patch("sys.stdout", io.StringIO()):
+            configcmd.set_(self.cfg, "AGENT_PATH", "/pinned" + os.pathsep + os.environ["PATH"])
+        cfg = config.load()                            # run-loop
+        env = dispatch.Pass(cfg).agent_env("s1", "/p", "hi")
+        write(config.loop_env_path(self.root), "GATE_WAIT=200\nPROJECT_TOOL=/new/tool\n")
+        with mock.patch("sys.stdout", io.StringIO()):
+            configcmd.set_(self.cfg, "BACKLOG_SIZE", "5")  # changed while the agent runs
+        self.assertEqual(env["BACKLOG_SIZE"], "50")    # its copy, for its prompt
+        with mock.patch.dict(os.environ, env, clear=True):
+            inner = config.load()                      # e.g. `10km status` in the agent
+            self.assertEqual((inner["BACKLOG_SIZE"], inner.source("BACKLOG_SIZE")),
+                             ("5", "config.json"))     # not its environment's copy
+            self.assertNotIn("GATE_WAIT", inner)       # `gate` reads its environment's
+        cfg = config.load()                            # the next launch: the new values
+        env = dispatch.Pass(cfg).agent_env("s2", "/p", "hi")
+        self.assertEqual((env["GATE_WAIT"], env["PROJECT_TOOL"], env["BACKLOG_SIZE"]),
+                         ("200", "/new/tool", "5"))
 
-    def test_doctor_suggests_the_path_the_command_started_with(self):  # R388
-        self.write_host_env('PATH="/host/tools:$PATH"')
-        start = os.environ["PATH"]
+    def test_a_broken_loop_env_adds_nothing_at_a_launch(self):  # R392
+        write(config.loop_env_path(self.root), "PROJECT_TOOL=/opt/tool\nWORKER_GATES=\n"
+                                               "if then\n")
+        cfg = self.reload(AGENT_PATH="/pinned")
+        env, error = config.launch_env(cfg, {"PATH": "/caller", "A": "1"})
+        self.assertEqual(env, {"PATH": "/pinned", "A": "1"})
+        self.assertIn("loop.env failed", error)
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            env = dispatch.Pass(cfg).agent_env("s1", "/p", "hi")
+        self.assertNotIn("PROJECT_TOOL", env)
+        self.assertNotIn("WORKER_GATES", env)  # so its gates fail closed
+        self.assertEqual(env["LOOP_SESSION"], "s1")  # still launched
+        self.assertIn("config error: loop.env failed", out.getvalue())
+        self.assertIn("s1 is launched without it, and its gates fail closed", out.getvalue())
+
+    def test_doctor_warns_without_agent_path(self):  # R391
         os.environ.pop("AGENT_PATH", None)
         [(status, _, detail)] = doctor.check_agent_path(config.load())
         self.assertEqual(status, doctor.WARN)
-        self.assertTrue(detail.endswith(create.shell_default("AGENT_PATH", start)), detail)
+        self.assertIn("AGENT_PATH not set", detail)
+        self.assertIn("10km doctor --fix", detail)
 
-    def test_config_set_refuses_it_as_a_host_setting(self):  # R372
+    def test_doctor_warns_when_agent_path_misses_the_loops_commands(self):  # R391
+        loop_bin = os.path.join(self.cfg.repo_path("loop"), "bin")
+        cfg = self.reload(AGENT_PATH=os.pathsep.join([config.BIN, loop_bin]))  # another 10km's
+        [(status, _, detail)] = doctor.check_agent_path(cfg)
+        self.assertEqual(status, doctor.WARN)
+        self.assertIn(f"msm is {config.BIN}/msm; 10km is {config.BIN}/10km on agents' PATH, "
+                      f"not the loop's own in {loop_bin}", detail)
+        [(status, _, detail)] = doctor.check_agent_path(self.reload(AGENT_PATH="/nowhere"))
+        self.assertIn("msm is not found; 10km is not found", detail)
+        cfg = self.reload(AGENT_PATH=loop_bin + os.pathsep + config.BIN)
+        self.assertEqual(doctor.check_agent_path(cfg), [(True, "agent PATH", cfg["AGENT_PATH"])])
+
+
+class TestConfigSet(LoopCase):
+    """R371, R372 without subprocesses: what `set` refuses, and unset's default."""
+
+    def test_set_refuses_the_loops_settings_and_the_state_paths(self):  # R372
+        for name in config.LOOP_SETTINGS:
+            with self.assertRaises(configcmd.ConfigError) as e:
+                configcmd.check(self.cfg, name, "x")
+            self.assertIn(f"{name} is the loop's own setting: change it in "
+                          f"{config.loop_env_path(self.root)}", str(e.exception))
+        for name in config.STATE_PATHS:
+            with self.assertRaises(configcmd.ConfigError) as e:
+                configcmd.check(self.cfg, name, "x")
+            self.assertIn(f"{name} says where the loop's state is", str(e.exception))
         with self.assertRaises(configcmd.ConfigError) as e:
-            configcmd.check(self.cfg, "AGENT_PATH", "/x")
-        self.assertIn("is a host setting: set it in", str(e.exception))
+            configcmd.check(self.cfg, "NO_SUCH", "x")
+        self.assertIn("unknown setting NO_SUCH", str(e.exception))
+        for name in ("AGENT_PATH", "LOOP_AGENT", "OPERATOR_AGENT", "WORKER_TIMEOUT", "NOTIFY_CMD",
+                     "LAUNCHER", "BUDGET_TOTAL", "AUDIT_TIME", "HISTORY_LOGS"):
+            configcmd.check(self.cfg, name, "1")  # the operator's
+
+    def test_unset_returns_a_setting_to_its_default(self):  # R371
+        os.environ.pop("SESSION_TIMEOUT", None)
+        configcmd.set_(self.cfg, "SESSION_TIMEOUT", "60")
+        self.assertEqual(config.load().timeout("worker"), 60)
+        configcmd.unset(self.cfg, "SESSION_TIMEOUT")
+        cfg = config.load()
+        self.assertEqual((cfg.timeout("worker"), cfg.source("SESSION_TIMEOUT")),
+                         (3600, "defaults.env"))
+
+
+class TestDoctorFix(LoopCase):
+    """R391: what `10km doctor --fix` fixes, without subprocesses."""
+
+    def test_fixes_agent_path_ignored_settings_and_hooks(self):  # R391
+        os.makedirs(self.cfg.state_dir, exist_ok=True)
+        write(self.cfg.store_path, json.dumps({"BUDGET_TOTAL": "9", "WORKER_GATES": "x"}))
+        project = self.cfg.repo_path("project")
+        hooks = init.session_hooks_path(project)
+        subprocess.run(["rm", "-rf", hooks], check=True)
+        cfg = config.load()
+        self.assertFalse(dict((n, ok) for ok, n, _ in doctor.check_repos(cfg))
+                         ["repo project hooks"])
+        done = doctor.fix(cfg)
+        loop_bin = os.path.join(cfg.repo_path("loop"), "bin")
+        agent_path = create.agent_path(loop_bin, python=create.python_dir())
+        self.assertTrue(agent_path.startswith(loop_bin + os.pathsep))
+        self.assertEqual(done[:2], [
+            "agent PATH: set AGENT_PATH to the loop's bin, then this PATH, in "
+            f"{cfg.store_path}",
+            "config.json: removed WORKER_GATES, which `10km config set` doesn't accept"])
+        self.assertTrue(done[2].startswith("repos: ran `10km init` (repo project hooks"), done)
+        with open(cfg.store_path) as f:
+            self.assertEqual(json.load(f), {"AGENT_PATH": agent_path, "BUDGET_TOTAL": "9"})
+        cfg = config.load()
+        self.assertTrue(all(ok for ok, _, _ in doctor.check_repos(cfg)))
+        self.assertEqual(doctor.check_agent_path(cfg), [(True, "agent PATH", agent_path)])
+        self.assertEqual(doctor.fix(cfg), [])  # nothing left to fix
+
+    def test_never_creates_the_database_of_a_loop_that_has_run(self):  # R391
+        os.makedirs(self.cfg.state_dir, exist_ok=True)
+        write(os.path.join(self.cfg.state_dir, "dispatch.json"), "{}")  # it has run
+        os.remove(self.cfg.db)
+        subprocess.run(["rm", "-rf", init.session_hooks_path(self.cfg.repo_path("project"))],
+                       check=True)
+        done = doctor.fix(config.load())
+        self.assertIn(f"database: not created: No database at {self.cfg.db}, but this loop has "
+                      "run before: check MSM_DB", done)
+        self.assertIn("repos: registered (repo project hooks)", done)
+        self.assertFalse(os.path.exists(self.cfg.db))
+        self.assertTrue(all(ok for ok, _, _ in doctor.check_repos(config.load())))
+        self.assertEqual(doctor.check_database(config.load()), [(False, "database", (
+            f"{self.cfg.db}: missing, but this loop has run before: check MSM_DB"))])
+        with self.assertRaises(msm.MSMError) as e:  # 10km init and kickoff refuse it too
+            init.run(config.load())
+        self.assertEqual((e.exception.code, e.exception.message),
+                         (msm.ENOENT, f"No database at {self.cfg.db}, but this loop has run "
+                                      "before: check MSM_DB"))
+        self.assertFalse(os.path.exists(self.cfg.db))
+        self.assertEqual(init.HEARTBEAT, dispatch.HEARTBEAT)
+        os.remove(os.path.join(self.cfg.state_dir, "dispatch.json"))
+        if os.path.exists(self.cfg.action_log):
+            os.remove(self.cfg.action_log)
+        done = doctor.fix(config.load())  # never ran: init creates it
+        self.assertIn("repos: ran `10km init` (database)", done)
+        self.assertTrue(os.path.exists(self.cfg.db))
+
+    def test_an_agent_session_cant_fix_and_a_broken_file_is_left(self):  # R391 R373
+        self.start_loop()
+        auditor = sessions.create(self.cfg, "auditor")["name"]
+        before = testenv.read(self.cfg.store_path)  # no AGENT_PATH in it
+        with mock.patch.dict(os.environ, LOOP_SESSION=auditor):
+            with self.assertRaises(configcmd.ConfigError):
+                doctor.fix(config.load())
+        self.assertEqual(testenv.read(self.cfg.store_path), before)
+        write(self.cfg.store_path, "{broken")
+        self.assertEqual(doctor.fix(config.load()), [])
+        self.assertEqual(testenv.read(self.cfg.store_path), "{broken")
+
+
+class TestOwnPython(unittest.TestCase):
+    """R390: 10km runs its own Python commands with the interpreter it runs on."""
+
+    def test_python_scripts_run_with_this_interpreter(self):  # R390
+        from tenkm import runloop
+        script = os.path.join(config.BIN, "dispatch")
+        self.assertEqual(config.command(script), [sys.executable, script])
+        with tempfile.TemporaryDirectory() as d:
+            shell = os.path.join(d, "dispatch")
+            write(shell, "#!/bin/sh\nexit 0\n")
+            self.assertEqual(config.command(shell), [shell])  # a fork's own, as it is
+        cfg = config.Config(LOOP_ROOT="/nonexistent")
+        with mock.patch("subprocess.call", return_value=0) as call, \
+                mock.patch.dict(os.environ, {"LOOP_SESSION": "operator-alice-abcdefgh"}):
+            self.assertEqual(runloop.run_pass(cfg), 0)
+        self.assertEqual(call.call_args[0][0],
+                         [sys.executable, os.path.join(config.BIN, "dispatch")])
+        self.assertNotIn("LOOP_SESSION", call.call_args[1]["env"])  # acts for the operator
+
+    def test_start_runs_run_loop_with_this_interpreter(self):  # R390 R384
+        from tenkm import control
+        mine = {"MAX_TASKS_PER_CYCLE": "3", "KEEP_ME": "yes"}  # the operator's override
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, mine), \
+                mock.patch("subprocess.Popen") as popen:
+            os.environ.pop("LOOP_SESSION", None)
+            control.spawn(config.Config(LOOP_ROOT=d))
+            caller = dict(os.environ)
+        self.assertEqual(popen.call_args[0][0],
+                         [sys.executable, os.path.join(config.BIN, "run-loop")])
+        env = popen.call_args[1]["env"]
+        ready = env.pop(control.runloop.READY_FD)
+        self.assertTrue(ready.isdigit())
+        self.assertEqual(env, dict(caller, LOOP_ROOT=d))  # the whole environment
+        self.assertEqual((env["MAX_TASKS_PER_CYCLE"], env["KEEP_ME"]), ("3", "yes"))
+
+    def test_start_in_a_session_is_refused(self):  # R384
+        from tenkm import control
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, LOOP_SESSION="operator-alice-abcdefgh"), \
+                mock.patch("subprocess.Popen") as popen, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            cfg = config.Config(LOOP_ROOT=d)
+            self.assertEqual(control.start(cfg), 1)
+        popen.assert_not_called()
+        self.assertFalse(os.path.exists(cfg.db))  # nothing initialised either
+        self.assertIn("from the operator's shell", err.getvalue())
 
 
 class TestStatePaths(LoopCase):
@@ -230,20 +551,8 @@ class TestStatePaths(LoopCase):
             cfg = config.load()
             for name, path in zip(names, ("s/db", "s/log", "s/usage")):
                 self.assertEqual(cfg[name], os.path.join(self.root, path))
-                self.assertEqual(os.environ[name], cfg[name])
+                self.assertEqual(os.environ[name], path)  # the environment's own
             self.assertEqual((cfg.db, cfg.action_log), (cfg["MSM_DB"], cfg["MSM_LOG"]))
-
-
-class TestBrokenConfig(LoopCase):
-    def test_syntax_error_and_exit_are_reported(self):
-        for text in ("MAX_TASKS_PER_CYCLE=2\nif then\n", "exit 0\n"):
-            path = os.path.join(self.tmp.name, "bad.env")
-            with open(path, "w") as f:
-                f.write(text)
-            cfg = self.reload(LOOP_CONFIG=path)
-            self.assertIn("TENKM_CONFIG_ERROR", cfg)
-            self.assertEqual(cfg.root, self.root)
-            self.assertIn("PATH", cfg)
 
 
 class TestInit(LoopCase):
@@ -268,6 +577,58 @@ class TestNotify(LoopCase):
         self.assertTrue(notify.send(cfg, "T", "B", "critical", key="k"))
         with open(out) as f:
             self.assertEqual(f.read(), "critical|T|B|project\n")
+
+    def test_commands_find_bash_when_agent_path_has_none(self):  # R384
+        out, empty = os.path.join(self.tmp.name, "out"), os.path.join(self.tmp.name, "none")
+        os.makedirs(empty)
+        cfg = self.reload(NOTIFY_CMD=f'printf sent > {out}', AGENT_PATH=empty)
+        self.assertTrue(notify.send(cfg, "T"))
+        self.assertEqual(testenv.read(out), "sent")
+
+    def test_a_command_that_cant_start_is_a_failed_send(self):  # R384
+        cfg = self.reload(NOTIFY_CMD="true")
+        with mock.patch.object(config, "bash", return_value=os.path.join(self.tmp.name, "none")), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertFalse(notify.send(cfg, "T", key="k"))
+        self.assertIn("did not start", err.getvalue())
+        self.assertTrue(notify.send(cfg, "T", key="k"))  # not recorded: retried
+
+    def test_commands_get_the_callers_environment_not_loop_env(self):  # R384
+        out = os.path.join(self.tmp.name, "out")
+        write(config.loop_env_path(self.root), "PROJECT_TOOL=/opt/tool\n")
+        cfg = self.reload(NOTIFY_CMD=f'printf %s "$PROJECT_TOOL" > {out}')
+        with mock.patch.dict(os.environ, PROJECT_TOOL="/mine"):
+            self.assertTrue(notify.send(cfg, "T"))  # the operator's or the Dispatcher's
+        self.assertEqual(testenv.read(out), "/mine")
+
+    def test_a_key_resends_only_through_the_commands_that_failed(self):  # R384
+        first, second = (os.path.join(self.tmp.name, n) for n in ("first", "second"))
+        flag = os.path.join(self.tmp.name, "flag")
+        cfg = self.reload(NOTIFY_CMD=f"echo sent >> {first}\n"
+                                     f"[ -e {flag} ] && echo sent >> {second}")
+        self.assertFalse(notify.send(cfg, "T", key="k"))  # the second failed
+        self.assertEqual((testenv.read(first), testenv.read(second)), ("sent\n", None))
+        stored = testenv.read(os.path.join(self.cfg.state_dir, "notices.json"))
+        self.assertNotIn(first, stored)  # a hash of the command, never its text
+        write(flag, "")
+        self.assertTrue(notify.send(cfg, "T", key="k"))  # only the second runs again
+        self.assertTrue(notify.send(cfg, "T", key="k"))  # sent: nothing runs
+        self.assertEqual((testenv.read(first), testenv.read(second)), ("sent\n", "sent\n"))
+        self.assertTrue(notify.send(cfg, "T"))  # no key: every command, every time
+        self.assertEqual((testenv.read(first), testenv.read(second)),
+                         ("sent\nsent\n", "sent\nsent\n"))
+        notify.forget(cfg, "k")
+        os.remove(flag)
+        self.assertFalse(notify.send(cfg, "T", key="k"))  # forgotten: sent again, in full
+        self.assertEqual(testenv.read(first), "sent\nsent\nsent\n")
+
+    def test_an_agents_commands_get_its_environment(self):  # R384
+        out = os.path.join(self.tmp.name, "out")
+        write(config.loop_env_path(self.root), "PROJECT_TOOL=/new/tool\n")
+        with mock.patch.dict(os.environ, LOOP_SESSION="s1", PROJECT_TOOL="/launch/tool"):
+            cfg = self.reload(NOTIFY_CMD=f'printf %s "$PROJECT_TOOL" > {out}')
+            self.assertTrue(notify.send(cfg, "T"))  # an agent's `notify`
+        self.assertEqual(testenv.read(out), "/launch/tool")  # as it was launched
 
     def test_failed_send_is_retried(self):
         out = os.path.join(self.tmp.name, "out")
