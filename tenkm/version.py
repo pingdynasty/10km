@@ -3,13 +3,14 @@
     from tenkm import version
     version.info()   # {"tenkm": "0.1.0", "commit": "a1b2c3d", "tag": "v0.1.0",
                      #  "commits_after": 4, "dirty": False,
-                     #  "text": "10km 0.1.0 (loop a1b2c3d, 4 commits after v0.1.0)"}
+                     #  "text": "10km 0.1.0 (a1b2c3d, 4 commits after v0.1.0)"}
 
 The revision is git's view of the checkout this package runs from (in a loop, its
 central loop worktree): only read-only git commands, without optional locks, so a
-status report never takes the index lock from a Curator merging there. Without git,
-or outside a checkout of its own, the revision fields are null and the text is the
-version alone.
+status report never takes the index lock from a Curator merging there. When git is
+missing, refuses the checkout (dubious ownership, say) or the code isn't the top of a
+checkout of its own, the revision fields are null and the text says "revision
+unavailable".
 """
 import os
 import re
@@ -60,12 +61,14 @@ def revision(root=CODE_ROOT):
 
 
 def text(v):
-    """The version line: "10km 0.1.0", "10km 0.1.0 (loop a1b2c3d)" at its release,
-    "10km 0.1.0 (loop a1b2c3d, 4 commits after v0.1.0, local changes)"."""
+    """The version line (R396): "10km 0.2.0 (a1b2c3d)" at its own release tag,
+    "10km 0.2.0 (a1b2c3d, 4 commits after v0.1.0, local changes)", "(a1b2c3d, at
+    v0.1.0)" on another release tag, "(a1b2c3d, release unknown)" without one, and
+    "10km 0.2.0 (revision unavailable)" when git can't read the checkout."""
     line = f"10km {v['tenkm']}"
     if not v.get("commit"):
-        return line
-    parts = [f"loop {v['commit']}"]
+        return f"{line} (revision unavailable)"
+    parts = [v["commit"]]
     if v.get("tag"):
         n = v["commits_after"]
         if n:
@@ -73,7 +76,7 @@ def text(v):
         elif v["tag"] != "v" + v["tenkm"]:
             parts.append(f"at {v['tag']}")
     else:
-        parts.append("no release tag")
+        parts.append("release unknown")
     if v.get("dirty"):
         parts.append("local changes")
     return f"{line} ({', '.join(parts)})"

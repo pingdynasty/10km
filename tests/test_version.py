@@ -50,7 +50,7 @@ class TestRevision(GitCase):
         v = self.info()
         self.assertEqual((v["tenkm"], v["commit"], v["tag"], v["commits_after"], v["dirty"]),
                          ("0.2.0", sha, None, None, False))
-        self.assertEqual(v["text"], f"10km 0.2.0 (loop {sha}, no release tag)")
+        self.assertEqual(v["text"], f"10km 0.2.0 ({sha}, release unknown)")
 
     def test_commits_after_the_last_release(self):  # R396
         self.git("tag", "v0.1.0")
@@ -61,15 +61,15 @@ class TestRevision(GitCase):
         self.git("tag", "loop-tag")
         v = self.info()
         self.assertEqual((v["tag"], v["commits_after"]), ("v0.1.0", 3))
-        self.assertEqual(v["text"], f"10km 0.2.0 (loop {sha}, 3 commits after v0.1.0)")
+        self.assertEqual(v["text"], f"10km 0.2.0 ({sha}, 3 commits after v0.1.0)")
         self.git("reset", "-q", "--hard", "HEAD~2")
         self.assertIn(", 1 commit after v0.1.0)", self.info()["text"])
 
     def test_at_a_release(self):  # R396
         self.git("tag", "-a", "-m", "release", "v0.2.0")
         sha = self.git("rev-parse", "--short=7", "HEAD")
-        self.assertEqual(self.info()["text"], f"10km 0.2.0 (loop {sha})")
-        self.assertEqual(self.info("0.3.0")["text"], f"10km 0.3.0 (loop {sha}, at v0.2.0)")
+        self.assertEqual(self.info()["text"], f"10km 0.2.0 ({sha})")
+        self.assertEqual(self.info("0.3.0")["text"], f"10km 0.3.0 ({sha}, at v0.2.0)")
 
     def test_local_changes(self):  # R396
         self.git("tag", "v0.1.0")
@@ -99,11 +99,21 @@ class TestRevision(GitCase):
                 v = version.info(root)
                 self.assertEqual((v["commit"], v["tag"], v["commits_after"], v["dirty"]),
                                  (None, None, None, None))
-                self.assertEqual(v["text"], "10km 0.2.0")
+                self.assertEqual(v["text"], "10km 0.2.0 (revision unavailable)")
 
     def test_without_git(self):  # R396
         with mock.patch.dict(os.environ, {"PATH": self.tmp}):
-            self.assertEqual(self.info()["text"], "10km 0.2.0")
+            self.assertEqual(self.info()["text"], "10km 0.2.0 (revision unavailable)")
+
+    def test_git_refuses_the_checkout(self):  # R396: dubious ownership, say
+        stub = os.path.join(self.tmp, "stub")
+        os.makedirs(stub)
+        with open(os.path.join(stub, "git"), "w") as f:
+            f.write("#!/bin/sh\necho 'fatal: detected dubious ownership' >&2\nexit 128\n")
+        os.chmod(os.path.join(stub, "git"), 0o755)
+        with mock.patch.dict(os.environ, {"PATH": stub + os.pathsep + os.environ["PATH"]}):
+            v = self.info()
+        self.assertEqual((v["commit"], v["text"]), (None, "10km 0.2.0 (revision unavailable)"))
 
     def test_ignores_the_callers_git_dir(self):  # R396: a hook's GIT_DIR
         other = os.path.join(self.tmp, "other")
@@ -126,7 +136,7 @@ class TestCommand(unittest.TestCase):
             self.assertEqual((p.returncode, p.stderr), (0, ""), arg)
             out.append(p.stdout)
         self.assertEqual(out[0], out[1])
-        self.assertRegex(out[0], rf"^10km {__version__}( \(loop [0-9a-f]{{7,}}[^)\n]*\))?\n$")
+        self.assertRegex(out[0], rf"^10km {__version__} \(([0-9a-f]{{7,}}[^)\n]*|revision unavailable)\)\n$")
         p = subprocess.run([os.path.join(testenv.BIN, "10km"), "version", "--json"], cwd=tmp,
                            env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual((p.returncode, p.stdout), (1, ""))

@@ -26,7 +26,7 @@ UPDATE = os.environ.get("GOLDEN_STATUS_UPDATE") == "1"
 CET = timezone(timedelta(hours=1), "CET")
 NOW = "2026-11-15T18:47:10Z"   # 19:47 CET
 VERSION = {"tenkm": "0.2.0", "commit": "a1b2c3d", "tag": "v0.1.0", "commits_after": 4,
-           "dirty": False, "text": "10km 0.2.0 (loop a1b2c3d, 4 commits after v0.1.0)"}
+           "dirty": False, "text": "10km 0.2.0 (a1b2c3d, 4 commits after v0.1.0)"}
 
 
 def dumps(data):

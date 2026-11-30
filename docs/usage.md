@@ -230,10 +230,10 @@ Repository  Branch  Commit   When     Message
 loop        main    47b55b0  0s ago   Kickoff: goals, plan and settings
 10km        main    e6075ca  54m ago  Metrics: skip trailer values with control characters
 
-10km 0.2.0 (loop 47b55b0, 12 commits after v0.1.0)
+10km 0.2.0 (47b55b0, 12 commits after v0.1.0)
 ```
 
-Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version, and the code the loop runs, `central/loop`: its commit, how many commits it is past the release tag it descends from (the loop's own commits and merges count), and `local changes` if `central/loop` has uncommitted changes to tracked files.
+Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version, and the code the loop runs, `central/loop`: its commit, how many commits it is past the release tag it descends from (the loop's own commits and merges count), and `local changes` if `central/loop` has uncommitted changes to tracked files; `release unknown` when it descends from no release tag (`v` and a digit), `(revision unavailable)` when git is missing or refuses the checkout (dubious ownership, for one).
 
 Agents raise escalations as issues for the Planner, Curator, Auditor or you. The loop notifies you only of blocking escalations and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
 
@@ -246,9 +246,10 @@ Agents raise escalations as issues for the Planner, Curator, Auditor or you. The
  "format": 1,                       the shape's version
  "project": "proj",                 PROJECT_NAME, else the first project repo
  "generated_at": "2026-11-15T18:47:10Z",
- "version": {                       as `10km version` (null fields: no git checkout or tag)
+ "version": {                       as `10km version`: commit null: revision unavailable;
+                                    tag null with a commit: release unknown
   "tenkm": "0.2.0", "commit": "47b55b0", "tag": "v0.1.0", "commits_after": 12,
-  "dirty": false, "text": "10km 0.2.0 (loop 47b55b0, 12 commits after v0.1.0)"},
+  "dirty": false, "text": "10km 0.2.0 (47b55b0, 12 commits after v0.1.0)"},
  "loop": {"stopped": false, "reason": null, "phase": "curate", "cycle": 1, "empty_cycles": 0},
  "dispatcher": {
   "last_pass": {"finished_at": "2026-11-15T18:46:30Z", "result": "ok"},   null: none recorded

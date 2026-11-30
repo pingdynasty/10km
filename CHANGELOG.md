@@ -10,8 +10,9 @@ The notable changes in each release of 10km. The format follows
 ### Added
 
 - `10km version` and `10km --version`: the 10km version and the loop's code
-  revision, such as `10km 0.2.0 (loop a1b2c3d, 4 commits after v0.1.0)`, with
-  `local changes` when the central loop worktree has uncommitted changes (R396).
+  revision, such as `10km 0.2.0 (a1b2c3d, 4 commits after v0.1.0)`, with
+  `local changes` when the central loop worktree has uncommitted changes, or
+  `(revision unavailable)` when git can't read it (R396).
 - `10km status --json`: the status report as a JSON object, with ISO 8601 UTC times
   and durations in seconds, documented in docs/usage.md (R394).
 - `10km mcp`: the read tool `status.get`, the object `10km status --json` prints

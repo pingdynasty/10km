@@ -26,4 +26,4 @@ Repository  Branch  Commit   When       Message
 loop        main    0123abc  9h47m ago  Loop repo
 project     main    0123abc  54m ago    Parser: split on spaces
 
-10km 0.2.0 (loop a1b2c3d, 4 commits after v0.1.0)
+10km 0.2.0 (a1b2c3d, 4 commits after v0.1.0)

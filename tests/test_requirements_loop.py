@@ -89,7 +89,7 @@ class TestStatus(LoopCase):
         self.assertRegex(text, r"\nproject\s+main\s+[0-9a-f]{7,}\s+54m ago\s+"
                                r"Metrics: skip control characters")
         self.assertNotIn("Main:", text)
-        self.assertRegex(lines[-1], r"^10km \d+\.\d+\.\d+( \(loop [0-9a-f]{7,}.*\))?$")  # R397
+        self.assertRegex(lines[-1], r"^10km \d+\.\d+\.\d+ \(([0-9a-f]{7,}.*|revision unavailable)\)$")  # R397
         self.assertEqual(lines[-2], "")
 
     @testenv.slow
