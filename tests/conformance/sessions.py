@@ -74,6 +74,8 @@ MAP = {
              H + "TestAgentLog.test_no_log_doesnt_stop_the_closing"],
     "R367": [H + "TestAgentLog.test_a_kiro_log_keeps_only_its_closing_summary",
              H + "TestAgentLog.test_a_long_kiro_summary_is_cut_to_fit",
+             H + "TestAgentLog.test_a_failed_kiro_run_keeps_its_text_lines_too",
+             H + "TestAgentLog.test_a_failed_kiro_runs_text_lines_are_cut_to_fit",
              H + "TestAgentLog.test_a_kiro_log_without_its_summary_keeps_its_end",
              "tests/test_loopdata.py:TestSessionSearch.test_a_closed_kiro_sessions_kept_summary"],
     "R368": ["tests/test_usage.py:UsageTest.test_parse_kiro_acp_run_counts_turns",

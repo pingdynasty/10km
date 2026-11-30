@@ -171,6 +171,30 @@ class TestAgentLog(HistoryCase):
         tiny = sessions.kiro_summary(json.dumps(final), 20)   # not even an empty finalText fits
         self.assertIsNone(tiny)
 
+    def test_a_failed_kiro_run_keeps_its_text_lines_too(self):  # R367 R364
+        self.cfg = self.reload(HISTORY_LOGS="on")
+        name = self.done_operator()
+        with open(os.path.join(FIXTURES, "kiro-acp-run.jsonl")) as f:
+            lines = f.read().splitlines()
+        failed = json.loads(lines[-1])
+        failed["data"].update(status="error", stopReason="error")
+        summary = json.dumps(failed)
+        self.log(name, "\n".join(lines[:5] + ["error: not signed in"] + lines[5:-1] + [summary]) + "\n")
+        sessions.close(self.cfg, name)
+        self.assertEqual(self.row(name)["agent_log"], "\n".join([
+            "Cannot open directory /usr/local/ssl/certs to load OpenSSL certificates.",
+            "error: not signed in", summary]) + "\n")
+
+    def test_a_failed_kiro_runs_text_lines_are_cut_to_fit(self):  # R367
+        final = json.dumps({"type": "runFinished", "data": {"status": "error", "finalText": ""}})
+        text = "first\n" + "x" * 50 + "\nlast\n" + final + "\n"
+        limit = len(final) + 1 + len("last\n") + 3
+        self.cfg = self.reload(HISTORY_LOGS="on", HISTORY_LOG_MAX=str(limit))
+        name = self.done_operator()
+        self.log(name, text)
+        sessions.close(self.cfg, name)
+        self.assertEqual(self.row(name)["agent_log"], "...\nlast\n" + final + "\n")
+
     def test_a_kiro_log_without_its_summary_keeps_its_end(self):  # R367 R354
         self.cfg = self.reload(HISTORY_LOGS="on", HISTORY_LOG_MAX="100")
         name = self.done_operator()

@@ -161,7 +161,8 @@ def _stop_running(cfg, name, handle):
 def kept_log(cfg, session):
     """H5: the session's agent.log for its record when HISTORY_LOGS=on, else None: at
     most HISTORY_LOG_MAX bytes, its end, after a first line `...` when cut. A kiro-cli
-    log with a `runFinished` event keeps only that line, its closing summary (R367).
+    log with a `runFinished` event keeps only that line, its closing summary, after
+    the log's non-JSON lines when the run's status isn't `success` (R367).
     None when it can't be read; that never stops the closing."""
     if (cfg.get("HISTORY_LOGS") or "off").strip().lower() != "on":
         return None
@@ -181,9 +182,32 @@ def kept_log(cfg, session):
         text = text.split("\n", 1)[1] if "\n" in text else ""
     summary = kiro_summary(text, limit)
     if summary is not None:
-        return summary
+        if json.loads(summary)["data"].get("status") == "success":
+            return summary
+        return _with_text_lines(text, summary, limit)
     text = data[-limit:].decode("utf-8", "replace") if limit else ""
     return "...\n" + text if size > limit else text
+
+
+def _with_text_lines(text, summary, limit):
+    """R367: a failed kiro-cli run's summary after the log's non-JSON lines (its
+    stderr: warnings, errors), the last that fit in `limit` bytes with it, after a
+    first line `...` when some are left out."""
+    lines = []
+    for line in text.splitlines():
+        try:
+            json.loads(line)
+        except ValueError:
+            if line.strip():
+                lines.append(line + "\n")
+    room, kept = limit - len(summary.encode("utf-8")), []
+    for line in reversed(lines):
+        room -= len(line.encode("utf-8"))
+        if room < 0:
+            break
+        kept.append(line)
+    cut = "...\n" if len(kept) < len(lines) else ""
+    return cut + "".join(reversed(kept)) + summary
 
 
 def kiro_summary(text, limit):
