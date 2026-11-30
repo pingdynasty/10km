@@ -103,6 +103,18 @@ class TestKickoff(ScriptCase):
             self.assertEqual(start.called, starts, answer)
 
     @testenv.slow
+    def test_kickoff_agent_gets_agent_path(self):  # R386
+        pinned = testenv.pinned_tools(self) + os.pathsep + os.environ["PATH"]
+        out = os.path.join(self.tmp, "kickoff")
+        p = self.loop.run("10km", "kickoff", env={
+            "AGENT_PATH": pinned,
+            "OPERATOR_AGENT": f'pinned-tool > {out}.tool; printf %s "$PATH" > {out}.path'})
+        self.assertExit(p, 0)
+        self.assertEqual(testenv.read(out + ".tool"), "pinned\n")
+        self.assertEqual(testenv.read(out + ".path"), os.pathsep.join(
+            [os.path.join(self.loop.central, "loop", "bin"), pinned]))
+
+    @testenv.slow
     def test_kickoff_is_interactive_or_one_shot(self):  # R288
         _, env, _ = self.kickoff()
         self.assertNotIn("ONE_SHOT", env)

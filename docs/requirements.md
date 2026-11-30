@@ -26,7 +26,11 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R12** The loop repo contains its scripts and prompts, the plan, goals, deliverables, BACKLOG.md, LEARNINGS.md.
 **R13** The database and action log are at a configured path, outside the repos.
 **R14** Configuration is in `config.env` in the loop repo (see Configuration below), and in the operator's settings of R371. **R15** Scripts read it from the central loop worktree.
-**R338** This host's settings are in `host.env` in the loop root, outside the repos. Scripts read it before `config.env`, and what it sets reaches agents, gates and the commands they run, at its effective value. The operator's settings (R371) override both, and the environment overrides all three. A value exported from `host.env` is marked as such (`LOOP_EXPORTED`), so a child process doesn't take it for the environment's and reads the files again with the same precedence.
+**R338** This host's settings are in `host.env` in the loop root, outside the repos. Scripts read it before `config.env`, and what it sets reaches agents, gates and the commands they run, at its effective value, their `PATH` as R386 and R387 say. The operator's settings (R371) override both, and the environment overrides all three. A value exported from `host.env` is marked as such (`LOOP_EXPORTED`), so a child process doesn't take it for the environment's and reads the files again with the same precedence.
+**R386** Every agent 10km launches (the Dispatcher's, `10km launch-test`'s, kickoff's and operator sessions') gets as `PATH` the loop's `bin` directories, then the loop root's `.10km/bin` if it exists, then `AGENT_PATH`, a host setting, whatever `PATH` `run-loop` or the command that launches it was started with.
+**R387** Without `AGENT_PATH` (a loop created before it), the last part is the `PATH` `run-loop` or the command was started with, as before.
+**R388** `10km doctor` warns, without failing, when `AGENT_PATH` isn't set, and gives a `host.env` line that sets it to the current `PATH`.
+**R389** Gates an agent runs, and the commands they run, get the agent's `PATH`.
 **R16** The operator may provide one or more pre-existing project repos for the loop to work on.
 **R17** If not, a new project repo is created during kickoff.
 **R18** Each session has a directory with git worktrees and scratch files.
@@ -491,7 +495,8 @@ If the selection includes a Planner session:
 **R339** `10km create <dir>` makes a loop root from the 10km checkout it runs from: it clones it into `central/loop`, on a new branch for the loop (not main), so main keeps following the source. It refuses if `central/loop` exists or the source isn't a git checkout.
 **R340** In the clone, `local` is the source and `origin` is the source's origin; nothing is pushed to either.
 **R341** It writes `host.env`, with a preset's agent commands if one is named, and runs init, so the status report works before kickoff.
-**R343** The `host.env` it writes, sourced in the operator's shell (bash or zsh), sets `LOOP_ROOT` to the loop root unless it is set, and puts the loop's `central/loop/bin` on `PATH` once. It never unsets `LOOP_SESSION`.
+**R385** The `host.env` it writes sets `AGENT_PATH` (R386), unless the environment sets it, to exactly the `PATH` `10km create` ran with, as bash and zsh read it, with a comment saying to edit it when tools move.
+**R343** The `host.env` it writes, sourced in the operator's shell (bash or zsh), sets `LOOP_ROOT` to the loop root unless it is set, and puts the loop's `central/loop/bin` on `PATH` once; `AGENT_PATH` doesn't change that `PATH`. It never unsets `LOOP_SESSION`.
 
 ## Kickoff
 **R287** The operator runs Kickoff (`10km kickoff`) before the loop starts.

@@ -32,7 +32,7 @@ import shlex
 import sys
 import time
 
-from . import gitutil, launchers, msm, sessions, usage
+from . import config, gitutil, launchers, msm, sessions, usage
 
 ONE_SHOT = "one_shot"
 INTERACTIVE = "interactive"
@@ -54,12 +54,12 @@ class OpError(Exception):
 
 def operator_env(cfg, session=None, message="", one_shot=False, base=None):
     """The environment OPERATOR_AGENT runs in: the loop's, the session's, and
-    FIRST_MESSAGE and ONE_SHOT=1 as asked (R127)."""
+    FIRST_MESSAGE and ONE_SHOT=1 as asked (R127); PATH as for every agent (R386)."""
     env = {k: v for k, v in (os.environ if base is None else base).items()
            if k not in ("LOOP_SESSION", "SESSION", "FIRST_MESSAGE", "ONE_SHOT")}
     loop = cfg.repo_path("loop")
     env.update(LOOP_ROOT=cfg.root, MSM_DB=cfg.db, MSM_LOG=cfg.action_log,
-               PATH=os.pathsep.join([os.path.join(loop, "bin"), env.get("PATH", "")]),
+               PATH=config.agent_path(cfg, (os.path.join(loop, "bin"),), env.get("PATH", "")),
                PYTHONPATH=os.pathsep.join(p for p in (loop, env.get("PYTHONPATH")) if p))
     if session:
         env.update(LOOP_SESSION=session, SESSION=session)

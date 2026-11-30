@@ -119,6 +119,19 @@ class TestDetach(OneShotCase):
         self.assertTrue(first.endswith("The operator's instructions: go"))
 
     @testenv.slow
+    def test_agent_path_is_the_operator_agents_path(self):  # R386
+        tools = testenv.pinned_tools(self)
+        pinned = tools + os.pathsep + os.environ["PATH"]
+        agent = 'pinned-tool > ../tool.out; printf %s "$PATH" > ../path.out'
+        name = self.started("go", OPERATOR_AGENT=agent, AGENT_PATH=pinned)
+        out = os.path.join(self.loop.root, name, "path.out")
+        self.assertTrue(wait_for(lambda: testenv.read(out)))
+        self.assertEqual(testenv.read(out), os.pathsep.join(
+            [os.path.join(self.loop.central, "loop", "bin"), pinned]))
+        self.assertEqual(testenv.read(os.path.join(self.loop.root, name, "tool.out")),
+                         "pinned\n")
+
+    @testenv.slow
     def test_without_a_message_fails_and_creates_nothing(self):  # M87
         for args in ((), ("--detach", "--"), ("--detach", "--", "  ")):
             p = self.loop.run("10km", "session", "start", "ann", *(args or ("--detach",)))

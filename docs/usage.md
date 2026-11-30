@@ -16,7 +16,10 @@ checkout it runs from (yours, or your fork's):
   from `origin`, after `git fetch --unshallow origin` once.
 - `host.env` gets the preset's agent commands (`claude`, `kiro`, `codex`), or none.
   It also sets up your shell when you source it (`. <dir>/host.env`): `LOOP_ROOT`,
-  unless set, and the loop's `central/loop/bin` on `PATH`.
+  unless set, and the loop's `central/loop/bin` on `PATH`. And it pins the `PATH`
+  agents get to the one `10km create` ran with (`AGENT_PATH`, see
+  [Configuration](#configuration)), so run it from the shell your agent harness
+  and tools work in.
 - The database is created, so `10km status` and `10km doctor` work before kickoff.
 
 ## Kickoff
@@ -54,6 +57,9 @@ Settings for this host, rather than for the loop (agent commands, tool locations
 | `LOOP_AGENT` | Agent command for every role, run with `SESSION`, `PROMPT_FILE` and `FIRST_MESSAGE` set. |
 | `PLANNER_AGENT`, `WORKER_AGENT`, `CURATOR_AGENT`, `AUDITOR_AGENT` | Per-role overrides of `LOOP_AGENT`, e.g. to choose a model. |
 | `OPERATOR_AGENT` | The operator's agent, for kickoff and operator sessions; run with `FIRST_MESSAGE` and, for one-shot instructions, `ONE_SHOT=1`. It doesn't fall back to `LOOP_AGENT`. |
+| `AGENT_PATH` | The `PATH` agents find their harness and tools on, and the gates they run, whatever shell started `run-loop` or the command. `10km create` writes the `PATH` it ran with; edit it when tools move. Unset (a loop created before it): agents get the `PATH` of whatever started them, and `10km doctor` warns. |
+
+Every agent 10km launches (the Dispatcher's, `launch-test`'s, kickoff's and operator sessions') gets as `PATH` the loop's `bin` directories, then `<root>/.10km/bin` if it exists (for tools pinned to this loop, such as a `python3`), then `AGENT_PATH`. A `PATH` set in `host.env` is your shell's and 10km's own, and doesn't reach agents while `AGENT_PATH` is set: to give agents a tool, add its directory to `AGENT_PATH`. `AGENT_PATH` doesn't change your shell's `PATH` when you source `host.env`.
 
 [tenkm/presets.py](../tenkm/presets.py) has commands for Claude Code, kiro-cli, codex, pi and Hermes. There is no default: with no command set, launches fail and `10km doctor` says so. Usage figures (`10km metrics`) come only from harnesses that print them: Claude Code with `--output-format json`, kiro-cli with `--output-format stream-json`.
 
@@ -255,7 +261,9 @@ creates a session or writes to the database.
 10km gate worker|validation    # run a tier's gates in the central worktrees
 ```
 
-`doctor` only looks commands up, running no agent or gate; it exits 1 if a check fails.
+`doctor` only looks commands up, on the `PATH` agents get, running no agent or gate;
+it exits 1 if a check fails. A `warn` doesn't fail: without `AGENT_PATH` it warns and
+gives a line for `host.env` that pins agents' `PATH` to your shell's.
 `launch-test` starts a real agent through `LAUNCHER`, as the Dispatcher would, in a
 temporary directory (kept) with its own `LOOP_ROOT` and `MSM_DB`, and prints the
 exit code, time and log (`--timeout SECONDS`, default 600). `10km gate` waits until
@@ -434,3 +442,17 @@ To resume (see [Interacting with a loop](#interacting-with-a-loop)):
 2. `msm loop resume`. msm refuses it while a blocking operator escalation is still open; answered ones don't count.
 
 The next Curator merges any operator sessions, then the loop carries on from its phase, and the roles that raised the escalations act on your answers.
+
+## Troubleshooting
+
+**`command not found` in an agent's log** (`<session>/agent.log`, e.g. `kiro-cli:
+command not found`), while the command works in your shell: the agent's `PATH` lacks
+it. Agents get the loop's `bin` directories, `<root>/.10km/bin`, then `AGENT_PATH`
+from `host.env` (see [Configuration](#configuration)). Find the command with
+`command -v kiro-cli` in your shell and add its directory to `AGENT_PATH`, or set
+`AGENT_PATH` to your shell's `PATH`. Without `AGENT_PATH` (a loop created before it),
+agents get the `PATH` of whatever started `run-loop`, which differs between a login
+shell, a non-interactive `ssh` command and cron; `10km doctor` warns and gives the
+line to add. Check with `10km doctor` and `10km launch-test`. A running `run-loop`
+keeps the `host.env` values it started with: restart it (`10km stop`, then
+`10km start`) for its agents to get the new `AGENT_PATH`.

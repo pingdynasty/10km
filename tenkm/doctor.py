@@ -13,19 +13,20 @@ import sqlite3
 import subprocess
 import sys
 
-from . import gate, gitutil, init, launchers, msm
+from . import config, create, gate, gitutil, init, launchers, msm
 from .config import BIN
 
 GIT_MIN = (2, 26)  # `10km init` reads config with --show-scope
 PYTHON_MIN = (3, 9)
 ROLES = ("planner", "worker", "curator", "auditor", "operator")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+WARN = "warn"  # a check's status when the loop runs but should be fixed
 
 
 def agent_path(cfg):
-    """The PATH agents and gates get: the loop's bin, this code's bin, then PATH."""
-    return os.pathsep.join([os.path.join(cfg.central, "loop", "bin"), BIN,
-                            os.environ.get("PATH", "")])
+    """The PATH agents and gates get: the loop's bin, this code's bin, the loop's
+    .10km/bin, then AGENT_PATH, else PATH (R386, R387)."""
+    return config.agent_path(cfg, (os.path.join(cfg.central, "loop", "bin"), BIN))
 
 
 def first_word(command):
@@ -174,6 +175,16 @@ def check_launcher(cfg):
     return [(not missing, "launcher", f"{name}: no {', '.join(missing)}" if missing else name)]
 
 
+def check_agent_path(cfg):
+    """R388: without AGENT_PATH, agents get the PATH of whatever started them."""
+    if cfg.get("AGENT_PATH"):
+        return [(True, "agent PATH", cfg["AGENT_PATH"])]
+    line = create.shell_default("AGENT_PATH", os.environ.get("PATH", ""))
+    return [(WARN, "agent PATH", "AGENT_PATH not set: agents get the PATH of the shell that "
+             "started run-loop or the command, and may not find their tools. To pin this "
+             f"PATH, add to {cfg.get('LOOP_HOST_ENV_PATH') or 'host.env'}: {line}")]
+
+
 def check_agents(cfg):
     path = agent_path(cfg)
     return [check_command(f"{role} agent", cfg.agent_command(role), path) for role in ROLES]
@@ -187,11 +198,12 @@ def check_gates(cfg):
 
 
 def checks(cfg):
-    """Every check, in order, as (ok, name, detail)."""
+    """Every check, in order, as (ok, name, detail); ok is True, False or WARN."""
     out = check_tools(cfg) + check_config(cfg)
     if not shutil.which("git"):
         return out
-    for group in (check_repos, check_database, check_launcher, check_agents, check_gates):
+    for group in (check_repos, check_database, check_launcher, check_agent_path, check_agents,
+                  check_gates):
         out += group(cfg)
     return out
 
@@ -202,5 +214,5 @@ def main(cfg, argv=()):
         return 2
     results = checks(cfg)
     for good, name, detail in results:
-        print(f"{'ok  ' if good else 'FAIL'} {name}: {detail}")
-    return 0 if all(good for good, _, _ in results) else 1
+        print(f"{'warn' if good == WARN else 'ok  ' if good else 'FAIL'} {name}: {detail}")
+    return 0 if all(good for good, _, _ in results) else 1  # a warning doesn't fail

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
@@ -91,6 +92,44 @@ class TestCreate(CreateCase):
                            env=dict(self.env, LOOP_ROOT="/elsewhere"),
                            capture_output=True, text=True)
         self.assertEqual(p.stdout, "/elsewhere")
+
+    def test_host_env_pins_the_creating_path(self):  # R385 R343
+        odd = [os.path.join(self.tmp, "with space", "bin"), os.path.join(self.tmp, "do$llar")]
+        path = os.pathsep.join(odd + [self.env["PATH"]])
+        p = subprocess.run([os.path.join(self.src, "bin", "10km"), "create",
+                            os.path.join(self.tmp, "myloop")],
+                           env=dict(self.env, PATH=path), capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        root = os.path.realpath(os.path.join(self.tmp, "myloop"))
+        host = os.path.join(root, "host.env")
+        self.assertIn("Edit it when tools move", testenv.read(host))
+        bindir = os.path.join(root, "central", "loop", "bin")
+        script = ('unset LOOP_ROOT AGENT_PATH; PATH="$2"; . "$1"; '
+                  'printf "%s\n%s" "$AGENT_PATH" "$PATH"')
+        for sh in [s for s in ("bash", "zsh") if shutil.which(s)]:
+            p = subprocess.run([shutil.which(sh), "-c", script, sh, host, "/usr/bin:/bin"],
+                               env=self.env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, f"{sh}: {p.stderr}")
+            agent_path, shell_path = p.stdout.split("\n")
+            self.assertEqual(agent_path, path, sh)
+            self.assertEqual(os.path.realpath(shell_path.split(":")[0]), bindir, sh)
+            self.assertEqual(shell_path.split(":", 1)[1], "/usr/bin:/bin", sh)  # R343
+        with mock.patch.dict(os.environ, clear=True):       # config.load exports host.env
+            os.environ.update(self.env)
+            self.assertEqual(config.load(root)["AGENT_PATH"], path)  # as 10km reads it
+        p = subprocess.run(["bash", "-c", '. "$1"; printf %s "$AGENT_PATH"', "bash", host],
+                           env=dict(self.env, AGENT_PATH="/elsewhere"),
+                           capture_output=True, text=True)
+        self.assertEqual(p.stdout, "/elsewhere")            # the environment overrides it
+
+    def test_any_path_is_written_to_read_back_exactly(self):  # R385
+        values = ["/a b:/x$y:/q\"r:/b\\s:/t`t:~/h:/s*:/n!", "/sq'x:/br}c:/n\nl", ""]
+        for value in values:
+            line = create.shell_default("AGENT_PATH", value)
+            for sh in [s for s in ("bash", "zsh") if shutil.which(s)]:
+                p = subprocess.run([shutil.which(sh), "-c", line + '; printf %s "$AGENT_PATH"'],
+                                   env={}, capture_output=True, text=True)
+                self.assertEqual(p.stdout, value, f"{sh}: {line}")
 
     def test_without_an_agent_says_so(self):  # R341
         p = self.create("myloop")

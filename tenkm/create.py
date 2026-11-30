@@ -8,9 +8,11 @@ merged from it. In the clone, `local` is the checkout and `origin` the
 checkout's origin, both fetched from and never pushed to. It writes <dir>/host.env,
 with a preset's agent commands if --agent names one and the lines that let an
 operator's shell source it to get LOOP_ROOT and the loop's commands (R343), and
-runs init: `10km status` works at once, and kickoff comes next.
+runs init: `10km status` works at once, and kickoff comes next. host.env pins the
+PATH agents get to the one create ran with (AGENT_PATH, R385).
 """
 import os
+import re
 import subprocess
 import sys
 
@@ -35,14 +37,33 @@ def _same(a, b):
     return os.path.realpath(a) == os.path.realpath(b)
 
 
-def host_env_text(dest, agent):
+def shell_default(name, value):
+    """A host.env line setting name to exactly value unless the environment sets it,
+    for bash and zsh: name="${name-value}", escaped, or, for a value with a quote,
+    brace or newline (which bash and zsh read differently there), single-quoted."""
+    if not set(value) & set("'}\n"):
+        escaped = re.sub(r'([\\$`"])', r"\\\1", value)
+        return f'{name}="${{{name}-{escaped}}}"'
+    quoted = value.replace("'", "'\\''")
+    return f"[ -n \"${{{name}+x}}\" ] || {name}='{quoted}'"
+
+
+def host_env_text(dest, agent, path=None):
+    """host.env for the loop in dest; AGENT_PATH is path, default this process's
+    PATH (R385)."""
+    path = os.environ.get("PATH", "") if path is None else path
     lines = [f"# This host's settings for the loop in {dest}: read before",
              "# central/loop/config.env by every 10km command, run-loop and agent, and",
              "# exported to agents and gates. It is in no repo, and agents don't change it.",
              '# Write settings as X="${X-value}", so the environment can override them.',
              "# Don't put keys here: agents can read this file.",
-             "#",
-             '# PATH="$HOME/tools/bin:$PATH"',
+             "",
+             "# The PATH agents (and the gates they run) find their tools on, after the",
+             "# loop's own bin directories, whatever shell starts run-loop or the command:",
+             "# the PATH `10km create` ran with. Edit it when tools move or are added; a",
+             "# PATH set here doesn't reach agents. Your shell's PATH, set below, doesn't",
+             "# use it.",
+             shell_default("AGENT_PATH", path),
              "",
              "# For your shell: `. ./host.env` sets LOOP_ROOT and puts this loop's 10km and",
              "# msm on PATH. 10km reads this file with LOOP_ROOT already set. Don't unset",

@@ -76,8 +76,10 @@ git clone <10km or your fork> ~/10km
 `10km create` clones 10km into `central/loop` on a branch of the loop's own (`myloop`;
 `--branch` to choose), so the loop's changes stay off `main`, and 10km's updates can be
 merged from `origin` (where your 10km came from) or `local` (`~/10km`), both fetch
-only. It writes `host.env` with the agent's commands, and lines that set up your
-shell when you source it, and creates the database.
+only. It writes `host.env` with the agent's commands, the `PATH` agents get
+(`AGENT_PATH`: the one `10km create` ran with, so run it where your agent CLI is on
+`PATH`), and lines that set up your shell when you source it, and creates the
+database.
 
 `10km start` runs `run-loop` in the background; `10km pause`, `resume` and `stop`
 control the loop. Or call `10km dispatch` from cron or another scheduler instead.

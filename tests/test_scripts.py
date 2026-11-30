@@ -19,6 +19,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
+from tenkm import create  # noqa: E402
 from tenkm.launchers import process  # noqa: E402
 from testenv import BIN, CODE, SUFFIX, read_env, wait_for  # noqa: E402
 
@@ -575,6 +576,42 @@ class TestDispatchScript(ScriptCase):
         with open(os.path.join(CODE, "prompts", "planner.md")) as f:
             self.assertIn(f.read(), text)
         self.assertTrue(os.path.exists(os.path.join(directory, "agent.log")))
+
+    def test_agent_path_from_host_env_is_the_agents_path(self):  # R386 R389
+        tools = testenv.pinned_tools(self)
+        pinned = tools + os.pathsep + os.environ["PATH"]   # the caller's PATH lacks tools
+        with open(os.path.join(self.loop.root, "host.env"), "w") as f:
+            f.write(create.shell_default("AGENT_PATH", pinned) + "\n")
+        own = os.path.join(self.loop.root, ".10km", "bin")
+        os.makedirs(own)
+        self.loop.start()
+        gates = ('pinned-tool > "$SCRATCH_DIR/gate.txt"; '
+                 'printf %s "$PATH" > "$SCRATCH_DIR/gate.path"')
+        agent = ('pinned-tool > tool.txt; printf %s "$PATH" > path.txt; '
+                 'gate worker > gate.json; msm session done "$SESSION"')
+        self.dispatch(LOOP_AGENT=agent, WORKER_GATES=gates)
+        [planner] = self.loop.sessions("planner")
+        name, directory = planner["name"], planner["working_directory"]
+        self.assertTrue(wait_for(lambda: self.loop.msm("session", "get", name)["status"]
+                                 == "done"))
+        path = os.pathsep.join([os.path.join(self.loop.central, "loop", "bin"), BIN, own,
+                                pinned])
+        self.assertEqual(testenv.read(os.path.join(directory, "path.txt")), path)
+        self.assertEqual(testenv.read(os.path.join(directory, "tool.txt")), "pinned\n")
+        scratch = os.path.join(directory, "scratch")
+        self.assertEqual(testenv.read(os.path.join(scratch, "gate.txt")), "pinned\n")
+        self.assertEqual(testenv.read(os.path.join(scratch, "gate.path")), path)
+
+    def test_without_agent_path_agents_get_the_callers_path(self):  # R387
+        self.loop.start()
+        agent = 'printf %s "$PATH" > path.txt; msm session done "$SESSION"'
+        self.dispatch(LOOP_AGENT=agent)
+        [planner] = self.loop.sessions("planner")
+        name, directory = planner["name"], planner["working_directory"]
+        self.assertTrue(wait_for(lambda: self.loop.msm("session", "get", name)["status"]
+                                 == "done"))
+        self.assertEqual(testenv.read(os.path.join(directory, "path.txt")), os.pathsep.join(
+            [os.path.join(self.loop.central, "loop", "bin"), BIN, self.loop.env["PATH"]]))
 
     def test_rerun_launches_nothing_twice(self):
         self.loop.start()

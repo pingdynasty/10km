@@ -238,6 +238,18 @@ def _pairs(items):
     return dict(item.split("=", 1) for item in items if "=" in item)
 
 
+def agent_path(cfg, front=(), caller=None):
+    """The PATH an agent gets (R386, R387): front (the loop's bin directories), then
+    the loop's own .10km/bin if it exists, then AGENT_PATH from host.env, so agents
+    find the same tools whatever shell started run-loop or the command. Without
+    AGENT_PATH (a loop created before it), caller: the PATH 10km was started with
+    (default: this process's)."""
+    caller = os.environ.get("PATH", "") if caller is None else caller
+    own = os.path.join(cfg.state_dir, "bin")
+    parts = list(front) + ([own] if os.path.isdir(own) else [])
+    return os.pathsep.join(parts + [cfg.get("AGENT_PATH") or caller])
+
+
 def host_env_path(root):
     """This host's settings: <root>/host.env, outside the repos."""
     return os.path.join(root, "host.env")

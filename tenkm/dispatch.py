@@ -211,7 +211,8 @@ class Pass:
                    FIRST_MESSAGE=first_message, LOOP_ROOT=self.cfg.root, MSM_DB=self.cfg.db,
                    MAX_TASKS_PER_CYCLE=str(self.cfg.int("MAX_TASKS_PER_CYCLE", 0)),
                    MSM_LOG=self.cfg.action_log,
-                   PATH=os.pathsep.join([os.path.join(code, "bin"), BIN, env.get("PATH", "")]),
+                   PATH=config.agent_path(self.cfg, (os.path.join(code, "bin"), BIN),
+                                          env.get("PATH", "")),
                    PYTHONPATH=os.pathsep.join(p for p in (code, env.get("PYTHONPATH")) if p))
         return env
 

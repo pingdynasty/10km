@@ -33,12 +33,13 @@ class OperatorCase(ScriptCase):
         return self.loop.run("10km", *args, env=dict({"TMPDIR": self.tmp}, **env))
 
     def lines(self, p):
-        """{check name: (ok, detail)} from doctor's output."""
+        """{check name: (ok, detail)} from doctor's output; ok is "warn" for a
+        warning."""
         out = {}
         for line in p.stdout.splitlines():
             status, rest = line.split(" ", 1)
             name, _, detail = rest.strip().partition(": ")
-            out[name] = (status == "ok", detail)
+            out[name] = ("warn" if status == "warn" else status == "ok", detail)
         return out
 
 
@@ -60,6 +61,29 @@ class TestDoctor(OperatorCase):
         changed = {p for p in set(before) | set(after) if before.get(p) != after.get(p)
                    and not p.endswith(("-shm", "-wal"))}  # SQLite's own read locks
         self.assertEqual(changed, set())
+
+    def test_without_agent_path_it_warns_and_suggests_a_line(self):  # R388
+        p = self.tenkm("doctor")
+        self.assertExit(p, 0)                           # a warning doesn't fail
+        self.assertEqual(self.lines(p)["agent PATH"][0], "warn")
+        self.assertIn("warn agent PATH: AGENT_PATH not set", p.stdout)
+        line = p.stdout.split("add to ", 1)[1].split(": ", 1)[1].splitlines()[0]
+        host = os.path.join(self.loop.root, "host.env")
+        self.assertIn(host, p.stdout)
+        got = subprocess.run(["bash", "-c", line + '; printf %s "$AGENT_PATH"'],
+                             env={}, capture_output=True, text=True).stdout
+        self.assertEqual(got, self.loop.env["PATH"])
+
+    def test_agents_are_looked_up_on_agent_path(self):  # R388 R386
+        tools = testenv.pinned_tools(self)
+        p = self.tenkm("doctor", WORKER_AGENT="pinned-tool")
+        self.assertFalse(self.lines(p)["worker agent"][0])
+        pinned = tools + os.pathsep + os.environ["PATH"]
+        p = self.tenkm("doctor", WORKER_AGENT="pinned-tool", AGENT_PATH=pinned)
+        self.assertExit(p, 0)
+        checks = self.lines(p)
+        self.assertEqual(checks["agent PATH"], (True, pinned))
+        self.assertIn(os.path.join(tools, "pinned-tool"), checks["worker agent"][1])
 
     def test_each_problem_fails_its_check_and_exits_1(self):
         project = self.loop.repo("project")
@@ -174,6 +198,18 @@ class TestLaunchTest(OperatorCase):
         self.assertEqual(env["SESSION"], "launch-test-worker")
         self.assertNotEqual(env["MSM_DB"], self.loop.db)
         self.assertTrue(env["MSM_DB"].startswith(os.path.dirname(log)))
+
+    @testenv.slow
+    def test_agent_gets_agent_path(self):  # R386
+        pinned = testenv.pinned_tools(self) + os.pathsep + os.environ["PATH"]
+        p = self.tenkm("launch-test", LOOP_AGENT='pinned-tool > tool.txt; env > env.txt',
+                       AGENT_PATH=pinned)
+        self.assertExit(p, 0)
+        log = p.stdout.split("log: ", 1)[1].splitlines()[0]
+        self.assertEqual(testenv.read(os.path.join(os.path.dirname(log), "tool.txt")),
+                         "pinned\n")
+        env = testenv.read_env(os.path.join(os.path.dirname(log), "env.txt"))
+        self.assertTrue(env["PATH"].endswith(os.pathsep + pinned), env["PATH"])
 
     @testenv.slow
     def test_times_out_and_stops_a_hanging_agent(self):

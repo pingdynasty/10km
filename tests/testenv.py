@@ -2,8 +2,8 @@
 
 Importing this module (every test module does, first) removes from os.environ
 whatever could point the tests at a live loop or a real agent harness (LOOP_*,
-MSM_*, TENKM_*, *_AGENT, the session variables, and the names config.env sets),
-and sets LOOP_CONFIG to tests/config.env, in which every agent command fails
+MSM_*, TENKM_*, *_AGENT, AGENT_PATH, the session variables, and the names
+config.env sets), and sets LOOP_CONFIG to tests/config.env, in which every agent command fails
 loudly unless the test sets its own fake. Subprocesses the tests start inherit it.
 
 `clean_env()` gives the same environment as a dict, for tests that build their
@@ -41,7 +41,7 @@ DEADLINE = 300
 TEMPLATE_VAR = "TESTS_LOOP_TEMPLATE"
 
 LEAKY = re.compile(r"^(LOOP_|MSM_|TENKM_)|^(SESSION|PROMPT_FILE|FIRST_MESSAGE|ONE_SHOT|"
-                   r"SCRATCH_DIR|PYTHONPATH|USAGE_LOG)$|_(AGENT|TIMEOUT|GATES)$")
+                   r"SCRATCH_DIR|PYTHONPATH|USAGE_LOG|AGENT_PATH)$|_(AGENT|TIMEOUT|GATES)$")
 
 
 def settings():
@@ -129,6 +129,19 @@ def read(path):
             return f.read()
     except FileNotFoundError:
         return None
+
+
+def pinned_tools(case):
+    """A directory, outside any loop and not on PATH, holding `pinned-tool`, which
+    prints "pinned": what an AGENT_PATH finds and the caller's PATH doesn't (R386)."""
+    directory = os.path.join(tempfile.mkdtemp(), "my tools")
+    case.addCleanup(shutil.rmtree, os.path.dirname(directory), True)
+    os.makedirs(directory)
+    tool = os.path.join(directory, "pinned-tool")
+    with open(tool, "w") as f:
+        f.write("#!/bin/sh\necho pinned\n")
+    os.chmod(tool, 0o755)
+    return directory
 
 
 def read_env(path):
