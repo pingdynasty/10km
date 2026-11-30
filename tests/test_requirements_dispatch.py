@@ -305,6 +305,25 @@ class TestLoopControl(ScriptCase):
         self.assertEqual([s["role"] for s in self.loop.active()], ["planner"])
 
     @testenv.slow
+    def test_planner_finishes_while_paused_and_workers_start_on_resume(self):  # R380 R381
+        self.loop.start()
+        self.dispatch()
+        [planner] = self.loop.active("planner")
+        self.loop.ok("10km", "pause")
+        name = planner["name"]
+        self.loop.msm("cycle", "create", json.dumps({
+            "planner_session": name, "headline": "h",
+            "tasks": [{"shortname": "a", "instructions": "do a", "branch": name}]}), session=name)
+        self.loop.done(name)
+        self.dispatch()  # stopped: launches nothing (R139)
+        self.assertEqual(self.loop.active(), [])
+        loop = self.loop.msm("loop", "get")
+        self.assertEqual((loop["stopped"], loop["phase"]), (True, "execute"))
+        self.loop.ok("10km", "resume")
+        self.dispatch()
+        self.assertEqual([s["role"] for s in self.loop.active()], ["worker"])
+
+    @testenv.slow
     def test_now_stops_agents_and_gate_runs(self):  # R336
         self.loop.start()
         op = self.loop.session("operator", "mars")["name"]

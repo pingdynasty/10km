@@ -117,7 +117,7 @@ The state machine returns exit status:
 1. **R66** Creating a Worker session claims the first waiting task: sets `session`, `started_at`, `status: active`.
 2. **R67** Updating a Worker session to done|expired sets its task to the same status and sets `done_at`.
 3. **R68** Closing a Worker session whose task is still `active` returns that task to `waiting`, clearing `session` and `started_at`.
-4. **R69** `cycle create` requires phase = plan and not stopped. **R70** It increments the cycle and creates the tasks. **R71** If phase = plan and the current cycle is open, it replaces that cycle and its tasks instead. **R72** It sets `empty_cycles` to the previous value + 1 if tasks is empty, or 0 otherwise.
+4. **R69** `cycle create` requires phase = plan, whether or not the loop is stopped (R380). **R70** It increments the cycle and creates the tasks. **R71** If phase = plan and the current cycle is open, it replaces that cycle and its tasks instead. **R72** It sets `empty_cycles` to the previous value + 1 if tasks is empty, or 0 otherwise.
 5. **R73** `cycle curate` closes the cycle and its tasks.
 6. **R74** `loop start` sets stopped = false, reason = null.
 7. **R75** `loop resume` sets stopped = false, reason = null. **R324** It sets `empty_cycles` to 0, so a loop stopped as idle runs again.
@@ -136,6 +136,8 @@ The state machine returns exit status:
 ### Callers
 **R86** Agents call msm with their session name in `LOOP_SESSION`, set by the Dispatcher. **R87** If that session is expired, cancelled, closed or doesn't exist, msm refuses any change with EPERM.
 **R88** While the loop is stopped, msm refuses agents' changes to the loop record (`loop start`, `loop resume`, `loop update`) with EPERM.
+**R380** While the loop is stopped, running agents finish their work (`10km stop` and `pause` without `--now`, R336): msm accepts their changes (`cycle create`, `cycle curate`, tasks, issues, audits, `session done` and `expired`) as when the loop runs. Only new sessions (R90-R93) and agents' changes to the loop record (R88) are refused.
+**R381** A session done or expired while the loop is stopped moves the phase as when it runs (R109-R111), and the loop stays stopped: the Dispatcher launches the next phase's agents once the loop is resumed.
 **R89** msm appends every change to a cycle, task, audit, issue, or loop status (start, stop, resume) to an action log: a text file, one line per change with the time, the caller's session and the command. A session the Dispatcher expires has its reason on its line: `timed out`, `not running` or `stopped by the operator`.
 
 ### Role Preconditions

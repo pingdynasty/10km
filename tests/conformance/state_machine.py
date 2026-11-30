@@ -16,6 +16,9 @@ SESSION_CALLS = RM + "TestSessions.test_update_get_and_list_with_a_filter"
 SM = "tests/test_scenarios_more.py:"
 IDLE = SM + "TestIdleStop.test_idle_limit_of_empty_cycles_stops_the_loop"
 OFF_PHASE = SM + "TestOffPhaseCurator.test_done_auditor_and_operator_work_is_curated_outside_the_curate_phase"
+STOPPED = RM + "TestStoppedLoop."
+CURATE_STOPPED = ("tests/test_curate_scripts.py:TestFullPass."
+                  "test_a_pass_runs_to_the_end_while_the_loop_is_stopped")
 
 MAP = {
     "R36": RM + "TestTransactions.test_a_failing_call_changes_nothing",
@@ -60,7 +63,7 @@ MAP = {
             RM + "TestWorkerSideEffects.test_closing_an_active_worker_returns_its_task",
             "tests/test_session_history.py:TestClosedSessionsAreHistory.test_worker_numbers_count_closed_workers"],
     "R69": [M + "test_preconditions",
-            RM + "TestCycles.test_create_needs_plan_phase_and_a_running_loop"],
+            RM + "TestCycles.test_create_needs_plan_phase_also_while_stopped"],
     "R70": RM + "TestCycles.test_create_sets_id_status_planned_at_and_task_fields",
     "R71": [M + "test_expired_planner_cycle_is_replaced", REPLACED],
     "R72": [RM + "TestCycles.test_empty_cycles_counts_consecutive_empty_cycles", REPLACED, IDLE],
@@ -83,7 +86,19 @@ MAP = {
     # Callers
     "R86": S + "TestDispatchScript.test_launches_agent_with_prompt_handle_and_environment",
     "R87": M + "test_expired_or_removed_caller_cannot_change_state",
-    "R88": M + "test_agents_cannot_restart_a_stopped_loop",
+    "R88": [M + "test_agents_cannot_restart_a_stopped_loop",
+            STOPPED + "test_auditor_finishes_while_stopped_and_cannot_resume"],
+    "R380": [RM + "TestCycles.test_create_needs_plan_phase_also_while_stopped",
+             STOPPED + "test_planner_plans_and_finishes_while_stopped",
+             STOPPED + "test_workers_and_curator_finish_while_stopped",
+             STOPPED + "test_auditor_finishes_while_stopped_and_cannot_resume",
+             CURATE_STOPPED],
+    "R381": [STOPPED + "test_planner_plans_and_finishes_while_stopped",
+             STOPPED + "test_empty_cycle_while_stopped_goes_to_curate",
+             STOPPED + "test_workers_and_curator_finish_while_stopped",
+             CURATE_STOPPED,
+             "tests/test_requirements_dispatch.py:TestLoopControl."
+             "test_planner_finishes_while_paused_and_workers_start_on_resume"],
     "R89": [M + "test_changes_are_appended_to_the_action_log",
             "tests/test_loop.py:TestDispatch.test_times_out_and_kills_agent",
             M + "test_loop_status_changes_are_logged",

@@ -522,8 +522,8 @@ class MSM:
             raise MSMError(EINVAL, f"a cycle has at most MAX_TASKS_PER_CYCLE = {limit} tasks, "
                                    f"not {len(tasks)}")
         loop = self.loop()
-        if loop["phase"] != "plan" or loop["stopped"]:
-            raise MSMError(EPERM, "cycle create needs phase = plan and not stopped")
+        if loop["phase"] != "plan":  # R69; also while stopped, so a Planner finishes (R380)
+            raise MSMError(EPERM, "cycle create needs phase = plan")
         t = now()
         cur = self.current_cycle()
         if cur is not None and cur["status"] == "open":

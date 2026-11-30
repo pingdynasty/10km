@@ -584,6 +584,23 @@ class TestFullPass(CurateScriptCase):
         self.assertEqual((self.central("project", "a.txt"), self.central("project", "b.txt")),
                          ("a", "b"))
 
+    def test_a_pass_runs_to_the_end_while_the_loop_is_stopped(self):
+        """R380, R381: stopped without --now, the Curator finishes its pass."""
+        planner, (w1,) = self.cycle(("a.txt", "a"))
+        cur = self.curator()
+        self.loop.msm("loop", "stop", "stopped by the operator")
+        self.step_ok(cur, "prepare")
+        selected = [s["name"] for s in self.step_ok(cur, "select")]
+        self.step_ok(cur, "merge", *selected)
+        out = self.step_ok(cur, "publish", "--report", "r", "--accepted", w1)
+        self.assertEqual(out["cycle"], 1)
+        self.step_ok(cur, "cleanup")
+        self.loop.done(cur)
+        loop = self.loop.msm("loop", "get")
+        self.assertEqual((loop["stopped"], loop["phase"]), (True, "plan"))
+        self.assertEqual(self.tasks(), {w1: "accepted"})
+        self.assertEqual(self.central("project", "a.txt"), "a")
+
 
 if __name__ == "__main__":
     unittest.main()
