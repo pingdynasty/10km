@@ -265,6 +265,13 @@ class TestDispatch(LoopCase):
         dispatch.run_pass(self.reload(CURATOR_TIMEOUT="-1", KILL_GRACE="2"))
         self.assertEqual(self.sessions("curator")[0]["status"], "expired")
         self.assertTrue(testenv.wait_for(lambda: exited(pid)))
+        self.assertEqual(self.expiry_reasons(), {cur["name"]: "timed out"})  # R89
+
+    def expiry_reasons(self):
+        """{session: reason} from the action log's `session expired` lines."""
+        with open(self.cfg.action_log) as f:
+            lines = [json.loads(line) for line in f if line.strip()]
+        return {x["name"]: x.get("reason") for x in lines if x["command"] == "session expired"}
 
     def test_dead_agent_is_expired_after_start_grace(self):
         self.start_loop()
@@ -276,6 +283,7 @@ class TestDispatch(LoopCase):
         dispatch.run_pass(self.reload(LOOP_AGENT="true", START_GRACE="0"))
         statuses = sorted(s["status"] for s in self.sessions("curator"))
         self.assertIn("expired", statuses)
+        self.assertEqual(self.expiry_reasons(), {cur["name"]: "not running"})  # R89
 
     def test_session_without_handle_only_times_out(self):
         self.start_loop()

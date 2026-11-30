@@ -385,7 +385,8 @@ class MSM:
             self.log("task claim", task=task["id"], worker=name)
         return to_dict(self.get_row("session", name))
 
-    def session_status(self, name, status):
+    def session_status(self, name, status, reason=None):
+        """done or expired; `reason`, why an expiry happened, goes to the action log (R89)."""
         if status not in ("done", "expired"):
             raise MSMError(EINVAL, "status must be done or expired")
         self.check_caller()
@@ -397,7 +398,8 @@ class MSM:
         t = now()
         self.update_row("session", name, {"status": status, "ended_at": t})
         role = s["role"]
-        self.log(f"session {status}", name=name, role=role, cycle=s["cycle"])
+        self.log(f"session {status}", name=name, role=role, cycle=s["cycle"],
+                 **({"reason": reason} if reason else {}))
         if role == "worker":
             changed = self.db.execute("UPDATE tasks SET status = ?, done_at = ? "
                                       "WHERE session = ? AND status = 'active'",

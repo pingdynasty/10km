@@ -105,7 +105,7 @@ class Pass:
             row = m.one("SELECT status FROM sessions WHERE name = ?", name)
             if row is None or row["status"] != "active":
                 return
-            m.session_status(name, "expired")
+            m.session_status(name, "expired", reason=why)
         log(f"expired {name} ({why})")
 
     # --- usage -------------------------------------------------------------

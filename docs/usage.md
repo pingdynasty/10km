@@ -226,7 +226,9 @@ creates a session or writes to the database.
 temporary directory (kept) with its own `LOOP_ROOT` and `MSM_DB`, and prints the
 exit code, time and log (`--timeout SECONDS`, default 600). `10km gate` waits until
 the gates finish and keeps its logs in `<root>/.10km/evidence/operator/`; such a
-run never counts as a session's gate.
+run never counts as a session's gate. Each finished gate run adds a line to
+`gates.jsonl` in its evidence directory (session, repo, command, exit status, start,
+end and seconds), which the Auditor reads.
 
 ### Over MCP
 
