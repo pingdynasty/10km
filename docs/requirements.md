@@ -25,8 +25,8 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R11** There is one loop repo, and one or more project repos configured at kickoff.
 **R12** The loop repo contains its scripts and prompts, the plan, goals, deliverables, BACKLOG.md, LEARNINGS.md.
 **R13** The database and action log are at a configured path, outside the repos.
-**R14** Configuration is in `config.env` in the loop repo (see Configuration below). **R15** Scripts read it from the central loop worktree.
-**R338** This host's settings are in `host.env` in the loop root, outside the repos. Scripts read it before `config.env`, and what it sets reaches agents, gates and the commands they run. The environment overrides both.
+**R14** Configuration is in `config.env` in the loop repo (see Configuration below), and in the operator's settings of R371. **R15** Scripts read it from the central loop worktree.
+**R338** This host's settings are in `host.env` in the loop root, outside the repos. Scripts read it before `config.env`, and what it sets reaches agents, gates and the commands they run, at its effective value. The operator's settings (R371) override both, and the environment overrides all three. A value exported from `host.env` is marked as such (`LOOP_EXPORTED`), so a child process doesn't take it for the environment's and reads the files again with the same precedence.
 **R16** The operator may provide one or more pre-existing project repos for the loop to work on.
 **R17** If not, a new project repo is created during kickoff.
 **R18** Each session has a directory with git worktrees and scratch files.
@@ -70,6 +70,12 @@ root/central/project-repo2/
 - **R33** Backlog size
 - **R34** Worker and validation gates
 - **R35** Notification action
+- **R374** Budget: `BUDGET_TOTAL`, empty for none (R375). Its unit is chosen from the usage log: credits if any run reported credits, else dollars (`total_cost_usd`), so a loop whose runs report dollars switches to credits at its first run that reports credits. Spend is the sum, over every run in the usage log, of the chosen unit's figure; credits and dollars are never added.
+
+**R370** `10km config get|set|unset|list` reads and changes the loop's settings. A key is a setting's name (`BUDGET_TOTAL`) or its dotted lower-case form (`budget.total`: dots for underscores). `get` prints a setting's effective value and where it comes from: the environment, `config.json`, `host.env`, `config.env`, or not set. `list` does the same for every setting `set` accepts.
+**R371** `set` and `unset` change the operator's settings, `config.json` in the loop's state directory (`<root>/.10km/`), outside the repos, so a change applies, without a merge and whether the loop runs or is stopped, to every `10km` command started after it and every Dispatcher pass, including those a running `run-loop` or `10km mcp` starts. Precedence: the environment, then `config.json`, then `host.env`, then `config.env`. `config.json`'s settings are exported to agents only where they override `host.env`'s (R338); msm reads no settings files.
+**R372** `set` and `unset` are the operator's: with `LOOP_SESSION` set to a session that isn't an active or done operator session (R87), they refuse with exit status 1. `set` accepts the settings `config.env` sets (10km's and the loop's), the per-role time-outs and `BUDGET_TOTAL`, but neither the state paths (`MSM_DB`, `MSM_LOG`, `USAGE_LOG`) nor the agent commands, which belong to `host.env`. It refuses other keys, and a `BUDGET_TOTAL` other than empty or a number above 0, with exit status 1 and a message saying why. `get` and `list` are open to all.
+**R373** `set` and `unset` write `config.json` atomically, under a lock: a temporary file in the same directory, renamed over it, mode 0600. A `config.json` that can't be read or isn't an object of setting names to strings doesn't stop the loop: its settings are ignored, the error is reported as a configuration error, and `set` and `unset` refuse to replace it. Settings in it that `set` doesn't accept are ignored and reported; `unset` removes them.
 
 ## State Machine
 **R36** Loop state is managed through a deterministic script with atomic transactions.
@@ -266,10 +272,12 @@ The script returns exit status:
 **R352** Closing is safe to repeat: a rerun after a crash finishes it and changes nothing already done. Costs and the agent log are recorded while the files still exist; `closed` is set last, after the files are gone.
 **R353** `started_at` is when the session was created; the session time-out counts from it. `ended_at` is when it became done, expired or cancelled; null while active.
 **R354** With `HISTORY_LOGS=on` in the configuration (default `off`), closing keeps the session's `agent.log` in `agent_log`. A log longer than `HISTORY_LOG_MAX` bytes (default 16,384) keeps its last that many bytes, after a first line `...`. A log that can't be read leaves `agent_log` null and doesn't stop the closing.
+**R367** A kiro-cli log (`--output-format stream-json`, one ACP event per line) with a `runFinished` event keeps only the last such line, the run's closing summary: its `finalText` is cut to fit `HISTORY_LOG_MAX` bytes when the line is longer, with `finalTextTruncated` true. When the run's `status` isn't `success`, the summary comes after the log's non-JSON lines (the harness's warnings and errors), the last of them that fit in `HISTORY_LOG_MAX` bytes with it, after a first line `...` when some are left out. A log without one (a run that never finished, e.g. killed or failed to sign in) is kept as R354 says, so its end shows why. Other logs are kept as R354 says.
 **R355** `10km session cancel` stops an operator session's agent and closes the session with status `cancelled`. Only operator sessions are cancelled; `expired` remains a time-out, a stop or a failed start.
 **R356** `msm session remove <name>` deletes a closed session's record; only the operator may, directly or through an operator session. An open session can't be removed.
 **R357** `msm session list` includes closed sessions, without their `agent_log`; its filter selects open ones with `{"closed": false}`. The Dispatcher, the Curator's scripts and the status report act on open sessions only.
 **R358** `10km metrics` reads past sessions from closed sessions; the usage log adds per-run figures.
+**R368** A kiro-cli run's usage line gives its turns as `num_turns`: its `session_info_update` events of kind `turn_end`, or, in a log with none, those of kind `turn_completion`. Its `duration_ms` and `credits` count each turn once (kiro-cli 3 reports a turn both in `turn_completion` and in `metadata`; `turn_completion` is used); its `credits` are kiro's last session total (`session_usage`) when the log has one. Like every usage figure they come from the last 1 MiB of the log, so a longer run's turns and time may be undercounted.
 **R359** A database created by an older 10km (an older `user_version`) is refused by every command, with a message giving its version and saying to use the 10km it was created with. There is no migration.
 **R360** An operator session's `kind` says how its agent is launched: `one_shot` (`10km session start --detach`) or `interactive` (`--terminal`); null for one started in a shell or without an agent, and for other roles. It is given to `session create` and never changes.
 
@@ -313,6 +321,13 @@ Notes:
 - **R173** call `loop resume`
 
 **R313** `msm loop resume` refuses with EPERM while a blocking escalation assigned to the operator is open; an answered one doesn't count.
+
+### Budget
+**R375** Each Dispatcher pass, after recording usage, checks the budget when one is set (R374), whether or not the loop is stopped. When spend has reached it, the Dispatcher stops the loop (`loop stop`, with a reason naming the budget; a loop already stopped keeps its reason, with the budget added to it), and creates a blocking escalation to the operator, titled `Budget reached: <spent> of <total> <unit> spent`, unless one is open or the loop's current stop already names the budget (its escalation was raised with that stop, so answering or resolving it before raising the budget brings no new one). It notifies the operator (critical) once for each such escalation. Only escalations without an `assigner_session` (the Dispatcher's) count as the budget's. The check never stops a pass: if it fails, the Dispatcher logs it, notifies once (critical) and launches as usual.
+**R376** When spend has reached 90% of the budget but not the budget, the Dispatcher creates a high escalation to the operator, `Budget nearly reached: <spent> of <total> <unit> spent (<n>%)`, once for each budget total, whatever becomes of it: raising the total allows a new one at its own 90%. It doesn't notify.
+**R377** The operator answers a reached budget by raising or removing it (`10km config set budget.total <amount>`, `10km config unset budget.total`), answering or resolving the escalation, in either order, and resuming the loop, which R313 refuses while the escalation is open. If spend still reaches the budget after the resume, the next pass stops the loop again, with a new escalation. Stopping the loop doesn't stop running agents, whose usage counts once they exit, so spend can pass the budget.
+**R378** A `BUDGET_TOTAL` that isn't a number above 0 is not checked: the Dispatcher notifies the operator (critical) once, until the budget is valid or unset again, and the status report says so.
+**R379** The status report shows a budget line when a budget is set: spent, total, unit and the percentage spent, and, when credits are counted while some runs reported dollars, that the dollars are not counted.
 
 ### Start, Pause, Resume, Stop
 **R331** `10km start` starts `run-loop`, which runs a Dispatcher pass every configured interval, in the background unless one is running, and resumes the loop if it is stopped, or starts it (`loop start`) if it has never started.

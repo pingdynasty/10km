@@ -129,13 +129,14 @@ def run_gate(cfg, session, repo, command, wait, evidence=None, scratch=None):
             with open(log, "ab") as f:
                 f.write(f"$ {command}\n# repo {repo}, tree {tree}\n".encode())
                 f.flush()
+                t0 = time.time()  # before it starts: a quick run's status may be written at once
                 child = subprocess.Popen(["bash", "-c", recording(command, rc_path)], cwd=cwd,
                                          stdout=f, stderr=f, stdin=subprocess.DEVNULL,
                                          start_new_session=True,
                                          env=dict(os.environ, SCRATCH_DIR=scratch))
             run = {"log": log, "rc": rc_path, "command": command, "repo": repo,
                    "pgid": child.pid, "started": process._ps(child.pid, "lstart"),
-                   "t0": time.time(), "session": session["name"]}
+                   "t0": t0, "session": session["name"]}
             _save(running_path, run)
     if not _wait(run, child, wait):
         return "running", run["log"]
@@ -166,7 +167,8 @@ def _time_run(evidence, run):
                 "command": run.get("command"), "rc": rc, "killed": killed,
                 "started_at": _iso(t0) if t0 else None,
                 "ended_at": None if killed else _iso(t1),
-                "secs": round(t1 - t0, 1) if t0 and not killed else None, "log": run.get("log")}
+                "secs": max(0.0, round(t1 - t0, 1)) if t0 and not killed else None,  # mtime granularity
+                "log": run.get("log")}
         with open(os.path.join(evidence, "gates.jsonl"), "a") as f:
             f.write(json.dumps(line) + "\n")
     except (OSError, TypeError, ValueError):

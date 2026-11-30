@@ -5,7 +5,7 @@ harness, harness_session_id and the FIGURES the harness reports (omitted, not
 zero, when it doesn't). The figures come from the end of agent.log, read by the
 harness's parser (PARSERS, by harness_name): Claude Code's JSON result with
 `--output-format json`, or kiro-cli's events with `--output-format stream-json`
-(credits and time, no tokens). Other harnesses get the Claude parser. A session
+(credits, time and turns, no tokens). Other harnesses get the Claude parser. A session
 is recorded once. An operator session's kind is on its session record (R360).
 """
 import json
@@ -84,45 +84,65 @@ def _credits(items, key):
 
 
 def _kiro_event(kind, data):
-    """(turn ms, turn credits, session credits) of a kiro-cli event."""
+    """(turn ms, turn credits, session credits, kiro kind) of a kiro-cli event."""
     if kind == "metadata":  # engine v2, at the end of each turn
-        return data.get("turnDurationMs"), _credits(data.get("meteringUsage"), "value"), None
+        return data.get("turnDurationMs"), _credits(data.get("meteringUsage"), "value"), None, None
     kiro = data.get("update")
     for key in ("_meta", "kiro"):
         kiro = kiro.get(key) if isinstance(kiro, dict) else None
     if not isinstance(kiro, dict):
-        return None, None, None
-    if kiro.get("kind") == "turn_completion":  # engine v3
-        return kiro.get("elapsedTime"), _credits(kiro.get("promptTurnSummaries"), "usage"), None
-    if kiro.get("kind") == "session_usage":
-        return None, None, _credits(kiro.get("credits"), "usage")
-    return None, None, None
+        return None, None, None, None
+    kiro_kind = kiro.get("kind")
+    if kiro_kind == "turn_completion":  # engine v3
+        return (kiro.get("elapsedTime"), _credits(kiro.get("promptTurnSummaries"), "usage"),
+                None, kiro_kind)
+    if kiro_kind == "session_usage":
+        return None, None, _credits(kiro.get("credits"), "usage"), kiro_kind
+    return None, None, None, kiro_kind if isinstance(kiro_kind, str) else None
 
 
-def parse_kiro(text):
-    """The figures in kiro-cli's `--output-format stream-json` events, or {}: turn
-    times and credits summed, v3's last session credit total preferred. kiro-cli
-    reports no tokens."""
-    out, ms, credits, session_credits = {}, [], [], None
+def kiro_figures(text):
+    """`parse_kiro`'s figures, and whether its credits are kiro's own session
+    total (v3's `session_usage`) rather than a sum of the turns read."""
+    out, session_credits = {}, None
+    sources = {"metadata": ([], []), "turn_completion": ([], [])}  # (ms, credits) of turns
+    kinds = {"turn_end": 0, "turn_completion": 0}
     for event in _objects(text.splitlines()):
         data = event.get("data")
         if not isinstance(data, dict):
             continue
         if isinstance(data.get("sessionId"), str):
             out["harness_session_id"] = data["sessionId"]
-        turn_ms, turn_credits, total = _kiro_event(event.get("type"), data)
+        turn_ms, turn_credits, total, kind = _kiro_event(event.get("type"), data)
+        ms, credits = sources["metadata" if event.get("type") == "metadata" else "turn_completion"]
         if is_number(turn_ms):
             ms.append(turn_ms)
         if turn_credits is not None:
             credits.append(turn_credits)
         if total is not None:
             session_credits = total
+        if kind in kinds:
+            kinds[kind] += 1
+    # kiro-cli 3 reports each turn twice, in turn_completion and in metadata: one source only
+    ms, credits = sources["turn_completion" if kinds["turn_completion"] else "metadata"]
     if ms and is_number(sum(ms)):
         out["duration_ms"] = sum(ms)
     total = session_credits if session_credits is not None else sum(credits) if credits else None
     if is_number(total):
         out["credits"] = total
-    return out
+    count = kinds["turn_end"] or kinds["turn_completion"]  # R368
+    if count:
+        out["num_turns"] = count
+    return out, session_credits is not None and "credits" in out
+
+
+def parse_kiro(text):
+    """The figures in kiro-cli's `--output-format stream-json` events, or {}: turn
+    times and credits summed (v3's turn_completion events, else v2's metadata), v3's
+    last session credit total preferred, and the turns: v3's `turn_end` events, or
+    its `turn_completion` events when there are none (R368). kiro-cli reports no
+    tokens."""
+    return kiro_figures(text)[0]
 
 
 PARSERS = {"kiro-cli": parse_kiro}

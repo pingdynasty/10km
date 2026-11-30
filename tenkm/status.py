@@ -1,7 +1,7 @@
 """tenkm.status: a plain-text status report from the database and git (R10)."""
 import os
 
-from . import control, dispatch, gitutil, msm, runloop, timefmt
+from . import budget, control, dispatch, gitutil, msm, runloop, timefmt
 from .metrics import table
 
 
@@ -103,6 +103,9 @@ def report(cfg, now=None, tz=None):
 
     lines = [f"{cfg.project_name} loop, {timefmt.stamp(now, tz)}", _loop_line(loop),
              _dispatcher_line(cfg, loop, now, tz)]
+    spend = budget.line(budget.state(cfg))  # R379
+    if spend:
+        lines.append(spend)
     if cycle:
         lines.append(f"\nCycle {cycle['id']} ({cycle['status']}, planned "
                      f"{when(cycle.get('planned_at'))}):")

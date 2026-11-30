@@ -85,7 +85,10 @@ def check_config(cfg):
         config = (not error, "config.env", f"{path}: {error}" if error else path)
     host = cfg.get("LOOP_HOST_ENV_PATH", "")
     host_env = (True, "host.env", host if os.path.exists(host) else f"{host}: none")
-    return [(os.path.isdir(cfg.root), "loop root", cfg.root), host_env, config]
+    store, error = cfg.store_path, cfg.get("TENKM_STORE_ERROR")  # R373
+    stored = (not error, "config.json",
+              error or (store if os.path.exists(store) else f"{store}: none"))
+    return [(os.path.isdir(cfg.root), "loop root", cfg.root), host_env, config, stored]
 
 
 def check_repo(cfg, repo):

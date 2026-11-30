@@ -94,7 +94,21 @@ class UsageTest(unittest.TestCase):
         """R26 R267: engine v3."""
         self.assertEqual(usage.parse_kiro(fixture("kiro-v3-stream.jsonl")), {
             "harness_session_id": "sess_dbbb97e6-50d7-437d-85e6-46e591cdb838",
-            "duration_ms": 4986, "credits": 0.4030556404311775})
+            "duration_ms": 4986, "credits": 0.4030556404311775, "num_turns": 1})
+
+    def test_parse_kiro_acp_run_counts_turns(self):
+        """R368: a kiro-cli 3 run of two turns: two turn_end events, each turn's time and
+        credits counted once though both turn_completion and metadata report them."""
+        self.assertEqual(usage.parse_kiro(fixture("kiro-acp-run.jsonl")), {
+            "harness_session_id": "sess_alpha", "duration_ms": 3000, "credits": 3.75,
+            "num_turns": 2})
+
+    def test_parse_kiro_turns_without_turn_end(self):
+        """R368: no turn_end events: the turns are the turn_completion events."""
+        text = "\n".join(line for line in fixture("kiro-acp-run.jsonl").splitlines()
+                         if '"turn_end"' not in line)
+        self.assertEqual(usage.parse_kiro(text)["num_turns"], 2)
+        self.assertNotIn("num_turns", usage.parse_kiro(fixture("kiro-v2-stream.jsonl")))
 
     def test_parse_kiro_sums_turns(self):
         turn = {"type": "metadata", "data": {"sessionId": "s", "turnDurationMs": 1000,

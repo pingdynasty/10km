@@ -39,7 +39,7 @@ Settings are in `config.env` in the central loop worktree, sourced as shell. Rep
 their settings (branch, author, remotes) are not: they are the git repos in `central/`,
 configured with `git config`. An environment variable of the same name overrides a
 setting. Change them in a session's loop worktree: they take effect once a Curator has
-merged them into main. The ones operators usually set:
+merged them into main; or at once with `10km config set` (below). The ones operators usually set:
 
 | Setting | Meaning |
 |---|---|
@@ -57,7 +57,41 @@ Settings for this host, rather than for the loop (agent commands, tool locations
 
 [tenkm/presets.py](../tenkm/presets.py) has commands for Claude Code, kiro-cli, codex, pi and Hermes. There is no default: with no command set, launches fail and `10km doctor` says so. Usage figures (`10km metrics`) come only from harnesses that print them: Claude Code with `--output-format json`, kiro-cli with `--output-format stream-json`.
 
-Also in `config.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `GATE_WAIT` (how long `gate` waits before exiting 3; keep it under the agent's tool-call limit), `LAUNCHER`, `PROJECT_NAME`, `MSM_DB`, `MSM_LOG`, `USAGE_LOG`, `HISTORY_LOGS` and `HISTORY_LOG_MAX`. Each is described in the file.
+### Changing settings at once: `10km config`
+
+`10km config` reads and changes settings without a session or a merge: it keeps your settings in `<root>/.10km/config.json`, outside the repos, so a change applies to the next command and Dispatcher pass, whether the loop runs or is stopped.
+
+```sh
+10km config get budget.total        # the effective value and where it comes from
+10km config set budget.total 120    # write it to .10km/config.json
+10km config unset budget.total      # remove it from config.json
+10km config list                    # every setting `set` accepts, as `get` shows it
+```
+
+A key is a setting's name (`BUDGET_TOTAL`) or its dotted lower-case form (`budget.total`, dots for underscores). Precedence, highest first: the environment, `config.json`, `host.env`, `config.env`. `set` accepts the settings `config.env` sets, the per-role time-outs and `BUDGET_TOTAL`; it refuses the state paths (`MSM_DB`, `MSM_LOG`, `USAGE_LOG`), the agent commands (they go in `host.env`) and unknown keys. `get` and `list` show each value with its source: `environment`, `config.json`, `host.env` or `config.env`, with the file's path. Writes are atomic (a temporary file renamed over `config.json`), and the file is mode 0600: it is yours, and may hold `NOTIFY_CMD`'s webhook. Every `10km` command and Dispatcher pass started after a change reads it, including those a running `run-loop` or `10km mcp` starts; `msm` reads no settings files. `config.json`'s settings are exported to agents' environment only where they override one `host.env` sets (what `host.env` sets is exported at its effective value, and marked in `LOOP_EXPORTED` so that child processes read the files again rather than take it for the environment's). `set` and `unset` are yours: from an agent's session (`LOOP_SESSION` naming a non-operator session) they are refused; `get` and `list` work for anyone. Settings in `config.json` that `set` wouldn't accept (put there by hand) are ignored and reported; `unset` removes them. A `config.json` that can't be read is ignored and reported (`10km doctor`, the Dispatcher's log), and `set` refuses to replace it until you fix or remove it.
+
+### Budget
+
+`BUDGET_TOTAL` caps what the loop spends; empty (the default) is no budget. Its unit is chosen from the usage log (`usage.jsonl`): credits if any run reported credits (kiro-cli), else dollars (Claude Code's `total_cost_usd`). The two are never added: in a loop with both, only credits count, so a loop whose runs reported dollars switches to credits at its first run that reports credits, and `10km status` then says that dollars are not counted. Spend is the total over every run in the usage log, the operator's included; a run counts once its agent has exited and its usage is recorded. Stopping the loop doesn't stop running agents (use `10km pause --now` for that), so the loop can go past the budget by what they spend.
+
+Each Dispatcher pass checks it:
+
+- At 90% of the budget, it raises a high escalation to you, `ESCn: Budget nearly reached: 108 of 120 credits spent (90%)`, once for each budget total: resolving it doesn't bring it back, and raising the total allows one at the new total's 90%.
+- At the budget, it stops the loop (reason `budget reached: ...`; a loop already stopped keeps its reason, with the budget added), raises a blocking escalation to you, `ESCn: Budget reached: 123.4 of 120 credits spent`, unless one is open or one was raised with the current stop, and notifies you (critical) once for it.
+
+Only escalations the Dispatcher raised (no `assigner_session`) count. If the check itself fails, the pass goes on and the Dispatcher notifies you once.
+
+To go on, raise or remove the budget, resolve the escalation and resume:
+
+```sh
+10km config set budget.total 200    # or: 10km config unset budget.total
+msm issue update <id> '{"status": "resolved", "resolution": "Budget raised to 200"}'
+10km resume
+```
+
+Raising the budget and resolving the escalation can come in either order. `10km resume` is refused while the escalation is open. If the budget is still reached when you resume, the next pass stops the loop again, with a new escalation. A `BUDGET_TOTAL` that isn't a number above 0 isn't checked: the Dispatcher notifies you once, and `10km status` says so. `10km status` shows the budget when one is set: `Budget: 108 of 120 credits spent (90%)`.
+
+Also in `config.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `GATE_WAIT` (how long `gate` waits before exiting 3; keep it under the agent's tool-call limit), `LAUNCHER`, `PROJECT_NAME`, `MSM_DB`, `MSM_LOG`, `USAGE_LOG`, `HISTORY_LOGS`, `HISTORY_LOG_MAX` and `BUDGET_TOTAL`. Each is described in the file.
 
 ## Interacting with a loop
 
@@ -66,7 +100,7 @@ There are two ways to act on a running loop: change its state directly with `msm
 Run the commands from your own shell, with `LOOP_ROOT` and `PATH` set as in [Run it on a host](../README.md#run-it-on-a-host); in the container both are set already. Unset `LOOP_SESSION`: msm treats a set `LOOP_SESSION` as an agent's session.
 
 ```sh
-10km status               # phase, cycle, Dispatcher, tasks, sessions, issues, audits, repos
+10km status               # phase, cycle, Dispatcher, budget, tasks, sessions, issues, audits, repos
 ```
 
 For example:
@@ -98,7 +132,7 @@ loop        main    47b55b0  0s ago   Kickoff: goals, plan and settings
 10km        main    e6075ca  54m ago  Metrics: skip trailer values with control characters
 ```
 
-Times are local (`TZ`, else the system zone), with the zone in the first line.
+Times are local (`TZ`, else the system zone), with the zone in the first line. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)).
 
 Agents raise escalations as issues for the Planner, Curator, Auditor or you. The loop notifies you only of blocking escalations and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
 
@@ -300,7 +334,7 @@ context, and clients may pass larger limits):
 | `sessions.get` | `name` | one session: its record, usage and task; for an operator session, its `kind` (`one_shot`, `interactive`, or null without a detached agent), `exit_code` (the agent's last exit code; null while it runs, before it has run, or when unknown), `cancelled` (true after `session cancel`, with `cancelled_at`, `user` and `branches`: each repo's kept branch and its last commit) and, once closed, `commits`: those on each main branch whose `Loop-Session:` trailer names it |
 | `sessions.search` | `role?, cycle?, status?, closed?, from?, to?, q?, offset=0, limit=20` | sessions, open and closed, newest first, with their times, costs and usage (runs, agent time, turns, tokens), and `totals` of cost and credits |
 | `sessions.worktrees` | `name, max_commits=50, max_files=200` | per repo, the session's worktree: path, branch, main branch and commit, commits not on main (`ahead`, `behind`), uncommitted files (`git status --porcelain`) and a diffstat since the merge base |
-| `sessions.log` | `name, tail_bytes=65536` | the end of its agent.log, as events |
+| `sessions.log` | `name, tail_bytes=65536` | the end of its agent.log, as events (a kiro-cli run: only its closing summary, with its credits) |
 | `sessions.terminal_read` | `name, offset=0, max_bytes=8192` | `{data, offset, alive, code}`: an interactive session's terminal.log from `offset`, base64, exactly the bytes after it (at most `max_bytes`, up to 1 MB); `offset` to read from next; whether the agent runs; its exit code once it has exited |
 | `sessions.timeline` | `from?, to?, limit=500` | session spans (epoch seconds) |
 | `metrics.buckets` | `by=cycle\|hour\|day\|month, from?, to?` | task outcomes, cost and credits per bucket |
@@ -380,11 +414,11 @@ reads are there: `sessions.get`, `sessions.worktrees`, `sessions.log` and
 
 `10km metrics [--cycle N] [--json]` lists every session the loop still knows of, by cycle and role: its task and outcome, start and duration, commits on main (by `Loop-Session:` trailer) and harness usage (agent time, turns, tokens, cost or credits); then totals per cycle and role. Sessions are closed once curated, not deleted: each keeps its row, with its start and end times and its cost and credits, as the loop's history. The Worker's task, the action log and usage records add outcomes and per-run figures. `--json` gives the same data for agents.
 
-Each session directory holds the agent's `agent.log` and its `prompt.txt` until the session is closed; with `HISTORY_LOGS=on` in `config.env`, closing keeps `agent.log` in the session's record (its last `HISTORY_LOG_MAX` bytes, default 16,384, after a `...` line when cut), for `sessions.log`. `msm session remove <name>` deletes a closed session's record (the operator only). Usage outlives it in `usage.jsonl` next to the database (`USAGE_LOG`): one JSON line per agent run, with its session, role, cycle and harness, and the figures its harness reports: Claude Code with `--output-format json` (as in the default `LOOP_AGENT`), kiro-cli with `--output-format stream-json` (credits and time).
+Each session directory holds the agent's `agent.log` and its `prompt.txt` until the session is closed; with `HISTORY_LOGS=on` in `config.env`, closing keeps `agent.log` in the session's record (its last `HISTORY_LOG_MAX` bytes, default 16,384, after a `...` line when cut), for `sessions.log`; a kiro-cli log keeps only its closing summary (the `runFinished` event, its text cut to fit), after the log's non-JSON lines (warnings and errors) when the run didn't succeed, or its end as above if the run never finished. A closed kiro session's summary in `sessions.log` has no credits, time or turns; its credits are on its record. `msm session remove <name>` deletes a closed session's record (the operator only). Usage outlives it in `usage.jsonl` next to the database (`USAGE_LOG`): one JSON line per agent run, with its session, role, cycle and harness, and the figures its harness reports: Claude Code with `--output-format json` (as in the default `LOOP_AGENT`), kiro-cli with `--output-format stream-json` (credits, time, and turns counted from its `turn_end` events). The figures are read from the last 1 MiB of `agent.log`: kiro-cli 3's credits are its own session total, but a run whose log is longer may have its turns and time (and kiro-cli 2's credits) undercounted.
 
 ## Recovering from a stop
 
-The Curator stops the loop when there is an open blocking operator escalation: a decision only you can make (reason `blocked`), the project is done (`done`), or the loop has been idle for `IDLE_CYCLE_LIMIT` empty cycles (`idle`). A stopped loop launches nothing, but its state and worktrees stay as they were. Inspect it:
+The Curator stops the loop when there is an open blocking operator escalation: a decision only you can make (reason `blocked`), the project is done (`done`), or the loop has been idle for `IDLE_CYCLE_LIMIT` empty cycles (`idle`). The Dispatcher stops it when it reaches its budget (`budget reached: ...`; see [Budget](#budget)). A stopped loop launches nothing, but its state and worktrees stay as they were. Inspect it:
 
 ```sh
 10km status

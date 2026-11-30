@@ -537,6 +537,17 @@ class TestSessionSearch(SessionsBase):
         self.assertEqual([e['t'] for e in tail['events']], ['plain end'])   # cut at a line start
         self.assertEqual(self.call(self.data, 'sessions.log', name=sessionfixtures.REMOVED)['exists'], False)
 
+    def test_a_closed_kiro_sessions_kept_summary(self):  # M51 R367
+        with open(os.path.join(TESTS, 'fixtures', 'kiro-acp-run.jsonl')) as f:
+            log = f.read().splitlines()[-1] + '\n'
+        con = sqlite3.connect(os.path.join(self.root, '.10km', 'loop.db'))
+        con.execute('update sessions set agent_log = ? where name = ?', (log, sessionfixtures.CANCELLED))
+        con.commit()
+        con.close()
+        out = self.call(self.data, 'sessions.log', name=sessionfixtures.CANCELLED)
+        self.assertEqual(out['events'], [{'k': 'result', 't': 'I merged cycle 5.\n\n**Test server:** up.',
+                                          'cost': None, 'ms': None, 'turns': None, 'credits': None}])
+
     def test_an_older_database_is_refused(self):  # R359 M44
         con = sqlite3.connect(os.path.join(self.root, '.10km', 'loop.db'))
         con.execute('pragma user_version = 2')
@@ -1144,8 +1155,31 @@ class TestDataRules(Base):
         self.assertLess(len(tail['events']), len(out['events']))
         self.assertEqual(self.call(data, 'sessions.log', name='../etc'), {'exists': False, 'events': []})
 
+    def test_kiro_acp_log_shows_only_its_summary(self):
+        """M75 M51: a kiro-cli ACP log: its non-JSON lines, then one result, its closing
+        summary with the run's credits, time and turns (R368); every other event skipped.
+        A tail without the whole run gives only kiro's session credit total."""
+        root, data = self.loop('fresh')
+        d = os.path.join(root, 'k1')
+        os.makedirs(d)
+        shutil.copy(os.path.join(TESTS, 'fixtures', 'kiro-acp-run.jsonl'), os.path.join(d, 'agent.log'))
+        out = self.call(data, 'sessions.log', name='k1')
+        self.assertEqual(validate(out, loopdata.OUT['sessions.log']), [])
+        self.assertEqual(out['events'], [
+            {'k': 'text', 't': 'Cannot open directory /usr/local/ssl/certs to load OpenSSL certificates.'},
+            {'k': 'result', 't': 'I merged cycle 5.\n\n**Test server:** up.', 'cost': None,
+             'ms': 3000, 'turns': 2, 'credits': 3.75}])
+        with open(os.path.join(d, 'agent.log'), 'rb') as f:
+            lines = f.read().splitlines(keepends=True)
+        tail = self.call(data, 'sessions.log', name='k1', tail_bytes=len(b''.join(lines[-3:])) + 1)
+        self.assertTrue(tail['truncated'])
+        self.assertEqual(tail['events'], [{'k': 'result', 't': 'I merged cycle 5.\n\n**Test server:** up.',
+                                           'cost': None, 'ms': None, 'turns': None, 'credits': 3.75}])
+        tail = self.call(data, 'sessions.log', name='k1', tail_bytes=len(lines[-1]) + 1)
+        self.assertEqual(tail['events'][0]['credits'], None)    # no session total in the part read
+
     def test_kiro_fixture_logs(self):
-        """M75: the Kiro stream fixtures in tests/fixtures/ parse without error, as text lines."""
+        """M75: the Kiro stream fixtures in tests/fixtures/ parse without error."""
         root, data = self.loop('fresh')
         for n in ('kiro-v2-stream.jsonl', 'kiro-v3-stream.jsonl'):
             d = os.path.join(root, n.split('.')[0])

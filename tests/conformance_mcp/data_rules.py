@@ -13,7 +13,8 @@ MAP = {
             "tests/test_terminal.py:TestTerminalTools.test_a_done_session_s_agent_is_alive_until_it_exits"],
     "M73": [D + "test_imported_cycles", G + "test_to_mtv01_checks_imported", G + "test_every_golden_file"],
     "M74": D + "test_local_days_utc_hours",
-    "M75": [D + "test_agent_log_formats", D + "test_kiro_fixture_logs"],
+    "M75": [D + "test_agent_log_formats", D + "test_kiro_fixture_logs",
+            D + "test_kiro_acp_log_shows_only_its_summary"],
     "M76": D + "test_never_run_loop",
 }
 PENDING = set()

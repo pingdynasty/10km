@@ -22,6 +22,7 @@ from datetime import datetime
 
 from .mcptools import ToolError
 from .mcpwrite import run_script
+from .usage import kiro_figures
 
 ISSUE_SHORT = ('id, type, title, assigner_session, assigner_role, assignee_role, severity, status, '
                'created_at, answered_at, resolved_at')
@@ -893,7 +894,22 @@ class LoopData:
             elif typ == 'result' or 'result' in j and 'session_id' in j:
                 out.append({'k': 'result', 't': str(j.get('result') or '')[:8000],
                             'cost': j.get('total_cost_usd'), 'ms': j.get('duration_ms'), 'turns': j.get('num_turns')})
+            elif typ == 'runFinished' and isinstance(j.get('data'), dict):
+                out.append(self._kiro_result(j['data'], raw, size > tail))
         return {'exists': True, 'events': out, 'truncated': size > tail}
+
+    @staticmethod
+    def _kiro_result(data, raw, truncated):
+        """M75: a kiro-cli run's closing summary as a result event: its finalText, and
+        the run's credits, time and turns as its usage line gives them (R368), from
+        the part of the log read; when that is only the log's end, only kiro's own
+        session credit total, null if it isn't there."""
+        figures, session_total = kiro_figures(raw)
+        if truncated:
+            figures = {'credits': figures['credits']} if session_total else {}
+        return {'k': 'result', 't': str(data.get('finalText') or '')[:8000], 'cost': None,
+                'ms': figures.get('duration_ms'), 'turns': figures.get('num_turns'),
+                'credits': figures.get('credits')}
 
     def run_10km(self, args):
         """`10km <args>` for this loop through the write tools' runner (its own process
@@ -1016,7 +1032,8 @@ OUT = {
         'commits_truncated', 'behind', 'files', 'files_total', 'files_truncated', 'diffstat')))},
         ('name', 'working_directory', 'repos')),
     'sessions.log': _obj({'exists': B, 'truncated': B, 'events': _arr(_obj(
-        {'k': _t('string'), 't': S, 'cost': ANY, 'ms': ANY, 'turns': ANY}, ('k', 't')))}, ('exists', 'events')),
+        {'k': _t('string'), 't': S, 'cost': ANY, 'ms': ANY, 'turns': ANY, 'credits': ANY},
+        ('k', 't')))}, ('exists', 'events')),
     'sessions.terminal_read': _obj({'data': S, 'offset': I, 'alive': B0, 'code': I0},
                                    ('data', 'offset', 'alive', 'code')),
     'sessions.timeline': _obj({'from': N, 'to': N, 'start': N, 'total': I, 'rows': _arr(_obj(
@@ -1117,8 +1134,8 @@ DESCRIPTIONS = {
                           'max_files, default 200) and a diffstat of the committed changes since the merge '
                           'base. Read-only.',
     'sessions.log': "The end of a session's agent.log, parsed into events (text, say, tool, result); once "
-                    'closed, the log its record kept (HISTORY_LOGS=on), if any. Default tail_bytes=65536 '
-                    '(max 2000000).',
+                    'closed, the log its record kept (HISTORY_LOGS=on), if any. A kiro-cli run shows only its '
+                    'closing summary, a result with its credits. Default tail_bytes=65536 (max 2000000).',
     'sessions.terminal_read': "An interactive operator session's terminal output (terminal.log, raw bytes as "
                               'the agent wrote them): at most max_bytes (default 8192, max 1048576) from '
                               'offset (default 0), base64 in data, exactly the bytes after offset; offset: '

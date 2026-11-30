@@ -1,4 +1,5 @@
 """tenkm.sessions: create (R114-R135) and close sessions (H1-H6)."""
+import json
 import os
 import shutil
 import sys
@@ -159,19 +160,86 @@ def _stop_running(cfg, name, handle):
 
 def kept_log(cfg, session):
     """H5: the session's agent.log for its record when HISTORY_LOGS=on, else None: at
-    most HISTORY_LOG_MAX bytes, its end, after a first line `...` when cut. None
-    when it can't be read; that never stops the closing."""
+    most HISTORY_LOG_MAX bytes, its end, after a first line `...` when cut. A kiro-cli
+    log with a `runFinished` event keeps only that line, its closing summary, after
+    the log's non-JSON lines when the run's status isn't `success` (R367).
+    None when it can't be read; that never stops the closing."""
     if (cfg.get("HISTORY_LOGS") or "off").strip().lower() != "on":
         return None
     limit = max(0, cfg.int("HISTORY_LOG_MAX", 16384))
     directory = session["working_directory"] or os.path.join(cfg.root, session["name"])
+    window = max(limit, usage.TAIL_BYTES)
     try:
         with open(os.path.join(directory, "agent.log"), "rb") as f:
             f.seek(0, os.SEEK_END)
             size = f.tell()
-            f.seek(max(0, size - limit))
-            data = f.read(limit)
+            f.seek(max(0, size - window))
+            data = f.read(window)
     except OSError:
         return None
     text = data.decode("utf-8", "replace")
+    if size > window:
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+    summary = kiro_summary(text, limit)
+    if summary is not None:
+        if json.loads(summary)["data"].get("status") == "success":
+            return summary
+        return _with_text_lines(text, summary, limit)
+    text = data[-limit:].decode("utf-8", "replace") if limit else ""
     return "...\n" + text if size > limit else text
+
+
+def _with_text_lines(text, summary, limit):
+    """R367: a failed kiro-cli run's summary after the log's non-JSON lines (its
+    stderr: warnings, errors), the last that fit in `limit` bytes with it, after a
+    first line `...` when some are left out."""
+    lines = []
+    for line in text.splitlines():
+        try:
+            json.loads(line)
+        except ValueError:
+            if line.strip():
+                lines.append(line + "\n")
+    room, kept = limit - len(summary.encode("utf-8")), []
+    if len(lines) and room < sum(len(x.encode("utf-8")) for x in lines):
+        room -= len("...\n")  # the marker that some are left out fits too
+    for line in reversed(lines):
+        size = len(line.encode("utf-8"))
+        if size > room:
+            continue  # an over-long line doesn't stop earlier ones being kept
+        room -= size
+        kept.append(line)
+    cut = "...\n" if len(kept) < len(lines) else ""
+    return cut + "".join(reversed(kept)) + summary
+
+
+def kiro_summary(text, limit):
+    """R367: the last kiro-cli `runFinished` line of a log's text, at most `limit`
+    bytes (its `finalText` cut to fit, `finalTextTruncated` then true), or None when
+    there is none or even an empty `finalText` wouldn't fit."""
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if not line.startswith("{") or '"runFinished"' not in line:
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not (isinstance(event, dict) and event.get("type") == "runFinished"
+                and isinstance(event.get("data"), dict)):
+            continue
+        if len(line.encode("utf-8")) + 1 <= limit:
+            return line + "\n"
+        final = event["data"].get("finalText")
+        final = final if isinstance(final, str) else ""
+        event["data"]["finalTextTruncated"] = True
+        while True:
+            event["data"]["finalText"] = final
+            out = json.dumps(event, ensure_ascii=False) + "\n"
+            excess = len(out.encode("utf-8")) - limit
+            if excess <= 0:
+                return out
+            if not final:
+                return None
+            final = final[:max(0, len(final) - max(1, excess // 2))]
+    return None
