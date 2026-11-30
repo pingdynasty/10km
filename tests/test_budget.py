@@ -5,6 +5,7 @@ import glob
 import json
 import os
 import stat
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -13,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from test_loop import LoopCase  # noqa: E402
 from test_scripts import ScriptCase  # noqa: E402
-from tenkm import budget, config, configcmd, status  # noqa: E402
+from tenkm import budget, config, configcmd, dispatch, status  # noqa: E402
 
 
 def write_usage(path, *records):
@@ -111,6 +112,30 @@ class TestConfigCommand(ConfigCase):
         self.assertExit(self.config("set", "budget.total"), 1)
         self.assertExit(self.config("set", "budget.total", ""), 0)  # empty: no budget
 
+    def test_only_the_operator_changes_settings(self):  # R372
+        self.loop.start()
+        auditor = self.loop.session("auditor")["name"]
+        for args in (("set", "budget.total", "1000"), ("unset", "budget.total")):
+            p = self.loop.run("10km", "config", *args, session=auditor)
+            self.assertExit(p, 1)
+            self.assertIn(f"only the operator changes settings; session {auditor} is a "
+                          "auditor's", p.stderr)
+        p = self.loop.run("10km", "config", "set", "budget.total", "1", session="no-such")
+        self.assertExit(p, 1)
+        self.assertIn("no longer active", p.stderr)
+        self.assertFalse(os.path.exists(self.store))
+        p = self.loop.run("10km", "config", "get", "budget.total", session=auditor)
+        self.assertExit(p, 0)  # reading is open to all
+        self.assertExit(self.loop.run("10km", "config", "list", session=auditor), 0)
+        operator = self.loop.session("operator", "alice")["name"]
+        p = self.loop.run("10km", "config", "set", "budget.total", "50", session=operator)
+        self.assertExit(p, 0)
+        self.assertEqual(self.stored(), {"BUDGET_TOTAL": "50"})
+        self.loop.msm("session", "expired", auditor)
+        self.loop.msm("session", "expired", operator)
+        p = self.loop.run("10km", "config", "unset", "budget.total", session=operator)
+        self.assertExit(p, 1)  # R87: an expired session changes nothing
+
     def test_file_is_the_operators_and_writes_leave_no_temporary_files(self):  # R373
         self.assertExit(self.config("set", "budget.total", "1"), 0)
         self.assertExit(self.config("set", "max.tasks.per.cycle", "3"), 0)
@@ -145,7 +170,7 @@ class TestStore(LoopCase):
         with open(self.cfg.store_path, "w") as f:
             json.dump(data, f)
 
-    def test_precedence_and_nothing_exported(self):  # R371 R338
+    def test_precedence_and_what_is_exported(self):  # R371 R338
         with open(config.host_env_path(self.root), "w") as f:
             f.write('MAX_TASKS_PER_CYCLE="${MAX_TASKS_PER_CYCLE-4}"\n'
                     'BACKLOG_SIZE="${BACKLOG_SIZE-9}"\n')
@@ -160,12 +185,71 @@ class TestStore(LoopCase):
         self.assertEqual((cfg.source("MAX_TASKS_PER_CYCLE"), cfg.source("BACKLOG_SIZE"),
                           cfg.source("AUDIT_TIME"), cfg.source("NO_SUCH")),
                          ("config.json", "host.env", "config.env", None))
-        self.assertNotIn("MAX_TASKS_PER_CYCLE", os.environ)  # neither config.json's value
-        self.assertNotIn("IDLE_CYCLE_LIMIT", os.environ)  # nor host.env's, which it beats
-        self.assertEqual(os.environ["BACKLOG_SIZE"], "9")  # host.env's are exported
+        # host.env's settings are exported at their effective value, config.json's
+        # where it wins; config.json's others are not exported
+        self.assertEqual(os.environ["MAX_TASKS_PER_CYCLE"], "5")
+        self.assertEqual(os.environ["BACKLOG_SIZE"], "9")
+        self.assertNotIn("IDLE_CYCLE_LIMIT", os.environ)
         cfg = self.reload(MAX_TASKS_PER_CYCLE="7")
         self.assertEqual((cfg.int("MAX_TASKS_PER_CYCLE", 0), cfg.source("MAX_TASKS_PER_CYCLE")),
                          (7, "environment"))
+
+    def test_settings_set_would_refuse_are_ignored_and_reported(self):  # R373
+        self.store({"MSM_DB": "elsewhere.db", "LOOP_AGENT": "evil", "PATH": "/evil",
+                    "PYTHONPATH": "/evil", "BACKLOG_SIZE": "7"})
+        cfg = config.load()
+        self.assertEqual(cfg.int("BACKLOG_SIZE", 0), 7)
+        self.assertEqual(cfg.db, os.path.join(self.root, ".10km", "loop.db"))
+        self.assertNotEqual(cfg.get("LOOP_AGENT"), "evil")
+        self.assertNotEqual(cfg.get("PATH"), "/evil")
+        self.assertNotEqual(cfg.get("PYTHONPATH"), "/evil")
+        self.assertIn("ignored LOOP_AGENT, MSM_DB, PATH, PYTHONPATH", cfg["TENKM_STORE_ERROR"])
+        for name in ("MSM_DB", "LOOP_AGENT", "PATH", "PYTHONPATH"):
+            configcmd.unset(cfg, name)  # unset removes them
+        with open(self.cfg.store_path) as f:
+            self.assertEqual(json.load(f), {"BACKLOG_SIZE": "7"})
+        self.assertNotIn("TENKM_STORE_ERROR", config.load())
+
+    def test_a_child_reads_the_files_again_after_an_export(self):  # R338 R371
+        """A long-running parent (run-loop, 10km mcp) exports host.env's settings;
+        its children must still see a later config.json change, and the parent's
+        environment must carry the effective value for agents and gates."""
+        with open(config.host_env_path(self.root), "w") as f:
+            f.write('BUDGET_TOTAL="${BUDGET_TOTAL-100}"\nHOST_TOOL="${HOST_TOOL-/opt/tool}"\n')
+        for name in ("BUDGET_TOTAL", "HOST_TOOL"):
+            os.environ.pop(name, None)
+        config.load()  # the parent's first load exports host.env's settings
+        self.assertEqual((os.environ["BUDGET_TOTAL"], os.environ["HOST_TOOL"]),
+                         ("100", "/opt/tool"))
+        self.assertIn("BUDGET_TOTAL", json.loads(os.environ[config.EXPORTED]))
+
+        def child(*args, env=None):
+            return subprocess.run([os.path.join(testenv.BIN, "10km"), *args],
+                                  env=dict(os.environ, **(env or {})), capture_output=True,
+                                  text=True, timeout=testenv.DEADLINE)
+        self.assertRegex(child("config", "get", "budget.total").stdout,
+                         r"^BUDGET_TOTAL=100  \(host\.env: ")
+        self.assertEqual(child("config", "set", "budget.total", "200").returncode, 0)
+        p = child("config", "get", "budget.total")  # not "environment": config.json wins
+        self.assertEqual(p.stdout.strip(),
+                         f"BUDGET_TOTAL=200  (config.json: {self.cfg.store_path})")
+        cfg = config.load()  # the parent again, as run-loop each interval
+        self.assertEqual((cfg["BUDGET_TOTAL"], cfg.source("BUDGET_TOTAL")), ("200", "config.json"))
+        self.assertEqual(os.environ["BUDGET_TOTAL"], "200")  # agents get the effective value
+        shell = subprocess.run(["bash", "-c", 'echo "$BUDGET_TOTAL $HOST_TOOL"'],
+                               capture_output=True, text=True)
+        self.assertEqual(shell.stdout.strip(), "200 /opt/tool")
+        p = child("config", "get", "budget.total", env={"BUDGET_TOTAL": "5"})
+        self.assertEqual(p.stdout.strip(), "BUDGET_TOTAL=5  (environment)")  # a caller's own
+        self.assertEqual(child("config", "unset", "budget.total").returncode, 0)
+        config.load()
+        self.assertEqual(os.environ["BUDGET_TOTAL"], "100")  # host.env's again
+        with open(config.host_env_path(self.root), "w") as f:
+            f.write("")
+        config.load()  # host.env no longer sets them: the exports are taken back
+        self.assertNotIn("BUDGET_TOTAL", os.environ)
+        self.assertNotIn("HOST_TOOL", os.environ)
+        self.assertNotIn(config.EXPORTED, os.environ)
 
     def test_a_change_applies_to_the_next_load(self):  # R371
         self.assertIsNone(self.cfg.get("BUDGET_TOTAL") or None)
@@ -213,9 +297,23 @@ class TestSpend(LoopCase):
         write_usage(self.cfg.usage_log, {"credits": 108})
         cfg = self.reload(BUDGET_TOTAL="120")
         self.assertIn("\nBudget: 108 of 120 credits spent (90%)\n", status.report(cfg, now=now))
+        write_usage(self.cfg.usage_log, {"total_cost_usd": 3})
+        self.assertIn("\nBudget: 108 of 120 credits spent (90%) (credits: some runs report "
+                      "credits; dollars are not counted)\n", status.report(cfg, now=now))
         cfg = self.reload(BUDGET_TOTAL="lots")
         self.assertIn("\nBudget: BUDGET_TOTAL 'lots' is not a number above 0 (from environment); "
                       "not checked\n", status.report(cfg, now=now))
+
+
+class TestCheckFailure(LoopCase):
+    def test_a_failed_check_never_stops_the_pass(self):  # R375
+        self.start_loop()
+        p = dispatch.Pass(self.reload(BUDGET_TOTAL="10"))
+        with mock.patch("tenkm.budget._check", side_effect=RuntimeError("disk on fire")):
+            p.run()
+        self.assertEqual(len(self.sessions("curator")), 1)  # launched as usual
+        self.assertEqual([(t, pr, k) for t, _, pr, k in p.notices],
+                         [("Budget check failed", "critical", "budget-check-failed")])
 
 
 class TestBudgetCheck(ConfigCase):
@@ -261,7 +359,7 @@ class TestBudgetCheck(ConfigCase):
         self.assertEqual(self.loop_state(), (0, None))
         self.assertNotIn("Budget", self.status())
 
-    def test_near_the_budget_one_high_escalation_while_unresolved(self):  # R376
+    def test_near_the_budget_one_high_escalation_per_total(self):  # R376
         self.loop.ok("10km", "config", "set", "budget.total", "120")
         self.spend(credits=108)
         self.dispatch()
@@ -272,12 +370,14 @@ class TestBudgetCheck(ConfigCase):
         self.assertEqual((issue["severity"], issue["assigner_session"]), ("high", None))
         self.assertEqual(self.loop_state(), (0, None))  # runs on
         self.assertEqual(self.sent(), [])  # no notification
-        self.loop.msm("issue", "update", issue["id"], '{"status": "answered", "resolution": "ok"}')
-        self.dispatch()
-        self.assertEqual(len(self.escalations("Budget nearly reached")), 1)
         self.loop.msm("issue", "update", issue["id"], '{"status": "resolved"}')
+        self.dispatch()  # resolved without raising: it doesn't come back
+        self.assertEqual(len(self.escalations("Budget nearly reached")), 1)
+        self.loop.ok("10km", "config", "set", "budget.total", "200")
+        self.spend(credits=72)  # 180 of 200
         self.dispatch()
-        self.assertEqual(len(self.escalations("Budget nearly reached", "open")), 1)
+        [new] = self.escalations("Budget nearly reached", "open")
+        self.assertIn("180 of 200 credits spent (90%)", new["title"])
 
     def test_at_the_budget_stop_escalate_and_notify_once(self):  # R375
         self.loop.ok("10km", "config", "set", "budget.total", "120")
@@ -305,7 +405,9 @@ class TestBudgetCheck(ConfigCase):
         self.loop.ok("10km", "config", "set", "budget.total", "1")
         self.spend(total_cost_usd=2)
         self.dispatch()
-        self.assertEqual(self.loop_state(), (1, "for lunch"))
+        self.assertEqual(self.loop_state(), (1, "for lunch; budget reached: $2.00 of $1.00 spent"))
+        self.dispatch()  # named once
+        self.assertEqual(self.loop_state(), (1, "for lunch; budget reached: $2.00 of $1.00 spent"))
         self.assertEqual(len(self.escalations("Budget reached", "open")), 1)
         self.assertExit(self.loop.run("10km", "resume"), 2)  # R313
 
@@ -323,6 +425,43 @@ class TestBudgetCheck(ConfigCase):
         self.assertEqual(self.loop_state(), (0, None))
         self.assertEqual([s["role"] for s in self.loop.active()], ["planner"])
         self.assertIn("Budget: 123.4 of 200 credits spent (61%)", self.status())
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_answering_before_raising_while_stopped_raises_nothing_new(self):  # R377 R375
+        self.loop.ok("10km", "config", "set", "budget.total", "120")
+        self.spend(credits=130)
+        self.dispatch()
+        [issue] = self.escalations("Budget reached")
+        self.loop.msm("issue", "update", issue["id"], '{"status": "resolved", '
+                      '"resolution": "raising it"}')  # before raising the budget
+        self.dispatch()
+        self.dispatch()
+        self.assertEqual(len(self.escalations("Budget reached")), 1)  # no new one
+        self.assertEqual(len(self.sent()), 1)
+        self.loop.ok("10km", "config", "set", "budget.total", "300")
+        self.assertExit(self.loop.run("10km", "resume"), 0)
+        self.dispatch()
+        self.assertEqual(self.loop_state(), (0, None))
+
+    def test_only_the_dispatchers_escalations_count(self):  # R375 R376
+        self.loop.ok("10km", "config", "set", "budget.total", "120")
+        auditor = self.loop.session("auditor")["name"]
+        for title in ("ESC1: Budget reached: 1 of 120 credits spent",
+                      "ESC2: Budget nearly reached: 108 of 120 credits spent (90%)"):
+            self.loop.msm("issue", "create", json.dumps(
+                {"type": "escalation", "title": title, "assignee_role": "operator",
+                 "severity": "high"}), session=auditor)
+        self.spend(credits=110)
+        self.dispatch()
+        near = [i for i in self.escalations("Budget nearly reached")
+                if i["assigner_session"] is None]
+        self.assertEqual(len(near), 1)
+        self.spend(credits=20)
+        self.dispatch()
+        reached = [i for i in self.escalations("Budget reached")
+                   if i["assigner_session"] is None]
+        self.assertEqual([i["severity"] for i in reached], ["blocking"])
+        self.assertEqual(self.loop_state(), (1, "budget reached: 130 of 120 credits spent"))
         self.assertEqual(len(self.sent()), 1)
 
     def test_a_budget_still_reached_stops_the_loop_again(self):  # R377
@@ -364,9 +503,8 @@ class TestBudgetCheck(ConfigCase):
         self.assertEqual(self.sent(), ["critical|Budget not checked"])
         self.assertIn("Budget: BUDGET_TOTAL '12O' is not a number above 0 (from config.json); "
                       "not checked", self.status())
-        self.loop.ok("10km", "config", "set", "budget.total", "1000")
-        self.dispatch()  # fixed: the notice may be sent again next time
-        self.loop.ok("10km", "config", "set", "budget.total", "")
+        self.loop.ok("10km", "config", "unset", "budget.total")
+        self.dispatch()  # no budget: the notice may be sent again next time
         with open(self.store, "w") as f:
             json.dump({"BUDGET_TOTAL": "x"}, f)
         self.dispatch()

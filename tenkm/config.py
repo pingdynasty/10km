@@ -21,8 +21,15 @@ BIN = os.path.join(CODE_ROOT, "bin")
 STATE_PATHS = ("MSM_DB", "MSM_LOG", "USAGE_LOG")  # relative to the loop root
 STORE = "config.json"  # in the state directory: `10km config set` (R371)
 NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
-# Never taken from config.json: they say where the loop and its config are.
-NOT_STORED = ("LOOP_ROOT", "LOOP_CONFIG")
+DEFAULT = re.compile(r'^([A-Z][A-Z0-9_]*)="\$\{\1-', re.M)
+ROLE_TIMEOUTS = ("PLANNER_TIMEOUT", "WORKER_TIMEOUT", "CURATOR_TIMEOUT", "AUDITOR_TIMEOUT")
+HOST_SETTINGS = ("LOOP_AGENT", "PLANNER_AGENT", "WORKER_AGENT", "CURATOR_AGENT",
+                 "AUDITOR_AGENT", "OPERATOR_AGENT")
+# The settings load() exported from host.env: {name: [the value before, the value
+# exported]}, as JSON. A child process reads it to tell them from settings its
+# caller set, so it reads the files again with the same precedence (R338, R371).
+EXPORTED = "LOOP_EXPORTED"
+SHELL_VARS = ("_", "SHLVL", "PWD", "OLDPWD")  # bash's own, not host.env's
 
 
 class Config(dict):
@@ -162,6 +169,72 @@ def read_store(root):
     return out, None
 
 
+def settable(root):
+    """R372: the settings config.json may hold: those config.env sets (this code's
+    and the loop's, as `X="${X-...}"`), the per-role time-outs and BUDGET_TOTAL;
+    not the state paths, nor the host's agent commands."""
+    names = set(ROLE_TIMEOUTS) | {"BUDGET_TOTAL"}
+    for path in (os.path.join(CODE_ROOT, "config.env"),
+                 os.path.join(root, "central", "loop", "config.env")):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                names.update(DEFAULT.findall(f.read()))
+        except OSError:
+            continue
+    return names - set(STATE_PATHS) - set(HOST_SETTINGS)
+
+
+def _exported():
+    """EXPORTED's record, {} if unset or unreadable."""
+    try:
+        marks = json.loads(os.environ.get(EXPORTED) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(marks, dict):
+        return {}
+    return {k: v for k, v in marks.items() if isinstance(v, list) and len(v) == 2}
+
+
+def _caller_env():
+    """os.environ as the caller set it: each setting this process (or a parent)
+    exported from host.env, and still holding that value, put back as it was."""
+    env = dict(os.environ)
+    env.pop(EXPORTED, None)
+    for k, (before, value) in _exported().items():
+        if env.get(k) != value:
+            continue  # changed since: the caller's
+        if before is None:
+            env.pop(k, None)
+        else:
+            env[k] = before
+    return env
+
+
+def _export(given, hosted, cfg):
+    """Export what host.env sets, at its effective value (config.json's where it
+    wins), and record it in EXPORTED; put back what an earlier load exported that
+    host.env no longer sets."""
+    old = _exported()
+    marks = {}
+    for k in hosted:
+        value = cfg.get(k)
+        if value is None:
+            continue
+        marks[k] = [given.get(k), value]
+        if os.environ.get(k) != value:
+            os.environ[k] = value
+    for k, (before, value) in old.items():
+        if k not in marks and os.environ.get(k) == value:
+            if before is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = before
+    if marks:
+        os.environ[EXPORTED] = json.dumps(marks, sort_keys=True)
+    else:
+        os.environ.pop(EXPORTED, None)
+
+
 def _pairs(items):
     return dict(item.split("=", 1) for item in items if "=" in item)
 
@@ -176,10 +249,12 @@ def load(root=None):
     .10km/config.json, and return a Config. Settings are written X="${X-default}",
     so the environment overrides both, and host.env overrides config.env.
     config.json's settings override both files but not the environment (R371).
-    What host.env sets is also exported, so agents, gates and every command they
-    run inherit it; config.json's settings are not, so a change to it applies to
-    the next command that loads the settings."""
-    env = dict(os.environ)
+    What host.env sets is also exported, at its effective value (config.json's
+    where that wins), so agents, gates and every command they run inherit it; it is
+    recorded in LOOP_EXPORTED, so a child's load() takes it for host.env's, not the
+    caller's, and reads the files again: a change to config.json applies to the
+    next command that loads the settings, even under a long-running run-loop."""
+    env = _caller_env()
     if root:
         env["LOOP_ROOT"] = root
     env.setdefault("LOOP_ROOT", default_root())
@@ -187,8 +262,14 @@ def load(root=None):
     path = config_path(env["LOOP_ROOT"])
     host = host_env_path(env["LOOP_ROOT"])
     stored, store_error = read_store(env["LOOP_ROOT"])
-    stored = {k: v for k, v in stored.items() if k not in NOT_STORED and k not in given}
+    allowed = settable(env["LOOP_ROOT"])
+    ignored = sorted(k for k in stored if k not in allowed)
+    if ignored and not store_error:  # R373: only what `set` accepts
+        store_error = (f"{store_path(env['LOOP_ROOT'])}: ignored {', '.join(ignored)}: not "
+                       "settings `10km config set` accepts")
+    stored = {k: v for k, v in stored.items() if k in allowed and k not in given}
     hosted = {}
+    host_set = set()
     if os.path.exists(path) or os.path.exists(host):
         script = ('set -a; if [ -f "$2" ]; then . "$2" >&2 || exit $?; fi; printf "TENKM_HOST_ENV=1\\0"; env -0; printf "TENKM_HOST_ENV=0\\0"; '
                   'if [ -f "$1" ]; then . "$1" >&2 || exit $?; fi; set +a; '
@@ -199,9 +280,8 @@ def load(root=None):
         if out.returncode == 0 and "TENKM_CONFIG_OK=1" in items:
             hosted = _pairs(items[items.index("TENKM_HOST_ENV=1") + 1:
                                   items.index("TENKM_HOST_ENV=0")])
-            for k, v in hosted.items():
-                if env.get(k) != v and k not in stored:  # config.json's value wins
-                    os.environ[k] = v
+            host_set = {k for k, v in hosted.items()
+                        if env.get(k) != v and k not in SHELL_VARS}
             env = _pairs(items[items.index("TENKM_CONFIG_OK=1") + 1:])
         else:
             # A broken config must not stop the loop; keep the environment and report.
@@ -229,4 +309,5 @@ def load(root=None):
         if cfg.get(name):
             cfg[name] = os.path.join(os.path.abspath(cfg.root), cfg[name])
             os.environ[name] = cfg[name]
+    _export(given, host_set, cfg)
     return cfg

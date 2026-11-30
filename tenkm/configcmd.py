@@ -16,15 +16,11 @@ import re
 import sys
 import tempfile
 
-from . import budget, config
-from .config import CODE_ROOT, STATE_PATHS
+from . import budget, config, msm
+from .config import HOST_SETTINGS, STATE_PATHS
 from .locks import lock
 
 DOTTED = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$")
-DEFAULT = re.compile(r'^([A-Z][A-Z0-9_]*)="\$\{\1-', re.M)
-ROLE_TIMEOUTS = ("PLANNER_TIMEOUT", "WORKER_TIMEOUT", "CURATOR_TIMEOUT", "AUDITOR_TIMEOUT")
-HOST_SETTINGS = ("LOOP_AGENT", "PLANNER_AGENT", "WORKER_AGENT", "CURATOR_AGENT",
-                 "AUDITOR_AGENT", "OPERATOR_AGENT")
 MODE = 0o600
 
 
@@ -44,17 +40,28 @@ def name(key):
 
 
 def settable(cfg):
-    """R372: the settings `set` accepts: those config.env sets (this code's and the
-    loop's), the per-role time-outs and BUDGET_TOTAL, but not the state paths."""
-    names = set(ROLE_TIMEOUTS) | {"BUDGET_TOTAL"}
-    for path in (os.path.join(CODE_ROOT, "config.env"),
-                 os.path.join(cfg.central, "loop", "config.env")):
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                names.update(DEFAULT.findall(f.read()))
-        except OSError:
-            continue
-    return sorted(names - set(STATE_PATHS) - set(HOST_SETTINGS))
+    """R372: the settings `set` accepts (config.settable), sorted."""
+    return sorted(config.settable(cfg.root))
+
+
+def check_operator(cfg):
+    """R372: only the operator changes settings: with LOOP_SESSION unset, or set to
+    an operator session msm still takes changes from (R87); an agent's session is
+    refused, as msm refuses agents' changes to a stopped loop (R88)."""
+    name = os.environ.get("LOOP_SESSION")
+    if not name:
+        return
+    try:
+        with msm.transaction(cfg.db, caller=name) as m:
+            m.check_caller()
+            role = m.caller_session()["role"]
+    except msm.MSMError as e:
+        raise ConfigError(e.message) from None
+    except Exception as e:  # no database to tell the session's role: refuse
+        raise ConfigError(f"session {name}: can't check its role: {e}") from None
+    if role != "operator":
+        raise ConfigError(f"only the operator changes settings; session {name} is a "
+                          f"{role}'s: raise an escalation to the operator instead")
 
 
 def check(cfg, setting, value):
@@ -128,6 +135,7 @@ def get(cfg, setting):
 
 
 def set_(cfg, setting, value):
+    check_operator(cfg)
     check(cfg, setting, value)
     with lock(cfg, "config"):
         stored = _read(cfg)
@@ -139,6 +147,7 @@ def set_(cfg, setting, value):
 
 
 def unset(cfg, setting):
+    check_operator(cfg)
     with lock(cfg, "config"):
         stored = _read(cfg)
         if setting not in stored:

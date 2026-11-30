@@ -18,7 +18,8 @@ from . import msm, notify, usage
 
 NEAR = 0.9  # the share of the budget at which the operator is warned (R376)
 REACHED_TITLE = re.compile(r"^ESC\d+: Budget reached: ")
-NEAR_TITLE = re.compile(r"^ESC\d+: Budget nearly reached: ")
+NEAR_TITLE = re.compile(r"^ESC\d+: Budget nearly reached: .* of (?P<total>.+) spent "
+                        r"\(\d+%\)$")
 
 
 class BadBudget(ValueError):
@@ -45,12 +46,13 @@ def total(cfg):
     return parse(cfg.get("BUDGET_TOTAL"))
 
 
-def spent(cfg):
-    """(amount, unit) over the whole usage log (R374): the sum of the runs'
+def tally(cfg):
+    """(amount, unit, mixed) over the whole usage log (R374): the sum of the runs'
     credits, unit "credits", if any run reported credits; else the sum of their
-    total_cost_usd, unit "dollars". An unreadable log is nothing spent."""
+    total_cost_usd, unit "dollars". mixed: credits are counted and some runs
+    reported dollars, which aren't. An unreadable log is nothing spent."""
     cost = credits = 0
-    any_credits = False
+    any_credits = any_cost = False
     try:
         with open(cfg.usage_log, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -65,9 +67,17 @@ def spent(cfg):
                     any_credits = True
                 if usage.is_number(rec.get("total_cost_usd")):
                     cost += rec["total_cost_usd"]
+                    any_cost = True
     except OSError:
         pass
-    return (credits, "credits") if any_credits else (cost, "dollars")
+    if any_credits:
+        return credits, "credits", any_cost
+    return cost, "dollars", False
+
+
+def spent(cfg):
+    """(amount, unit): tally without the mixed flag."""
+    return tally(cfg)[:2]
 
 
 def amount(value, unit):
@@ -90,17 +100,20 @@ def percent(spend, limit):
 
 def state(cfg):
     """The budget for reports (R379): None when none is set, {"error": message}
-    when BUDGET_TOTAL isn't valid, else {"total", "spent", "unit", "percent",
-    "source"}."""
+    when BUDGET_TOTAL isn't valid, else {"total", "spent", "unit", "mixed",
+    "percent", "source"}."""
     try:
         limit = total(cfg)
     except BadBudget as e:
         return {"error": str(e), "source": cfg.source("BUDGET_TOTAL")}
     if limit is None:
         return None
-    spend, unit = spent(cfg)
-    return {"total": limit, "spent": spend, "unit": unit, "percent": percent(spend, limit),
-            "source": cfg.source("BUDGET_TOTAL")}
+    spend, unit, mixed = tally(cfg)
+    return {"total": limit, "spent": spend, "unit": unit, "mixed": mixed,
+            "percent": percent(spend, limit), "source": cfg.source("BUDGET_TOTAL")}
+
+
+MIXED = " (credits: some runs report credits; dollars are not counted)"
 
 
 def line(s):
@@ -109,18 +122,17 @@ def line(s):
         return None
     if "error" in s:
         return f"Budget: {s['error']} (from {s['source']}); not checked"
-    return f"Budget: {spent_text(s['spent'], s['total'], s['unit'])} ({s['percent']}%)"
+    return (f"Budget: {spent_text(s['spent'], s['total'], s['unit'])} ({s['percent']}%)"
+            + (MIXED if s.get("mixed") else ""))
 
 
-def _open(m, title, statuses):
-    """The first operator escalation whose title matches and whose status is one
-    of statuses, or None."""
-    for status in statuses:
-        for i in m.list("issue", json.dumps({"type": "escalation", "status": status,
-                                             "assignee_role": "operator"})):
-            if title.match(i.get("title") or ""):
-                return i
-    return None
+def _own(m, title):
+    """The Dispatcher's operator escalations (no assigner_session: an agent's issue
+    can't pass for one, R375) whose title matches, oldest first."""
+    issues = m.list("issue", json.dumps({"type": "escalation", "assignee_role": "operator",
+                                         "assigner_session": None}))
+    return sorted((i for i in issues if title.match(i.get("title") or "")),
+                  key=lambda i: i["created_at"])
 
 
 def _how(cfg, s, resume=True):
@@ -137,53 +149,86 @@ def _how(cfg, s, resume=True):
 
 
 def check(cfg, notice, log):
-    """R375-R378: one Dispatcher pass's budget check. notice(title, body, priority,
-    key) queues a notification; log(message) logs."""
+    """R375-R378: one Dispatcher pass's budget check; it never raises, so it can't
+    stop a pass. notice(title, body, priority, key) queues a notification;
+    log(message) logs."""
     try:
-        s = state(cfg)
-    except Exception as e:  # never stop a pass; the next one tries again
+        _check(cfg, notice, log)
+    except Exception as e:  # R375: the next pass tries again
         log(f"budget not checked: {e}")
+        notice("Budget check failed", f"The Dispatcher could not check the budget: {e}. "
+               "It tries again each pass.", "critical", key="budget-check-failed")
         return
-    if s is None:
-        return
-    if "error" in s:  # R378
+    notify.forget(cfg, "budget-check-failed")
+
+
+def _check(cfg, notice, log):
+    s = state(cfg)
+    if s is not None and "error" in s:  # R378
         notice("Budget not checked", f"{s['error']} (from {s['source']}). Fix it with "
                "`10km config set budget.total <amount>` or remove it with `10km config unset "
                "budget.total`.", "critical", key="budget-invalid")
         log(f"budget not checked: {s['error']}")
         return
-    notify.forget(cfg, "budget-invalid")
+    notify.forget(cfg, "budget-invalid")  # valid or unset: notify again next time
+    if s is None:
+        return
     text = spent_text(s["spent"], s["total"], s["unit"])
     if s["spent"] >= s["total"]:
-        with msm.transaction(cfg.db) as m:
-            if not m.loop_get()["stopped"]:  # an earlier stop keeps its reason
-                m.loop_stop(f"budget reached: {text}")
-                log(f"stopped the loop: budget reached: {text}")
-            issue = _open(m, REACHED_TITLE, ("open",))
-            if issue is None:
-                from .dispatch import next_escalation
-                issue = m.create("issue", {
-                    "type": "escalation",
-                    "title": f"{next_escalation(m)}: Budget reached: {text}",
-                    "description": "The loop has reached its budget, so the Dispatcher "
-                                   "stopped it. " + _how(cfg, s) + " While the budget is "
-                                   "still reached, the next Dispatcher pass stops the loop "
-                                   "again.",
-                    "assignee_role": "operator", "severity": "blocking"})
-                log(f"escalated: budget reached: {text}")
-        notice(f"Budget reached: {text}", f"{issue['title']}. The loop is stopped. "
-               "Raise or remove the budget, resolve the escalation, then `10km resume`.",
-               "critical", key=f"budget-reached-{issue['id']}")
+        issue = _reached(cfg, s, text, log)
+        if issue is not None:
+            notice(f"Budget reached: {text}", f"{issue['title']}. The loop is stopped. "
+                   "Raise or remove the budget, resolve the escalation, then `10km resume`.",
+                   "critical", key=f"budget-reached-{issue['id']}")
     elif s["spent"] >= NEAR * s["total"]:
-        with msm.transaction(cfg.db) as m:
-            if _open(m, NEAR_TITLE, ("open", "answered")) is None:
-                from .dispatch import next_escalation
-                m.create("issue", {
-                    "type": "escalation",
-                    "title": f"{next_escalation(m)}: Budget nearly reached: {text} "
-                             f"({s['percent']}%)",
-                    "description": f"The loop has spent {s['percent']}% of its budget. At "
-                                   "the budget the Dispatcher stops the loop. "
-                                   + _how(cfg, s, resume=False),
-                    "assignee_role": "operator", "severity": "high"})
-                log(f"escalated: budget nearly reached: {text}")
+        _near(cfg, s, text, log)
+
+
+def _reached(cfg, s, text, log):
+    """R375 R377: stop the loop, and escalate unless an escalation is open, or the
+    loop's current stop already names the budget: its escalation was raised with
+    it, so answering or resolving that before raising the budget brings no new one.
+    A stop for another reason gets the budget added to its reason. Returns the open
+    escalation to notify of, or None."""
+    from .dispatch import next_escalation
+    reached = f"budget reached: {text}"
+    with msm.transaction(cfg.db) as m:
+        loop = m.loop_get()
+        reason = loop["reason"] or ""
+        marked = bool(loop["stopped"]) and "budget reached:" in reason
+        if not loop["stopped"]:
+            m.loop_stop(reached)
+            log(f"stopped the loop: {reached}")
+        elif not marked:  # an earlier stop keeps its reason, and names the budget too
+            m.loop_stop(f"{reason}; {reached}" if reason else reached)
+        opened = [i for i in _own(m, REACHED_TITLE) if i["status"] == "open"]
+        if opened:
+            return opened[0]
+        if marked:
+            return None  # answered or resolved during this stop: wait for the resume
+        issue = m.create("issue", {
+            "type": "escalation",
+            "title": f"{next_escalation(m)}: Budget reached: {text}",
+            "description": "The loop has reached its budget, so the Dispatcher stopped it. "
+                           + _how(cfg, s) + " If the budget is still reached after the "
+                           "resume, the next Dispatcher pass stops the loop again.",
+            "assignee_role": "operator", "severity": "blocking"})
+        log(f"escalated: {reached}")
+        return issue
+
+
+def _near(cfg, s, text, log):
+    """R376: one high escalation per budget total, whatever became of it."""
+    from .dispatch import next_escalation
+    limit = amount(s["total"], s["unit"])
+    with msm.transaction(cfg.db) as m:
+        for i in _own(m, NEAR_TITLE):
+            if NEAR_TITLE.match(i["title"]).group("total") == limit:
+                return
+        m.create("issue", {
+            "type": "escalation",
+            "title": f"{next_escalation(m)}: Budget nearly reached: {text} ({s['percent']}%)",
+            "description": f"The loop has spent {s['percent']}% of its budget. At the budget "
+                           "the Dispatcher stops the loop. " + _how(cfg, s, resume=False),
+            "assignee_role": "operator", "severity": "high"})
+        log(f"escalated: budget nearly reached: {text}")
