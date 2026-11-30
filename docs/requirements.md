@@ -256,7 +256,7 @@ The script returns exit status:
 
 ### Closing
 **R344** A session is closed when its work is finished with: by the Curator's scripts (R166, R208, R209, R256), by `10km session cancel` (R355), or when its agent fails to launch. Closing:
-- **R345** marks an active session expired, or cancelled for `session cancel` (R355); its caller stops a running agent first, as `session cancel` does;
+- **R345** stops the session's agent if it still runs (a done operator session's may, at its prompt), and marks an active session expired, or cancelled for `session cancel` (R355);
 - **R346** records its usage line, if not yet recorded;
 - **R347** sets `cost_usd` and `credits`: the sums of the session's `total_cost_usd` and `credits` in the usage log, kept apart, each null when none of its records has it;
 - **R348** with `HISTORY_LOGS=on`, sets `agent_log` (R354);

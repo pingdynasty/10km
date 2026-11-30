@@ -361,7 +361,8 @@ client or the server exits.
   starts a new one, after a separator line.
 - **Both**: `sessions.worktrees(name)` shows each repo's branch, commits ahead and
   behind main, uncommitted files and diffstat. `sessions.stop_agent(name)` stops the
-  agent within `KILL_GRACE` and leaves the session active; `sessions.done(name)`
+  agent within `KILL_GRACE` and leaves the session's status as it is (closing a done
+  session, the Curator also stops an agent still at its prompt); `sessions.done(name)`
   hands its commits to the Curator (uncommitted files are lost);
   `sessions.cancel(name)` ends it unmerged, keeping its branches. Afterwards
   `sessions.get(name)` still answers: `cancelled: true` with `cancelled_at` and the

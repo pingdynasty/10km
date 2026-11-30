@@ -54,6 +54,7 @@ MAP = {
     "M95": [TS + "test_plain_start_is_unchanged", O + "TestDetach.test_plain_start_works_as_before"],
     "M96": [ARGV, W + "TestResults.test_empty_arguments_run_nothing"],
     "M97": [TT + "test_read_from_an_offset_returns_exactly_the_bytes_after_it",
+            TT + "test_a_done_session_s_agent_is_alive_until_it_exits",
             "tests/test_mcp_read.py:TestReadTools.test_every_read_tool_conforms_on_every_fixture"],
     "M98": [TT + "test_write_and_resize", TH + "test_records_the_exit_code_and_exits_with_the_agent"],
     "M99": [TT + "test_write_and_resize"],

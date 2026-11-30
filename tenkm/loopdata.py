@@ -350,11 +350,12 @@ class LoopData:
     # ------------------------------------------------------------ views
     @staticmethod
     def _row(s):
-        """A session row as tools return it: closed as a boolean, alive for active ones."""
+        """A session row as tools return it: closed as a boolean, alive for open ones (a done
+        session's agent may still run: it marks the session done, then reports)."""
         if s is None:
             return None
         s['closed'] = bool(s.get('closed'))
-        s['alive'] = alive(s.get('handle'), s.get('working_directory')) if s['status'] == 'active' else None
+        s['alive'] = None if s['closed'] else alive(s.get('handle'), s.get('working_directory'))
         return s
 
     def _sessions(self):
@@ -802,12 +803,13 @@ class LoopData:
     def terminal_read(self, name, offset=0, max_bytes=TERMINAL_DEFAULT):
         """M97: at most max_bytes of an interactive session's terminal.log from offset,
         base64: {data, offset (where to read next), alive, code}. alive is false once
-        the terminal host recorded the agent's exit code, else as sessions.get's;
+        the terminal host recorded the agent's exit code, else whether its process runs, for
+        an open session of any status (an agent marks its session done, then reports);
         code is that exit code, null while the agent runs. ToolError for a session
         neither loop.db nor a terminal.log knows."""
         if not re.fullmatch(r'[A-Za-z0-9._-]+', name or ''):
             raise ToolError(f'No session {name!r} in this loop.')
-        s = self.q1('select status, handle, working_directory from sessions where name = ?', (name,))
+        s = self.q1('select status, handle, working_directory, closed from sessions where name = ?', (name,))
         wd = (s and s.get('working_directory')) or os.path.join(self.root, name)
         path = os.path.join(wd, 'terminal.log')
         try:
@@ -835,7 +837,7 @@ class LoopData:
             code = None
         if code is not None:
             live = False
-        elif s is not None and s['status'] == 'active' and s.get('handle'):
+        elif s is not None and not s.get('closed') and s.get('handle'):
             live = alive(s['handle'], wd)
         else:
             live = False
@@ -1094,7 +1096,7 @@ DESCRIPTIONS = {
     'issues.get': 'One issue (escalation or backlog item) with its description and resolution.',
     'audits.list': 'The latest audits, newest first, with the start of each summary. Default limit=20.',
     'audits.get': 'One audit with its full summary.',
-    'sessions.get': 'One session, open or closed: its loop.db record (with alive: true, false or null when '
+    'sessions.get': 'One session, open or closed: its loop.db record (with alive, for an open one: true, false or null when '
                     'unknown; closed: true once it is history, with its cost_usd and credits), its usage '
                     'records and its task. An operator session also has kind: one_shot, interactive, or '
                     'null (no agent run through the launcher); exit_code: its agent\'s last exit code (null '
