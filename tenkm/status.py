@@ -5,6 +5,23 @@ from . import control, dispatch, gitutil, msm, runloop, timefmt
 from .metrics import table
 
 
+def _ran(cfg, s, now):
+    """How long an active session has run, and of what time-out (none for an
+    operator's, R156), R361."""
+    text = "ran " + timefmt.since(s["started_at"], now)
+    if s["role"] != "operator":
+        limit = cfg.timeout(s["role"])
+        text += " of " + (f"{limit // 3600}h" if limit >= 3600 and limit % 3600 == 0
+                          else timefmt.elapsed(limit))
+    return text
+
+
+def _ran_until(s):
+    """How long an inactive session ran (R361); "?" without a readable end."""
+    if timefmt.parse(s.get("ended_at")) is None:
+        return "ran ?"
+    return "ran " + timefmt.since(s["started_at"], s["ended_at"])
+
 def _handle(handle):
     """A launcher handle, "pid N" for the process launcher's."""
     parts = (handle or "").split(":", 2)
@@ -96,12 +113,12 @@ def report(cfg, now=None, tz=None):
         if cycle.get("report"):
             lines.append(f"  Report: {cycle['report']}")
     lines.append(f"\nActive sessions: {len(active)}")
-    lines += table([(s["name"], f"since {timefmt.clock(s['started_at'], now, tz)}",
-                      timefmt.since(s["started_at"], now),
-                      _handle(s.get("handle"))) for s in active])
+    lines += table([(s["name"], f"started {timefmt.clock(s['started_at'], now, tz)}",
+                      _ran(cfg, s, now), _handle(s.get("handle"))) for s in active])
     if inactive:
         lines.append(f"Waiting to be curated or closed: {len(inactive)}")
         lines += table([(s["name"], f"{s['status']} {timefmt.clock(s['ended_at'], now, tz)}",
+                          _ran_until(s),
                           timefmt.ago(s["ended_at"], now)) for s in inactive])
     escalations = [i for i in issues if i["type"] == "escalation"]
     backlog = [i for i in issues if i["type"] == "backlog"]

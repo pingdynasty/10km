@@ -30,6 +30,8 @@ MAP = {
     "R335": LC + "test_start_runs_one_run_loop_and_stop_ends_it",
     "R336": [LC + "test_now_stops_agents_and_gate_runs", LC + "test_without_now_agents_run_on"],
     "R337": LC + "test_status_reports_the_last_pass_and_overdue_passes",
+    "R361": ["tests/test_requirements_loop.py:TestStatus.test_report_times_are_local_and_elapsed",
+             "tests/test_requirements_loop.py:TestStatus.test_report_durations"],
     "R136": RD + "TestDispatchRules.test_run_loop_dispatches_every_interval",
     "R137": [D + "test_stopped_loop_launches_nothing", LAUNCHES],
     "R138": [TIME_OUT, STOP_RESUME],

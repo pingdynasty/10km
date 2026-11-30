@@ -82,11 +82,11 @@ Cycle 1 (open, planned 19:35, 12m ago):
   done  dispatch-fixes  cycle1-worker2-bhuva5n5
 
 Active sessions: 1
-  cycle1-curator-y7hgc9yb  since 19:47  25s  pid 20940
+  cycle1-curator-y7hgc9yb  started 19:47  ran 25s of 1h  pid 20940
 Waiting to be curated or closed: 3
-  cycle1-planner-48y3tkot  done 19:37  10m ago
-  cycle1-worker1-uru425rs  done 19:44  3m ago
-  cycle1-worker2-bhuva5n5  done 19:46  1m ago
+  cycle1-planner-48y3tkot  done 19:37  ran 4m   10m ago
+  cycle1-worker1-uru425rs  done 19:44  ran 8m   3m ago
+  cycle1-worker2-bhuva5n5  done 19:46  ran 10m  1m ago
 
 Open escalations: 0
 Open backlog items: 0
