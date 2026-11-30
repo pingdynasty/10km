@@ -729,6 +729,24 @@ def connect(path=None, create=False):
 
 
 @contextmanager
+def reading(path=None):
+    """Open the database and yield an MSM in one read-only DEFERRED transaction, for
+    reports (`10km status`): it takes no write lock, so it never waits for, or holds
+    up, a writer, and `PRAGMA query_only` refuses any write. Rolled back at the end."""
+    db = connect(path or db_path())
+    try:
+        db.execute("PRAGMA query_only = ON")
+        db.execute("BEGIN DEFERRED")
+        check_version(db)
+        try:
+            yield MSM(db, os.environ.get("LOOP_SESSION"))
+        finally:
+            db.execute("ROLLBACK")
+    finally:
+        db.close()
+
+
+@contextmanager
 def transaction(path=None, create=False, caller=None):
     """Open the database and yield an MSM in one IMMEDIATE transaction.
 

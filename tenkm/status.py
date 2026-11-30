@@ -116,7 +116,7 @@ def _repos(cfg):
 def collect(cfg, now=None):
     """The status report's data (R394); `now` fixes the clock, for tests."""
     now = (timefmt.parse(now) or timefmt.now()).replace(microsecond=0)
-    with msm.transaction(cfg.db) as m:
+    with msm.reading(cfg.db) as m:  # no write lock (a report)
         loop = m.loop_get()
         try:
             cycle = m.cycle_get()

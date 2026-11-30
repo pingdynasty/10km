@@ -10,6 +10,7 @@ tests/test_status_json.py, then review the diff.
 """
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import unittest
@@ -19,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 import schemacheck  # noqa: E402
 from test_loop import LoopCase  # noqa: E402
-from tenkm import loopdata, status  # noqa: E402
+from tenkm import loopdata, msm, status  # noqa: E402
 
 GOLDEN = os.path.join(testenv.TESTS, "golden_status")
 UPDATE = os.environ.get("GOLDEN_STATUS_UPDATE") == "1"
@@ -163,6 +164,21 @@ class TestCollect(LoopCase):
                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual((p.returncode, p.stdout), (1, ""))
         self.assertIn("usage: 10km status [--json]", p.stderr)
+
+    def test_reads_without_a_write_lock(self):  # R394: a report waits for no writer
+        self.build()
+        writer = sqlite3.connect(self.cfg.db, isolation_level=None)
+        self.addCleanup(writer.close)
+        writer.execute("BEGIN IMMEDIATE")   # as an msm call in progress
+        writer.execute("UPDATE loop SET empty_cycles = 7")
+        data = status.collect(self.cfg, now=NOW)
+        self.assertEqual(data["loop"]["empty_cycles"], 1)   # the last committed state
+        writer.execute("ROLLBACK")
+        with msm.reading(self.cfg.db) as m:
+            with self.assertRaises(sqlite3.OperationalError):
+                m.db.execute("UPDATE loop SET empty_cycles = 9")
+        with msm.reading(self.cfg.db) as m:
+            self.assertEqual(m.loop_get()["empty_cycles"], 1)
 
     def test_without_a_database(self):  # R394
         os.remove(self.cfg.db)
