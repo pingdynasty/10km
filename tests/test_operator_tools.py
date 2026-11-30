@@ -78,13 +78,24 @@ class TestDoctor(OperatorCase):
         project = self.loop.repo("project")
         gen = self.loop.git(project, "rev-parse", "--absolute-git-dir")
         subprocess.run(["rm", "-rf", os.path.join(gen, "tenkm-hooks")], check=True)
-        self.loop.git(project, "config", "tenkm.mainBranch", "gone")
+        self.loop.git(project, "config", "tenkm.defaultBranch", "gone")
         p = self.tenkm("doctor")
         self.assertExit(p, 1)
         checks = self.lines(p)
         self.assertFalse(checks["repo project hooks"][0])
         self.assertIn("run 10km init", checks["repo project hooks"][1])
         self.assertEqual(checks["repo project main branch"], (False, "gone: no such branch"))
+
+    def test_the_old_branch_key_is_read_and_named(self):
+        project = self.loop.repo("project")
+        branch = self.loop.git(project, "config", "tenkm.defaultBranch")
+        self.loop.git(project, "config", "--unset", "tenkm.defaultBranch")
+        self.loop.git(project, "config", "tenkm.mainBranch", branch)
+        ok, detail = self.lines(self.tenkm("doctor"))["repo project main branch"]
+        self.assertTrue(ok, detail)
+        self.assertIn("tenkm.mainBranch, the old name", detail)
+        self.loop.ok("10km", "init")                       # carries the old value over
+        self.assertEqual(self.loop.git(project, "config", "tenkm.defaultBranch"), branch)
 
     def test_own_hooks_path_is_left_alone(self):
         self.loop.git(self.loop.repo("project"), "config", "core.hooksPath", "my-hooks")

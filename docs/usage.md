@@ -30,7 +30,7 @@ config. It commits to main and leaves the loop stopped; when the agent exits,
 `10km kickoff -- "<instructions>"` does it in one shot, and leaves starting to you. See
 [prompts/kickoff.md](../prompts/kickoff.md).
 
-To add a repo later, clone it into `central/`, set its `tenkm.mainBranch` and
+To add a repo later, clone it into `central/`, set its `tenkm.defaultBranch` and
 author with `git config`, and run `10km init`.
 
 ## Configuration

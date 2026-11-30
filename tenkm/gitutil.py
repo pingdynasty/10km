@@ -25,12 +25,27 @@ def ok(repo_dir, *args):
     return subprocess.run(["git", "-C", repo_dir, *args], capture_output=True).returncode == 0
 
 
+BRANCH_KEYS = ("tenkm.defaultbranch", "tenkm.mainbranch")  # git config keys, lower-cased
+
+
+def configured_branch(path):
+    """The branch git config names in a repo: tenkm.defaultBranch, else tenkm.mainBranch
+    (its old name, still read for loops set up with it), else None. One git call."""
+    rc, out, _ = run(path, "config", "--get-regexp", r"^tenkm\.(defaultbranch|mainbranch)$")
+    found = {}
+    for line in (out.splitlines() if rc == 0 else []):
+        key, _, value = line.partition(" ")
+        if value:
+            found[key.lower()] = value
+    return next((found[k] for k in BRANCH_KEYS if k in found), None)
+
+
 def main_branch(cfg, repo):
-    """The repo's configured branch (git config tenkm.mainBranch), else the branch
-    the central worktree has checked out, else "main"."""
+    """The repo's configured branch (configured_branch), else the branch the central
+    worktree has checked out, else "main"."""
     path = cfg.repo_path(repo)
-    rc, out, _ = run(path, "config", "--get", "tenkm.mainBranch")
-    if rc == 0 and out:
+    out = configured_branch(path)
+    if out:
         return out
     rc, out, _ = run(path, "symbolic-ref", "--short", "HEAD")
     return out if rc == 0 and out else "main"

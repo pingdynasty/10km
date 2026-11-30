@@ -46,7 +46,7 @@ class TestCreate(CreateCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         loop = self.loop()
         self.assertEqual(self.git(loop, "symbolic-ref", "--short", "HEAD"), "myloop")
-        self.assertEqual(self.git(loop, "config", "tenkm.mainBranch"), "myloop")
+        self.assertEqual(self.git(loop, "config", "tenkm.defaultBranch"), "myloop")
         self.assertEqual(self.git(loop, "rev-parse", "myloop"), self.git(self.src, "rev-parse", "HEAD"))
         self.assertEqual(os.path.realpath(self.git(loop, "remote", "get-url", "local")),
                          os.path.realpath(self.src))

@@ -10,7 +10,7 @@ prompts, scripts, plan, goals, deliverables, BACKLOG.md and LEARNINGS.md.
 2. Set the audit period. `from` is the last audit's `period.to`; for the first
    audit, the loop start: the earliest session `start` in
    `10km metrics --json --cycle 1`. `to` is now (`date -u +%Y-%m-%dT%H:%M:%SZ`).
-   Each repo merges into its own main branch, `git config tenkm.mainBranch` in
+   Each repo merges into its own main branch, `git config tenkm.defaultBranch || git config tenkm.mainBranch` in
    that repo; `<main>` below means that branch.
 3. Gather the facts for the period:
    - Time, commits and harness metrics per role and cycle: `10km metrics --json`
