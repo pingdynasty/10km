@@ -26,7 +26,6 @@ import hashlib
 import json
 import os
 import queue
-import subprocess
 import sys
 import threading
 import time
@@ -56,23 +55,10 @@ CHANGES_BUCKET_SECS = 15
 
 TOOL_KEYS = ("name", "description", "inputSchema", "outputSchema", "handler", "write")
 
-_version = None
-
-
 def version():
-    """This 10km's version: `git describe` of its checkout, else "unknown"."""
-    global _version
-    if _version is None:
-        from .config import CODE_ROOT
-        try:
-            out = subprocess.run(["git", "-C", CODE_ROOT, "describe", "--tags", "--always",
-                                  "--dirty"], capture_output=True, text=True, timeout=10,
-                                 stdin=subprocess.DEVNULL)
-            _version = out.stdout.strip() if out.returncode == 0 else ""
-        except (OSError, subprocess.SubprocessError):
-            _version = ""
-        _version = _version or "unknown"
-    return _version
+    """This 10km's version, `tenkm.__version__` (M12, R396)."""
+    from . import __version__
+    return __version__
 
 
 def log(message):

@@ -17,7 +17,8 @@ requirements are in [requirements.md](requirements.md); how a loop is used is in
   `tenkm/loop.env.template`: the `loop.env` `10km create` gives a loop (its gates,
   empty, and project setup, which reach every agent's environment at launch). The operator's settings are `10km config`'s (docs/usage.md,
   "Settings").
-- `docs/`: requirements, usage, this file.
+- `docs/`: requirements, usage, this file. `CHANGELOG.md`: the changes in each release
+  (see Releases).
 - `tests/`: unit and script tests, the conformance map, and an end-to-end smoke
   test with a fake agent.
 
@@ -116,6 +117,38 @@ run the smoke test when changing scripts, the Dispatcher or the Curator flow.
   after changing that block run `python3 -m tenkm.schema` (a test checks it).
 - A loop's gates are plain commands in its `loop.env`, e.g.
   `WORKER_GATES="10km: python3 tests/run.py -j 4"`.
+
+## Releases
+
+10km's version is `__version__` in `tenkm/__init__.py`, `X.Y.Z` in [semantic
+versioning](https://semver.org/): a new major for changes loops must adapt to
+(settings, the database schema, prompts' contracts, the JSON of `10km status --json`
+or of the MCP tools changing incompatibly), a minor for new features, a patch for fixes.
+Between releases it is the next release's version, and `CHANGELOG.md` collects the
+changes under `## [Unreleased] (X.Y.Z)`. `10km version` prints it with the code's
+revision (requirements R396).
+
+To release `X.Y.Z`:
+
+1. On a branch, set `__version__ = "X.Y.Z"` (if it isn't already), and in
+   `CHANGELOG.md` rename `## [Unreleased] (X.Y.Z)` to `## [X.Y.Z] - YYYY-MM-DD`,
+   checking it lists what changed. Merge it into `main` after the tests pass.
+2. Tag that commit on `main` and push the tag:
+   `git tag -a vX.Y.Z -m "10km X.Y.Z" && git push origin vX.Y.Z`.
+3. The image workflow (`.github/workflows/image.yml`) runs `scripts/check-release
+   vX.Y.Z`, which fails, and publishes nothing, unless the tag is `vX.Y.Z`,
+   `__version__` is `X.Y.Z` and `CHANGELOG.md` has `## [X.Y.Z]`. Then it runs the
+   tests and the smoke test, and publishes `ghcr.io/<owner>/10km:X.Y.Z` (and
+   `sha-<commit>`). `latest` stays the newest build of `main`. Run
+   `scripts/check-release vX.Y.Z` yourself before tagging.
+4. Start the next version: on `main`, set `__version__` to the next version (a
+   minor bump, say) and add an empty `## [Unreleased] (X.Y.Z)` section to
+   `CHANGELOG.md`.
+
+A tag that fails the check publishes nothing: delete it (`git push origin :vX.Y.Z`,
+`git tag -d vX.Y.Z`), fix `main`, and tag again. Loops get a release by merging 10km's
+`main` (or the tag) into their branch in an operator session; `10km version` then
+says how far the loop is past it.
 
 ## Commits and branches
 

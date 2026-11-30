@@ -24,7 +24,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M9** It is stateless: no `initialize`, `notifications/initialized` or `ping`. It answers each request from that request alone, never from earlier requests on the connection.
 **M10** Every request must carry `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` in its `_meta`. A request missing either is rejected with -32602 (invalid params). `io.modelcontextprotocol/clientInfo` is optional.
 **M11** A request for any other protocol version is rejected with -32022 (`UnsupportedProtocolVersionError`), whose `data` lists the `supported` versions (`["2026-07-28"]`) and the `requested` one.
-**M12** Every result has `resultType: "complete"`, and `io.modelcontextprotocol/serverInfo` in its `_meta`: `{"name": "10km", "version": <the 10km version>}`.
+**M12** Every result has `resultType: "complete"`, and `io.modelcontextprotocol/serverInfo` in its `_meta`: `{"name": "10km", "version": <the 10km version, `__version__` (requirements.md R396)>}`.
 **M13** It serves the methods `server/discover`, `tools/list` and `tools/call`. Any other method gets -32601 (method not found).
 **M14** `server/discover` returns the supported versions (`2026-07-28` only), the capabilities (tools only), and `instructions`: one line naming the loop and its root. Like `tools/list`, it carries `ttlMs` and `cacheScope: "private"`, which MCP requires of a discover result.
 **M15** `tools/list` returns every available tool, always in the same order, with `ttlMs` and `cacheScope: "private"`. The list depends only on how the server was started (`--read-only`), never on earlier requests.

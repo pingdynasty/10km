@@ -1,0 +1,39 @@
+# Changelog
+
+The notable changes in each release of 10km. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). How to make a release:
+[docs/contributing.md](docs/contributing.md#releases).
+
+## [Unreleased] (0.2.0)
+
+### Added
+
+- `10km version` and `10km --version`: the 10km version and the loop's code
+  revision, such as `10km 0.2.0 (loop a1b2c3d, 4 commits after v0.1.0)`, with
+  `local changes` when the central loop worktree has uncommitted changes (R396).
+- `__version__` in `tenkm/__init__.py`, `CHANGELOG.md`, and `scripts/check-release`,
+  which the image workflow runs on a `v*` tag so that a release is published only
+  when the tag, `__version__` and this file agree (R398).
+
+### Changed
+
+- `10km mcp`'s `serverInfo.version` is the 10km version (`0.2.0`), no longer
+  `git describe` of its checkout (M12).
+- The image's `latest` tag is the newest build of `main` only; a release tag
+  publishes `X.Y.Z` and no longer moves `latest`.
+
+## [0.1.0] - 2026-11-30
+
+The first release: 10km as it was on `main` at commit e197e8e, before it had a
+version in its code.
+
+- The loop: Planner, Workers, Curator and Auditor sessions, dispatched by
+  `run-loop` or any scheduler, with the `msm` state machine and its database.
+- Operator sessions from a shell or an MCP client: one-shot, interactive on a
+  terminal, stop and cancel.
+- `10km mcp`: the loop over MCP (revision 2026-07-28), read tools for mtv and agents,
+  and write tools for the operator.
+- Settings with one home each (`10km config`, `loop.env`), a budget, gates,
+  notifications, metrics and `10km doctor`.
+- The container image `ghcr.io/<owner>/10km`.

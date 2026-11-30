@@ -197,6 +197,7 @@ Run the commands from your own shell, with `LOOP_ROOT` and `PATH` set as in [Run
 
 ```sh
 10km status               # phase, cycle, Dispatcher, budget, tasks, sessions, issues, audits, repos
+10km version              # 10km's version and the loop's code revision
 ```
 
 For example:
@@ -399,7 +400,9 @@ only.
 
 **Protocol.** MCP revision 2026-07-28 and no other: newline-delimited JSON-RPC 2.0,
 stateless (no `initialize` or `ping`), with the methods `server/discover`,
-`tools/list` and `tools/call`. Every request carries
+`tools/list` and `tools/call`. Every result's `_meta` has
+`io.modelcontextprotocol/serverInfo`, `{"name": "10km", "version": "0.2.0"}`: the 10km
+version. Every request carries
 `io.modelcontextprotocol/protocolVersion` and
 `io.modelcontextprotocol/clientCapabilities` in its `_meta` (without them: -32602);
 `io.modelcontextprotocol/clientInfo` is optional, and its name is the `<client>` in

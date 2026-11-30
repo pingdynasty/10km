@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Usage: scripts/check-release <tag> [root]
+
+Checks that a release tag agrees with the code (docs/requirements.md R398): the tag
+is vX.Y.Z, tenkm/__init__.py's __version__ is X.Y.Z, and CHANGELOG.md has a
+section `## [X.Y.Z]` (Keep a Changelog: `## [X.Y.Z] - YYYY-MM-DD`). root: the
+checkout to check (default: this one). Exit 0 if they agree, else 1 with the
+reason on stderr. The image workflow runs it on every v* tag, before publishing.
+"""
+import os
+import re
+import sys
+
+USAGE = "usage: scripts/check-release <tag> [root]"
+
+
+def fail(message):
+    print(f"check-release: {message}", file=sys.stderr)
+    return 1
+
+
+def main(argv):
+    if not 1 <= len(argv) <= 2:
+        print(USAGE, file=sys.stderr)
+        return 2
+    tag = argv[0]
+    root = argv[1] if len(argv) == 2 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    m = re.fullmatch(r"v(\d+\.\d+\.\d+)", tag)
+    if not m:
+        return fail(f"{tag} is not a release tag: release tags are vX.Y.Z")
+    want = m.group(1)
+    try:
+        with open(os.path.join(root, "tenkm", "__init__.py"), encoding="utf-8") as f:
+            found = re.search(r'(?m)^__version__ = "([^"]*)"', f.read())
+    except OSError as e:
+        return fail(f"can't read tenkm/__init__.py: {e}")
+    if not found:
+        return fail("no __version__ in tenkm/__init__.py")
+    if found.group(1) != want:
+        return fail(f"tag {tag} but __version__ is {found.group(1)}: bump __version__ "
+                    f"to {want} and tag that commit")
+    try:
+        with open(os.path.join(root, "CHANGELOG.md"), encoding="utf-8") as f:
+            changelog = f.read()
+    except OSError as e:
+        return fail(f"can't read CHANGELOG.md: {e}")
+    if not re.search(rf"(?m)^## \[{re.escape(want)}\]", changelog):
+        return fail(f"CHANGELOG.md has no section `## [{want}] - <date>` for {tag}")
+    print(f"check-release: {tag} matches __version__ {want} and CHANGELOG.md")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

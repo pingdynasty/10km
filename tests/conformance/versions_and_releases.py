@@ -1,0 +1,18 @@
+"""Conformance map: Versions and Releases. See tests/conformance.py."""
+SECTION = "Versions and Releases"
+
+V = "tests/test_version.py:"
+
+MAP = {
+    "R396": [V + "TestRevision.test_no_release_tag", V + "TestRevision.test_commits_after_the_last_release",
+             V + "TestRevision.test_at_a_release", V + "TestRevision.test_local_changes",
+             V + "TestRevision.test_takes_no_index_lock", V + "TestRevision.test_without_a_checkout_of_its_own",
+             V + "TestRevision.test_without_git", V + "TestRevision.test_ignores_the_callers_git_dir",
+             V + "TestCommand.test_version_and_dash_dash_version_need_no_loop",
+             V + "TestCommand.test_version_is_semantic"],
+    "R398": [V + "TestReleaseCheck.test_tag_version_and_changelog_agree", V + "TestReleaseCheck.test_refusals",
+             V + "TestReleaseCheck.test_this_checkout_has_a_changelog_entry_for_its_version",
+             V + "TestWorkflow.test_image_workflow_checks_releases"],
+}
+
+PENDING = set()

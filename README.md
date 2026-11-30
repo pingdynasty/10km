@@ -51,6 +51,10 @@ like. To see the central worktrees on the host, add
 `-v "$PWD/central:/home/monkey/loop/central"` (on Linux, writable by uid 1000). Use
 `10km pause` rather than `stop`, which ends the container.
 
+`ghcr.io/pingdynasty/10km` (`:latest`) is the newest build of `main`; each release
+is also published as its version, such as `ghcr.io/pingdynasty/10km:0.2.0`. The
+changes in each release are in [CHANGELOG.md](CHANGELOG.md).
+
 To run your fork, build its image with `docker build -t 10km .` and run `10km`
 instead.
 
@@ -104,6 +108,7 @@ does it in one shot, and leaves starting to you.
 10km create <dir> [--agent NAME] a new loop, from this 10km checkout
 10km kickoff [-- message]       set up the loop
 10km status                     status report
+10km version                    10km's version and the loop's code revision
 10km start                      start the dispatcher; start or resume the loop
 10km pause|resume               stop or continue the loop
 10km stop [--now]               stop the loop and the dispatcher (--now: and the agents)

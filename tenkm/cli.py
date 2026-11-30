@@ -5,6 +5,7 @@
   10km init                       create the database; register the central repos
   10km kickoff [-- message]       set up the loop with OPERATOR_AGENT
   10km status                     status report
+  10km version, 10km --version    the 10km version and the loop's code revision
   10km start                      start run-loop unless one runs; start or resume the loop
   10km pause [--now] [reason]     stop the loop; run-loop keeps running
   10km resume                     resume a stopped loop
@@ -243,6 +244,13 @@ def main(argv=None):
         print(__doc__)
         return 0
     command, args = argv[0], argv[1:]
+    if command in ("version", "--version"):  # R396: needs no loop
+        if args:
+            print(f"usage: 10km {command}", file=sys.stderr)
+            return 1
+        from . import version
+        print(version.info()["text"])
+        return 0
     if command == "msm":
         return msm.main(args)
     if command == "create":  # before loading any loop's config
