@@ -59,7 +59,7 @@ Settings for this host, rather than for the loop (agent commands, tool locations
 | `OPERATOR_AGENT` | The operator's agent, for kickoff and operator sessions; run with `FIRST_MESSAGE` and, for one-shot instructions, `ONE_SHOT=1`. It doesn't fall back to `LOOP_AGENT`. |
 | `AGENT_PATH` | The `PATH` agents find their harness and tools on, and the gates they run, whatever shell started `run-loop` or the command. `10km create` writes the `PATH` it ran with; edit it when tools move. Unset (a loop created before it): agents get the `PATH` of whatever started them, and `10km doctor` warns. |
 
-Every agent 10km launches (the Dispatcher's, `launch-test`'s, kickoff's and operator sessions') gets as `PATH` the loop's `bin` directories, then `<root>/.10km/bin` if it exists (for tools pinned to this loop, such as a `python3`), then `AGENT_PATH`. A `PATH` set in `host.env` is your shell's and 10km's own, and doesn't reach agents while `AGENT_PATH` is set: to give agents a tool, add its directory to `AGENT_PATH`. `AGENT_PATH` doesn't change your shell's `PATH` when you source `host.env`.
+Every agent 10km launches (the Dispatcher's, `launch-test`'s, kickoff's and operator sessions') gets as `PATH` the loop's `bin` directories, then `<root>/.10km/bin` if it exists (for tools pinned to this loop, such as a `python3`), then `AGENT_PATH`. A `PATH` set in `host.env` is your shell's and 10km's own, and doesn't reach agents while `AGENT_PATH` is set, nor the gates and `10km` commands they run, which keep the agent's `PATH`: to give agents a tool, add its directory to `AGENT_PATH`. `AGENT_PATH` is set in `host.env` only; `10km config set` refuses it. `AGENT_PATH` doesn't change your shell's `PATH` when you source `host.env`.
 
 [tenkm/presets.py](../tenkm/presets.py) has commands for Claude Code, kiro-cli, codex, pi and Hermes. There is no default: with no command set, launches fail and `10km doctor` says so. Usage figures (`10km metrics`) come only from harnesses that print them: Claude Code with `--output-format json`, kiro-cli with `--output-format stream-json`.
 
@@ -453,6 +453,6 @@ from `host.env` (see [Configuration](#configuration)). Find the command with
 `AGENT_PATH` to your shell's `PATH`. Without `AGENT_PATH` (a loop created before it),
 agents get the `PATH` of whatever started `run-loop`, which differs between a login
 shell, a non-interactive `ssh` command and cron; `10km doctor` warns and gives the
-line to add. Check with `10km doctor` and `10km launch-test`. A running `run-loop`
-keeps the `host.env` values it started with: restart it (`10km stop`, then
-`10km start`) for its agents to get the new `AGENT_PATH`.
+line to add. Check with `10km doctor` and `10km launch-test`. A change applies to
+agents launched after it, including by the next pass of a running `run-loop`; agents
+already running keep their `PATH`.

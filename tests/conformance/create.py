@@ -17,6 +17,6 @@ MAP = {
              K + "test_install_agent_knows_the_presets_and_checks_names_first",
              K + "test_container_start_creates_the_loop_once"],
     "R385": [C + "test_host_env_pins_the_creating_path",
-             C + "test_any_path_is_written_to_read_back_exactly"],
+             "tests/test_loop.py:TestShellDefault.test_any_path_is_written_to_read_back_exactly"],
     "R343": [C + "test_host_env_sets_up_a_shell", C + "test_host_env_pins_the_creating_path"],
 }

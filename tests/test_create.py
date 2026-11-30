@@ -122,15 +122,6 @@ class TestCreate(CreateCase):
                            capture_output=True, text=True)
         self.assertEqual(p.stdout, "/elsewhere")            # the environment overrides it
 
-    def test_any_path_is_written_to_read_back_exactly(self):  # R385
-        values = ["/a b:/x$y:/q\"r:/b\\s:/t`t:~/h:/s*:/n!", "/sq'x:/br}c:/n\nl", ""]
-        for value in values:
-            line = create.shell_default("AGENT_PATH", value)
-            for sh in [s for s in ("bash", "zsh") if shutil.which(s)]:
-                p = subprocess.run([shutil.which(sh), "-c", line + '; printf %s "$AGENT_PATH"'],
-                                   env={}, capture_output=True, text=True)
-                self.assertEqual(p.stdout, value, f"{sh}: {line}")
-
     def test_without_an_agent_says_so(self):  # R341
         p = self.create("myloop")
         self.assertEqual(p.returncode, 0, p.stderr)

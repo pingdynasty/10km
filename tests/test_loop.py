@@ -4,6 +4,7 @@ Run: python3 -m unittest discover tests
 """
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -16,7 +17,8 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from tenkm import config, dispatch, init, notify, sessions, msm  # noqa: E402
+from tenkm import (config, configcmd, create, dispatch, doctor, init, notify,  # noqa: E402
+                   opsessions, sessions, msm)
 
 
 class LoopCase(unittest.TestCase):
@@ -128,6 +130,97 @@ class TestHostEnv(LoopCase):
         self.write_host_env("exit 3\n")
         cfg = config.load()
         self.assertIn("host.env failed", cfg["TENKM_CONFIG_ERROR"])
+
+
+class TestShellDefault(unittest.TestCase):
+    def test_any_path_is_written_to_read_back_exactly(self):  # R385
+        values = ["/a b:/x$y:/q\"r:/b\\s:/t`t:~/h:/s*:/n!", "/sq'x:/br}c:/n\nl", ""]
+        for value in values:
+            line = create.shell_default("AGENT_PATH", value)
+            for sh in [s for s in ("bash", "zsh") if shutil.which(s)]:
+                p = subprocess.run([shutil.which(sh), "-c", line + '; printf %s "$AGENT_PATH"'],
+                                   env={}, capture_output=True, text=True)
+                self.assertEqual(p.stdout, value, f"{sh}: {line}")
+            p = subprocess.run(["bash", "-c", line + '; printf %s "$AGENT_PATH"'],
+                               env={"AGENT_PATH": "/env"}, capture_output=True, text=True)
+            self.assertEqual(p.stdout, "/env")  # the environment overrides it
+
+
+class TestAgentPath(LoopCase):
+    """R386-R389 without launching agents: the PATH agents' environments get."""
+
+    def write_host_env(self, *lines):
+        with open(config.host_env_path(self.root), "w") as f:
+            f.write("\n".join(lines) + "\n")
+
+    def test_bins_then_own_bin_then_agent_path_else_the_callers(self):  # R386 R387
+        cfg = self.reload(AGENT_PATH="/pinned:/usr/bin")
+        self.assertEqual(config.agent_path(cfg, ("/front",), "/caller"), "/front:/pinned:/usr/bin")
+        own = os.path.join(self.root, ".10km", "bin")
+        os.makedirs(own)
+        self.assertEqual(config.agent_path(cfg, ("/front",), "/caller"),
+                         os.pathsep.join(["/front", own, "/pinned:/usr/bin"]))
+        os.environ.pop("AGENT_PATH", None)
+        self.assertEqual(config.agent_path(config.load(), ("/front",), "/caller"),
+                         os.pathsep.join(["/front", own, "/caller"]))
+
+    def test_agent_environments_get_it_and_are_marked(self):  # R386 R387
+        loop_bin = os.path.join(self.cfg.repo_path("loop"), "bin")
+        caller = os.environ["PATH"]
+        pinned = "/pinned" + os.pathsep + caller
+        with mock.patch.dict(os.environ, {config.PINNED: "1"}):
+            cfg = self.reload(AGENT_PATH=pinned)
+            env = dispatch.Pass(cfg).agent_env("s1", "/p", "hi")
+            self.assertEqual(env["PATH"], os.pathsep.join([loop_bin, config.BIN, pinned]))
+            self.assertEqual(env[config.PINNED], "1")
+            env = opsessions.operator_env(cfg, "s1", base={"PATH": "/caller"})
+            self.assertEqual(env["PATH"], os.pathsep.join([loop_bin, pinned]))
+            self.assertEqual(env[config.PINNED], "1")
+            os.environ.pop("AGENT_PATH", None)
+            cfg = config.load()
+            env = dispatch.Pass(cfg).agent_env("s1", "/p", "hi")
+            self.assertEqual(env["PATH"], os.pathsep.join([loop_bin, config.BIN, caller]))
+            self.assertNotIn(config.PINNED, env)
+            env = opsessions.operator_env(cfg, base={"PATH": "/caller", config.PINNED: "1"})
+            self.assertEqual(env["PATH"], os.pathsep.join([loop_bin, "/caller"]))
+            self.assertNotIn(config.PINNED, env)      # not inherited without AGENT_PATH
+
+    def test_a_command_in_a_pinned_agent_keeps_its_path(self):  # R389
+        start = os.environ["PATH"]
+        self.write_host_env('PATH="/host/tools:$PATH"',
+                            create.shell_default("AGENT_PATH", "/pinned" + os.pathsep + start))
+        os.environ.pop("AGENT_PATH", None)
+        cfg = config.load()                            # run-loop
+        self.assertEqual(os.environ["PATH"], "/host/tools:" + start)
+        env = dispatch.Pass(cfg).agent_env("s1", "/p", "hi")
+        self.assertTrue(env["PATH"].endswith(os.pathsep + "/pinned" + os.pathsep + start))
+        with mock.patch.dict(os.environ, env, clear=True):
+            config.load()                              # e.g. `10km gate` in the agent
+            self.assertEqual(os.environ["PATH"], env["PATH"])
+        env.pop(config.PINNED)
+        with mock.patch.dict(os.environ, env, clear=True):
+            config.load()                              # unpinned: host.env's PATH applies
+            self.assertEqual(os.environ["PATH"], "/host/tools:" + env["PATH"])
+
+    def test_an_edit_applies_to_the_next_load(self):  # R386
+        self.write_host_env('AGENT_PATH="${AGENT_PATH-/old}"')
+        os.environ.pop("AGENT_PATH", None)
+        self.assertEqual(config.load()["AGENT_PATH"], "/old")   # run-loop exports it
+        self.write_host_env('AGENT_PATH="${AGENT_PATH-/new}"')
+        self.assertEqual(config.load()["AGENT_PATH"], "/new")   # the next pass reads it
+
+    def test_doctor_suggests_the_path_the_command_started_with(self):  # R388
+        self.write_host_env('PATH="/host/tools:$PATH"')
+        start = os.environ["PATH"]
+        os.environ.pop("AGENT_PATH", None)
+        [(status, _, detail)] = doctor.check_agent_path(config.load())
+        self.assertEqual(status, doctor.WARN)
+        self.assertTrue(detail.endswith(create.shell_default("AGENT_PATH", start)), detail)
+
+    def test_config_set_refuses_it_as_a_host_setting(self):  # R372
+        with self.assertRaises(configcmd.ConfigError) as e:
+            configcmd.check(self.cfg, "AGENT_PATH", "/x")
+        self.assertIn("is a host setting: set it in", str(e.exception))
 
 
 class TestStatePaths(LoopCase):

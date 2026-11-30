@@ -18,7 +18,7 @@ import sys
 import threading
 
 from . import dispatch, gate, init, msm, runloop, timefmt
-from .config import BIN
+from .config import BIN, PINNED
 
 START_WAIT = 60  # at most, seconds `start` waits for run-loop to say it holds its lock
 STOP_WAIT = 60  # at most, seconds `stop` waits for run-loop's pass to end
@@ -76,7 +76,9 @@ def spawn(cfg):
             with open(log, "ab") as f:
                 subprocess.Popen([script], stdin=subprocess.DEVNULL, stdout=f, stderr=f,
                                  start_new_session=True, pass_fds=(ready_w,),
-                                 env=dict(os.environ, LOOP_ROOT=cfg.root, **{runloop.READY_FD: str(ready_w)}))
+                                 env=dict({k: v for k, v in os.environ.items()
+                                           if k != PINNED},  # not an agent's (R389)
+                                          LOOP_ROOT=cfg.root, **{runloop.READY_FD: str(ready_w)}))
         finally:
             os.close(ready_w)
         # run-loop writes a byte once it holds its lock; the pipe closes (EOF) if it

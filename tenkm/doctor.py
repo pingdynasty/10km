@@ -179,7 +179,7 @@ def check_agent_path(cfg):
     """R388: without AGENT_PATH, agents get the PATH of whatever started them."""
     if cfg.get("AGENT_PATH"):
         return [(True, "agent PATH", cfg["AGENT_PATH"])]
-    line = create.shell_default("AGENT_PATH", os.environ.get("PATH", ""))
+    line = create.shell_default("AGENT_PATH", config.caller_path())
     return [(WARN, "agent PATH", "AGENT_PATH not set: agents get the PATH of the shell that "
              "started run-loop or the command, and may not find their tools. To pin this "
              f"PATH, add to {cfg.get('LOOP_HOST_ENV_PATH') or 'host.env'}: {line}")]

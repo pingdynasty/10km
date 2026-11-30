@@ -581,7 +581,8 @@ class TestDispatchScript(ScriptCase):
         tools = testenv.pinned_tools(self)
         pinned = tools + os.pathsep + os.environ["PATH"]   # the caller's PATH lacks tools
         with open(os.path.join(self.loop.root, "host.env"), "w") as f:
-            f.write(create.shell_default("AGENT_PATH", pinned) + "\n")
+            f.write('PATH="/host/tools:$PATH"\n'      # 10km's own, not agents' (R389)
+                    + create.shell_default("AGENT_PATH", pinned) + "\n")
         own = os.path.join(self.loop.root, ".10km", "bin")
         os.makedirs(own)
         self.loop.start()

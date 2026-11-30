@@ -24,12 +24,15 @@ NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 DEFAULT = re.compile(r'^([A-Z][A-Z0-9_]*)="\$\{\1-', re.M)
 ROLE_TIMEOUTS = ("PLANNER_TIMEOUT", "WORKER_TIMEOUT", "CURATOR_TIMEOUT", "AUDITOR_TIMEOUT")
 HOST_SETTINGS = ("LOOP_AGENT", "PLANNER_AGENT", "WORKER_AGENT", "CURATOR_AGENT",
-                 "AUDITOR_AGENT", "OPERATOR_AGENT")
+                 "AUDITOR_AGENT", "OPERATOR_AGENT", "AGENT_PATH")
 # The settings load() exported from host.env: {name: [the value before, the value
 # exported]}, as JSON. A child process reads it to tell them from settings its
 # caller set, so it reads the files again with the same precedence (R338, R371).
 EXPORTED = "LOOP_EXPORTED"
 SHELL_VARS = ("_", "SHLVL", "PWD", "OLDPWD")  # bash's own, not host.env's
+# Set in an agent's environment when AGENT_PATH gave it its PATH: a 10km command run
+# there (a gate, say) keeps that PATH, whatever host.env does to PATH (R389).
+PINNED = "TENKM_AGENT_PATH"
 
 
 class Config(dict):
@@ -250,6 +253,22 @@ def agent_path(cfg, front=(), caller=None):
     return os.pathsep.join(parts + [cfg.get("AGENT_PATH") or caller])
 
 
+def set_agent_path(cfg, env, front=()):
+    """Give env, an agent's environment, the agent's PATH (agent_path, from env's
+    PATH), and mark it pinned when AGENT_PATH set it (PINNED), else unmark it."""
+    env["PATH"] = agent_path(cfg, front, env.get("PATH", ""))
+    if cfg.get("AGENT_PATH"):
+        env[PINNED] = "1"
+    else:
+        env.pop(PINNED, None)
+    return env
+
+
+def caller_path():
+    """The PATH this command was started with, before load() exported host.env's."""
+    return _caller_env().get("PATH", "")
+
+
 def host_env_path(root):
     """This host's settings: <root>/host.env, outside the repos."""
     return os.path.join(root, "host.env")
@@ -264,7 +283,8 @@ def load(root=None):
     where that wins), so agents, gates and every command they run inherit it; it is
     recorded in LOOP_EXPORTED, so a child's load() takes it for host.env's, not the
     caller's, and reads the files again: a change to config.json applies to the
-    next command that loads the settings, even under a long-running run-loop."""
+    next command that loads the settings, even under a long-running run-loop. In an
+    agent whose PATH AGENT_PATH set (PINNED), PATH stays as the agent got it (R389)."""
     env = _caller_env()
     if root:
         env["LOOP_ROOT"] = root
@@ -294,6 +314,9 @@ def load(root=None):
             host_set = {k for k, v in hosted.items()
                         if env.get(k) != v and k not in SHELL_VARS}
             env = _pairs(items[items.index("TENKM_CONFIG_OK=1") + 1:])
+            if given.get(PINNED) and "PATH" in given:  # in an agent: its PATH (R389)
+                host_set.discard("PATH")
+                env["PATH"] = given["PATH"]
         else:
             # A broken config must not stop the loop; keep the environment and report.
             failed = "config.env" if "TENKM_HOST_ENV=0" in items else "host.env"

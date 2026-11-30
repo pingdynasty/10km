@@ -59,8 +59,8 @@ def operator_env(cfg, session=None, message="", one_shot=False, base=None):
            if k not in ("LOOP_SESSION", "SESSION", "FIRST_MESSAGE", "ONE_SHOT")}
     loop = cfg.repo_path("loop")
     env.update(LOOP_ROOT=cfg.root, MSM_DB=cfg.db, MSM_LOG=cfg.action_log,
-               PATH=config.agent_path(cfg, (os.path.join(loop, "bin"),), env.get("PATH", "")),
                PYTHONPATH=os.pathsep.join(p for p in (loop, env.get("PYTHONPATH")) if p))
+    config.set_agent_path(cfg, env, (os.path.join(loop, "bin"),))
     if session:
         env.update(LOOP_SESSION=session, SESSION=session)
     if message:
