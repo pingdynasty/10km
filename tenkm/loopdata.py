@@ -35,6 +35,7 @@ MAX_SPANS = 3000              # largest sessions.timeline limit (mtv 0.1's fixed
 MAX_TAIL = 2_000_000          # largest sessions.log tail_bytes (mtv 0.1's fixed tail)
 HOUR_DEFAULT = 7 * 86400      # M53: metrics.buckets by=hour defaults to the last 7 days
 STATUS_TIMEOUT = 120          # M56: status.report's time-out, as writes'
+STATUS_JSON_CAP = 4 * 1024 * 1024  # M114: status.get's stdout; the report itself is capped (R394)
 REPO_CACHE_SECS = 30
 GIT_TIMEOUT = 30              # sessions.worktrees' and sessions.get's git calls, each
 MAX_COMMITS = 1000            # largest sessions.worktrees max_commits
@@ -915,13 +916,14 @@ class LoopData:
                 'ms': figures.get('duration_ms'), 'turns': figures.get('num_turns'),
                 'credits': figures.get('credits')}
 
-    def run_10km(self, args):
+    def run_10km(self, args, stdout_cap=None):
         """`10km <args>` for this loop through the write tools' runner (its own process
         group, killed after the time-out; output in temporary files): {code, stdout,
         stderr, secs}, or ToolError when it couldn't run or timed out (M56)."""
         what = ' '.join(['10km', *args])
+        extra = {} if stdout_cap is None else {'stdout_cap': stdout_cap}
         result, timed_out = run_script(self.tenkm, args, dict(os.environ, LOOP_ROOT=self.root),
-                                       self.status_timeout, label=what)
+                                       self.status_timeout, label=what, **extra)
         if timed_out:
             raise ToolError(f'{what} timed out after {self.status_timeout} s')
         if result['code'] is None:
@@ -936,7 +938,9 @@ class LoopData:
         """`10km status --json` for this loop, its object (R394, M114), with status.report's
         time-out; ToolError when it fails or prints no JSON object."""
         self.check_db()
-        result = self.run_10km(['status', '--json'])
+        result = self.run_10km(['status', '--json'], stdout_cap=STATUS_JSON_CAP + 1)
+        if result['code'] == 0 and len(result['stdout'].encode()) > STATUS_JSON_CAP:
+            raise ToolError(f'10km status --json: output truncated (over {STATUS_JSON_CAP} bytes)')
         if result['code'] != 0:
             raise ToolError(f"10km status --json exited {result['code']}: "
                             f"{result['stderr'].strip() or 'no message'}")
@@ -945,7 +949,9 @@ class LoopData:
         except ValueError:
             data = None
         if not isinstance(data, dict):
-            raise ToolError('10km status --json printed no JSON object: is its 10km older than --json?')
+            out = ' '.join(result['stdout'].split())
+            raise ToolError('10km status --json printed no JSON object'
+                            + (f': {out[:200]}' if out else ''))
         return data
 
 
@@ -1017,21 +1023,24 @@ STATUS = _obj({
                    null=True),
     'cycle': _obj({'id': I, 'status': S, 'planned_at': S0, 'headline': S0, 'report': S0,
                    'tasks': _arr(_obj({'id': S, 'shortname': S, 'status': S, 'session': S0},
-                                      ('id', 'shortname', 'status', 'session')))},
-                  ('id', 'status', 'planned_at', 'headline', 'report', 'tasks'), null=True),
-    'sessions': _obj({'active': _arr(_STATUS_ACTIVE), 'inactive': _arr(_STATUS_INACTIVE)},
-                     ('active', 'inactive')),
+                                      ('id', 'shortname', 'status', 'session'))), 'tasks_total': I},
+                  ('id', 'status', 'planned_at', 'headline', 'report', 'tasks', 'tasks_total'), null=True),
+    'sessions': _obj({'active': _arr(_STATUS_ACTIVE), 'inactive': _arr(_STATUS_INACTIVE),
+                      'active_total': I, 'inactive_total': I},
+                     ('active', 'inactive', 'active_total', 'inactive_total')),
     'escalations': _arr(_obj({'id': S, 'severity': S, 'title': S, 'assignee_role': S0, 'created_at': S0,
                               'open_secs': I0},
                              ('id', 'severity', 'title', 'assignee_role', 'created_at', 'open_secs'))),
-    'backlog_open': I,
+    'escalations_total': I, 'backlog_open': I,
     'answered': _arr(_obj({'id': S, 'type': S, 'title': S, 'assigner_role': S0, 'answered_at': S0},
                           ('id', 'type', 'title', 'assigner_role', 'answered_at'))),
-    'audits': _obj({'count': I, 'last_at': S0}, ('count', 'last_at')),
+    'answered_total': I, 'audits': _obj({'count': I, 'last_at': S0}, ('count', 'last_at')),
     'repos': _arr(_obj({'name': S, 'branch': S, 'commit': S0, 'committed_at': S0, 'subject': S0},
                        ('name', 'branch', 'commit', 'committed_at', 'subject'))),
+    'repos_total': I, 'truncated': B,
 }, ('format', 'project', 'generated_at', 'version', 'loop', 'dispatcher', 'budget', 'cycle', 'sessions',
-    'escalations', 'backlog_open', 'answered', 'audits', 'repos'))
+    'escalations', 'escalations_total', 'backlog_open', 'answered', 'answered_total', 'audits', 'repos',
+    'repos_total', 'truncated'))
 
 OUT = {
     'loop.live': _obj({

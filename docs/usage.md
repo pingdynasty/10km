@@ -239,7 +239,9 @@ Agents raise escalations as issues for the Planner, Curator, Auditor or you. The
 
 ### Status as JSON
 
-`10km status --json` prints the same report as one JSON object, for programs such as mtv; over MCP it is the read tool `status.get`. Times are ISO 8601 in UTC, to the second (`"2026-11-15T18:47:10Z"`), or null when unknown; durations are whole seconds. Nothing is formatted for reading except `version.text`, `budget.error`, and what agents and git wrote (titles, headlines, reports, commit subjects); how long ago something happened is `generated_at` minus its time. Fields are added over time; `format` changes only when one is renamed, removed or changes meaning. Without a database, `10km status` (with or without `--json`) prints nothing on stdout and exits non-zero, saying so on stderr.
+`10km status --json` prints the same report as one JSON object, for programs such as mtv; over MCP it is the read tool `status.get`. Times are ISO 8601 in UTC, to the second (`"2026-11-15T18:47:10Z"`), or null when unknown; durations are whole seconds. Nothing is formatted for reading except `version.text`, `budget.error`, and what agents and git wrote (titles, headlines, reports, commit subjects); how long ago something happened is `generated_at` minus its time. Fields are added over time; `format` changes only when one is renamed, removed or changes meaning. It is compact, one line, unless stdout is a terminal, where it is indented.
+
+The report is bounded, so it stays small (`status.get` keeps under MCP's 16 KB payload budget): each list (a cycle's tasks, active and waiting sessions, escalations, answered issues, repos) keeps its first 10 items, with its full count beside it (`tasks_total`, `active_total`, `inactive_total`, `escalations_total`, `answered_total`, `repos_total`), and text agents wrote is cut to 100 characters (a stop reason and a cycle's headline to 200, its report to 400), ending in `...`. `truncated` is true when anything was left out; `msm` lists everything. The text report has the same bounds, with a line `... and N more` under a list that was cut. Without a database, `10km status` (with or without `--json`) prints nothing on stdout and exits non-zero, saying so on stderr.
 
 ```
 {
@@ -264,25 +266,31 @@ Agents raise escalations as issues for the Planner, Curator, Auditor or you. The
   "id": 1, "status": "open", "planned_at": "2026-11-15T18:35:00Z",
   "headline": "PH1: ...", "report": null,
   "tasks": [{"id": "1-1-...", "shortname": "msm-fixes", "status": "done",
-             "session": "cycle1-worker1-uru425rs"}]},
+             "session": "cycle1-worker1-uru425rs"}],
+  "tasks_total": 2},                  every task; the list keeps the first 10
  "sessions": {
   "active": [{"name": "cycle1-curator-y7hgc9yb", "role": "curator", "cycle": 1,
-              "started_at": "2026-11-15T18:47:00Z", "running_secs": 25,
+              "started_at": "2026-11-15T18:46:45Z", "running_secs": 25,
               "timeout_secs": 3600,          null for an operator session (none)
               "handle": "process:20940:...", "pid": 20940}],   pid: a process launcher's
   "inactive": [{"name": "cycle1-planner-48y3tkot", "role": "planner", "cycle": 1,
                 "status": "done", "started_at": "2026-11-15T18:33:00Z",
-                "ended_at": "2026-11-15T18:37:00Z", "ran_secs": 240}]},   waiting to be curated or closed
+                "ended_at": "2026-11-15T18:37:00Z", "ran_secs": 240}],   waiting to be curated or closed
+  "active_total": 1, "inactive_total": 3},
  "escalations": [{"id": "...", "severity": "high", "title": "Which parser?",   open ones, blocking first
                   "assignee_role": "planner", "created_at": "2026-11-15T18:35:00Z",
                   "open_secs": 730}],
+ "escalations_total": 1,
  "backlog_open": 0,                 open backlog items
  "answered": [{"id": "...", "type": "escalation", "title": "...", "assigner_role": "curator",
                "answered_at": "..."}],   answered, waiting for their assigner to resolve them
+ "answered_total": 1,
  "audits": {"count": 0, "last_at": null},
  "repos": [{"name": "loop", "branch": "main", "commit": "47b55b0",   each repo's main branch;
             "committed_at": "2026-11-15T18:47:10Z",                 commit, committed_at and
-            "subject": "Kickoff: goals, plan and settings"}]        subject null: no commits
+            "subject": "Kickoff: goals, plan and settings"}],       subject null: no commits
+ "repos_total": 2,
+ "truncated": false                 true: a list or a text was cut
 }
 ```
 

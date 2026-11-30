@@ -15,6 +15,13 @@ from . import budget, control, dispatch, gitutil, msm, runloop, timefmt, version
 from .metrics import table
 
 FORMAT = 1
+# The report's bounds (R394), so it stays small for programs (status.get, M57): each
+# list keeps its first LIST_CAP items, with its total beside it; agent-written text
+# is cut to TEXT_CAP characters (a cycle's report to REPORT_CAP), ending in CUT.
+LIST_CAP = 10
+TEXT_CAP = 100
+REPORT_CAP = 400
+CUT = "..."
 
 
 def _pid(handle):
@@ -118,6 +125,41 @@ def _repos(cfg):
     return rows
 
 
+def _bound(data):
+    """Caps data's lists and cuts its long text (R394), in place; sets `truncated`
+    when anything was left out, and each list's total beside it."""
+    cut = []
+
+    def text(d, key, cap=TEXT_CAP):
+        v = d.get(key)
+        if isinstance(v, str) and len(v) > cap:
+            d[key] = v[:cap - len(CUT)] + CUT
+            cut.append(key)
+
+    def first(d, key, total_key):
+        d[total_key] = len(d[key])
+        if len(d[key]) > LIST_CAP:
+            d[key] = d[key][:LIST_CAP]
+            cut.append(key)
+        return d[key]
+
+    text(data["loop"], "reason", 2 * TEXT_CAP)
+    if data["cycle"]:
+        text(data["cycle"], "headline", 2 * TEXT_CAP)
+        text(data["cycle"], "report", REPORT_CAP)
+        for t in first(data["cycle"], "tasks", "tasks_total"):
+            text(t, "shortname")
+    for kind in ("active", "inactive"):
+        first(data["sessions"], kind, kind + "_total")
+    for key in ("escalations", "answered"):
+        for i in first(data, key, key + "_total"):
+            text(i, "title")
+    for r in first(data, "repos", "repos_total"):
+        text(r, "subject")
+    data["truncated"] = bool(cut)
+    return data
+
+
 def collect(cfg, now=None):
     """The status report's data (R394); `now` fixes the clock, for tests."""
     now = (timefmt.parse(now) or timefmt.now()).replace(microsecond=0)
@@ -134,7 +176,7 @@ def collect(cfg, now=None):
         audits = m.list("audit")
     escalations = sorted((i for i in issues if i["type"] == "escalation"),
                          key=lambda i: i["severity"] != "blocking")
-    return {
+    return _bound({
         "format": FORMAT,
         "project": cfg.project_name,
         "generated_at": timefmt.iso(now),
@@ -157,7 +199,7 @@ def collect(cfg, now=None):
         "audits": {"count": len(audits),
                    "last_at": timefmt.iso(audits[-1]["created_at"]) if audits else None},
         "repos": _repos(cfg),
-    }
+    })
 
 
 # --- text ---------------------------------------------------------------------
@@ -213,6 +255,12 @@ def text(data, tz=None):
     happened and how long ago."""
     now = data["generated_at"]
 
+    def more(rows, total, indent="  "):
+        """R394: the line saying how many a capped list left out."""
+        n = total - len(rows)
+        return [f"{indent}... and {n} more (10km status --json has the totals; msm lists all)"] \
+            if n > 0 else []
+
     def clock(t):
         return timefmt.clock(t, now, tz)
 
@@ -232,29 +280,35 @@ def text(data, tz=None):
             lines.append(f"  {cycle['headline']}")
         lines += table([(t["status"], t["shortname"], t["session"] or "")
                          for t in cycle["tasks"]])
+        lines += more(cycle["tasks"], cycle["tasks_total"])
         if cycle["report"]:
             lines.append(f"  Report: {cycle['report']}")
-    active, inactive = data["sessions"]["active"], data["sessions"]["inactive"]
-    lines.append(f"\nActive sessions: {len(active)}")
+    sessions = data["sessions"]
+    active, inactive = sessions["active"], sessions["inactive"]
+    lines.append(f"\nActive sessions: {sessions['active_total']}")
     lines += table([(s["name"], f"started {clock(s['started_at'])}",
                      f"running for {_duration(s['running_secs'])}"
                      + ("" if s["timeout_secs"] is None else f" of {_limit(s['timeout_secs'])}"),
                      f"pid {s['pid']}" if s["pid"] is not None else s["handle"] or "no handle")
                     for s in active])
+    lines += more(active, sessions["active_total"])
     if inactive:
-        lines.append(f"Waiting to be curated or closed: {len(inactive)}")
+        lines.append(f"Waiting to be curated or closed: {sessions['inactive_total']}")
         lines += table([(s["name"], f"started {clock(s['started_at'])}",
                          f"ran {_duration(s['ran_secs'])}",
                          f"{s['status']} {timefmt.ago(s['ended_at'], now)}") for s in inactive])
-    lines.append(f"\nOpen escalations: {len(data['escalations'])}")
+        lines += more(inactive, sessions["inactive_total"])
+    lines.append(f"\nOpen escalations: {data['escalations_total']}")
     for i in data["escalations"]:
         lines.append(f"  [{i['severity']}] {i['title']}  -> {i['assignee_role'] or '?'}"
                      f"  raised {clock(i['created_at'])}, open for {_duration(i['open_secs'])}")
+    lines += more(data["escalations"], data["escalations_total"])
     lines.append(f"Open backlog items: {data['backlog_open']}")
-    lines.append(f"Answered issues: {len(data['answered'])}")
+    lines.append(f"Answered issues: {data['answered_total']}")
     for i in data["answered"]:
         lines.append(f"  [{i['type']}] {i['title']}  -> {i['assigner_role'] or '?'}"
                      f"  answered {when(i['answered_at'])}")
+    lines += more(data["answered"], data["answered_total"])
     audits = data["audits"]
     lines.append(f"Audits: {audits['count']}"
                  + (f", last {when(audits['last_at'])}" if audits["last_at"] else ""))
@@ -265,6 +319,7 @@ def text(data, tz=None):
                      r["subject"]) if r["commit"] else
                     (r["name"], r["branch"], "-", "-", "(no commits)"))
     lines += table(rows, indent="")
+    lines += more(data["repos"], data["repos_total"], indent="")
     lines.append(f"\n{data['version']['text']}")
     return _printable("\n".join(lines))
 

@@ -14,7 +14,9 @@ The notable changes in each release of 10km. The format follows
   `local changes` when the central loop worktree has uncommitted changes, or
   `(revision unavailable)` when git can't read it (R396).
 - `10km status --json`: the status report as a JSON object, with ISO 8601 UTC times
-  and durations in seconds, documented in docs/usage.md (R394).
+  and durations in seconds, documented in docs/usage.md (R394). It is compact
+  unless stdout is a terminal. The report (text and JSON) shows at most 10 items
+  per list, with the totals, and cuts long agent text, so it stays small.
 - `10km mcp`: the read tool `status.get`, the object `10km status --json` prints
   (M114).
 - The status report ends with the version line (R397).

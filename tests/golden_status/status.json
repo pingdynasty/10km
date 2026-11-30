@@ -8,6 +8,7 @@
    "type": "escalation"
   }
  ],
+ "answered_total": 1,
  "audits": {
   "count": 1,
   "last_at": "2026-11-15T12:00:00Z"
@@ -42,7 +43,8 @@
     "shortname": "docs",
     "status": "waiting"
    }
-  ]
+  ],
+  "tasks_total": 2
  },
  "dispatcher": {
   "interval_secs": 60,
@@ -74,6 +76,7 @@
    "title": "Which parser?"
   }
  ],
+ "escalations_total": 2,
  "format": 1,
  "generated_at": "2026-11-15T18:47:10Z",
  "loop": {
@@ -100,6 +103,7 @@
    "subject": "Parser: split on spaces"
   }
  ],
+ "repos_total": 2,
  "sessions": {
   "active": [
    {
@@ -123,6 +127,7 @@
     "timeout_secs": null
    }
   ],
+  "active_total": 2,
   "inactive": [
    {
     "cycle": null,
@@ -133,8 +138,10 @@
     "started_at": "2026-11-14T21:00:00Z",
     "status": "done"
    }
-  ]
+  ],
+  "inactive_total": 1
  },
+ "truncated": false,
  "version": {
   "commit": "a1b2c3d",
   "commits_after": 4,

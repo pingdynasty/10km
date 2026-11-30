@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 import schemacheck  # noqa: E402
 from test_loop import LoopCase  # noqa: E402
+from test_mcp import Client  # noqa: E402
 from tenkm import control, loopdata, msm, runloop, status  # noqa: E402
 
 GOLDEN = os.path.join(testenv.TESTS, "golden_status")
@@ -86,6 +87,29 @@ class TestText(unittest.TestCase):
         self.assertEqual(schemacheck.validate(loopdata.OUT["status.get"], data), [])
         self.assertIn("\nBudget: BUDGET_TOTAL 'lots' is not a number above 0 (from config.json); "
                       "not checked\n", status.text(data, CET))
+
+
+class TestBounds(unittest.TestCase):
+    def test_lists_capped_and_text_cut(self):  # R394
+        data = load_golden()
+        many = 3 * status.LIST_CAP
+        data["repos"] = [dict(data["repos"][0], name=f"r{n}", subject="s" * 500) for n in range(many)]
+        data["escalations"] = [dict(data["escalations"][0], id=f"e{n}", title="t" * 500)
+                               for n in range(many)]
+        data["cycle"]["report"] = "r" * 5000
+        for key in [k for k in data if k.endswith("_total")] + ["truncated"]:
+            del data[key]
+        status._bound(data)
+        self.assertTrue(data["truncated"])
+        self.assertEqual((len(data["repos"]), data["repos_total"]), (status.LIST_CAP, many))
+        self.assertEqual(data["escalations_total"], many)
+        self.assertEqual(data["escalations"][0]["title"], "t" * (status.TEXT_CAP - 3) + "...")
+        self.assertEqual(len(data["cycle"]["report"]), status.REPORT_CAP)
+        self.assertTrue(data["cycle"]["report"].endswith(status.CUT))
+        text = status.text(data, CET)
+        self.assertIn("\nOpen escalations: 30\n", text)
+        self.assertEqual(text.count(f"... and {many - status.LIST_CAP} more"), 2)  # escalations, repos
+        self.assertFalse(load_golden()["truncated"])
 
 
 class TestCollect(LoopCase):
@@ -161,6 +185,7 @@ class TestCollect(LoopCase):
         p = subprocess.run([os.path.join(testenv.BIN, "10km"), "status", "--json"], env=env,
                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(p.stdout.count("\n"), 1)   # compact: not a terminal
         data = json.loads(p.stdout)
         self.assertEqual(schemacheck.validate(loopdata.OUT["status.get"], data), [])
         want = status.collect(self.cfg, now=data["generated_at"])
@@ -200,6 +225,48 @@ class TestCollect(LoopCase):
         self.assertTrue(control.overdue(cfg, "2026-11-15T18:51:03Z"))
         self.assertIn("OVERDUE (DISPATCH_INTERVAL 90.5s)",
                       status.report(cfg, now="2026-11-15T18:51:03Z"))
+
+    def test_a_large_loop_is_capped_and_under_the_payload_budget(self):  # R394 M57 M114
+        self.build()
+        many, long = 4 * status.LIST_CAP, "x" * 2000
+        with self.m() as m:
+            db = m.db
+            db.execute("UPDATE cycles SET headline = ?, report = ?", (long, long))
+            db.execute("UPDATE loop SET reason = ?", (long,))
+            for n in range(many):
+                db.execute("INSERT INTO tasks (id, seq, cycle, shortname, instructions, branch, status, "
+                           "created_at) VALUES (?, ?, 1, ?, 'x', 'b', 'waiting', '2026-11-15T18:35:00Z')",
+                           (f"1-{n + 10}-big", n + 10, f"task-{n}-" + long))
+                for status_, ended in (("active", None), ("done", "2026-11-15T18:30:00Z")):
+                    db.execute("INSERT INTO sessions (name, role, cycle, status, handle, started_at, "
+                               "ended_at) VALUES (?, 'worker', 1, ?, ?, '2026-11-15T18:00:00Z', ?)",
+                               (f"cycle1-worker{n}-{status_}-{'k' * 40}", status_,
+                                f"process:999999999:{'h' * 40}", ended))
+                for kind, st in (("escalation", "open"), ("escalation", "answered")):
+                    db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, severity, "
+                               "status, created_at, answered_at) VALUES (?, ?, ?, 'curator', 'operator', "
+                               "'high', ?, '2026-11-15T16:00:00Z', '2026-11-15T17:00:00Z')",
+                               (f"{st}-{n}-{'i' * 20}", kind, f"{st} {n} " + long, st))
+        data = status.collect(self.cfg, now=NOW)
+        self.assertTrue(data["truncated"])
+        self.assertEqual((data["sessions"]["active_total"], len(data["sessions"]["active"])),
+                         (many + 2, status.LIST_CAP))
+        self.assertEqual((data["cycle"]["tasks_total"], data["escalations_total"], data["answered_total"]),
+                         (many + 2, many + 2, many + 1))
+        env = dict(os.environ, LOOP_ROOT=self.root)
+        p = subprocess.Popen([os.path.join(testenv.BIN, "10km"), "mcp", "--read-only"], env=env,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        client = Client(p.stdin, p.stdout)
+        self.addCleanup(client.close)
+        rid = client.request("tools/call", {"name": "status.get", "arguments": {}})
+        message = client.reply(rid)
+        result = message["result"]
+        self.assertFalse(result["isError"], result["content"])
+        self.assertTrue(result["structuredContent"]["truncated"])
+        size = len(json.dumps(result, separators=(",", ":")).encode())
+        self.assertLess(size, 16 * 1024, size)
 
     def test_without_a_database(self):  # R394
         os.remove(self.cfg.db)

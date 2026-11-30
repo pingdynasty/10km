@@ -458,8 +458,8 @@ class TestPayloadBudget(Base):
                     'sessions.get': {'name': 'cycle3-worker1-cccc'}, 'sessions.log': {'name': 'cycle3-worker1-cccc'},
                     'docs.get': {'name': 'GOALS'}}
             for name, t in tools.items():
-                if name in ('status.report', 'status.get'):
-                    continue        # 10km status's; its size is the status report's (tests/test_mcp_read.py)
+                if name == 'status.report':
+                    continue        # 10km status's text; its size is the status report's
                 with self.subTest(fixture=kind, tool=name):
                     try:
                         out = t['handler'](args.get(name, {}))
@@ -871,6 +871,16 @@ class TestStatusReport(Base):
                          'print(json.dumps({"argv": sys.argv[1:], "root": os.environ["LOOP_ROOT"]}))\n')
         self.assertEqual(self.call(LoopData(root, tenkm=stub), 'status.get'),
                          {'argv': ['status', '--json'], 'root': root})
+
+    def test_status_get_output_truncated(self):
+        """M114: output over status.get's cap is a tool error that says so."""
+        root, _ = self.loop('basic')
+        stub = self.stub('import sys\nsys.stdout.write("{" + " " * 300 + "}")\n')
+        with mock.patch.object(loopdata, 'STATUS_JSON_CAP', 100), self.assertRaises(ToolError) as cm:
+            self.call(LoopData(root, tenkm=stub), 'status.get')
+        self.assertIn('output truncated', str(cm.exception))
+        with mock.patch.object(loopdata, 'STATUS_JSON_CAP', 1000):   # under it: whole
+            self.assertEqual(self.call(LoopData(root, tenkm=stub), 'status.get'), {})
 
     def test_status_get_errors(self):
         """M114: a non-zero exit, output that isn't a JSON object, or a time-out is a tool error."""

@@ -61,8 +61,8 @@ def in_container(env):
     return env.get(CONTAINER_VAR, "") not in ("", "0")
 
 
-def _tail(data):
-    return data[-OUTPUT_CAP:].decode("utf-8", errors="replace")
+def _tail(data, cap=OUTPUT_CAP):
+    return data[-cap:].decode("utf-8", errors="replace")
 
 
 class Runner:
@@ -88,12 +88,13 @@ class Runner:
         return result
 
 
-def run_script(exe, args, env, timeout, cwd=None, label=None):
+def run_script(exe, args, env, timeout, cwd=None, label=None, stdout_cap=OUTPUT_CAP):
     """Runs the Python script `exe` with `args` as the write tools do (M33): in a
     session of its own, stdin closed, output in temporary files, its process group
     killed after `timeout` seconds. Returns ({code, stdout, stderr, secs}, timed_out);
     code is None when it couldn't start or was killed. Also status.report's
-    runner (M56)."""
+    runner (M56). stdout_cap: the bytes of stdout kept, its tail (status.get takes
+    more, M114)."""
     t0 = time.monotonic()
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
@@ -117,7 +118,7 @@ def run_script(exe, args, env, timeout, cwd=None, label=None):
         secs = round(time.monotonic() - t0, 3)
         out.seek(0)
         err.seek(0)
-        stdout, stderr = _tail(out.read()), _tail(err.read())
+        stdout, stderr = _tail(out.read(), stdout_cap), _tail(err.read())
     if timed_out:
         stderr += (("\n" if stderr and not stderr.endswith("\n") else "")
                    + f"10km mcp: timed out after {timeout} s; killed\n")

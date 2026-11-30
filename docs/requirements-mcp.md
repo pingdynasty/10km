@@ -79,7 +79,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M54** `docs.get(name=GOALS|PLAN|LEARNINGS)`: that document from the central loop worktree, empty when it doesn't exist.
 **M55** `repos.status()`: each repo's state, as mtv 0.1.
 **M56** `status.report()`: the output of `10km status`, as `{code, stdout, stderr, secs}`, with the 120-second time-out of writes.
-**M114** `status.get()`: the status report as data, the object `10km status --json` prints (requirements.md R394), with `status.report`'s 120-second time-out. It is `isError: true`, with the reason, when that command exits non-zero, times out or prints no JSON object; on a loop that has never run, it says the loop has no database (M76).
+**M114** `status.get()`: the status report as data, the object `10km status --json` prints (requirements.md R394), with `status.report`'s 120-second time-out. It reads up to 4 MB of the command's output, not the 64 KB of other commands' results. It is `isError: true`, with the reason, when that command exits non-zero, times out, prints more than that (`output truncated`) or prints no JSON object; on a loop that has never run, it says the loop has no database (M76). Like every read tool it stays within the payload budget (M57): the report's own bounds (requirements.md R394) keep it under 16 KB however large the loop.
 
 ## Payload Budget
 **M57** Each read tool, called with its default parameters, returns under 16 KB on the largest fixture loop.

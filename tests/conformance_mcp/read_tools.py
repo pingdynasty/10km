@@ -43,7 +43,8 @@ MAP["M51"] = MAP["M51"] + [D + "TestSessionSearch.test_a_closed_sessions_kept_lo
                           D + "TestDataRules.test_kiro_acp_log_shows_only_its_summary",
                           D + "TestSessionSearch.test_a_closed_kiro_sessions_kept_summary"]
 MAP["M114"] = [D + "TestStatusReport.test_status_get_runs_10km_status_json",
-               D + "TestStatusReport.test_status_get_errors", D + "TestStatusReport.test_real_10km_status_json",
+               D + "TestStatusReport.test_status_get_errors", D + "TestStatusReport.test_status_get_output_truncated",
+               "tests/test_status_json.py:TestCollect.test_a_large_loop_is_capped_and_under_the_payload_budget", D + "TestStatusReport.test_real_10km_status_json",
                D + "TestDataRules.test_never_run_loop",
                WIRE, "tests/test_status_json.py:TestText.test_golden_conforms_to_the_mcp_schema"]
 PENDING = set()

@@ -248,7 +248,12 @@ def _status(argv, cfg):
     except msm.MSMError as e:
         print(f"{e.code}: {e.message}", file=sys.stderr)
         return e.code
-    print(json.dumps(data, indent=1) if argv else status.text(data))
+    if not argv:
+        print(status.text(data))
+    elif sys.stdout.isatty():  # for reading
+        print(json.dumps(data, indent=1))
+    else:  # for programs: compact (status.get's payload, M57)
+        print(json.dumps(data, separators=(",", ":")))
     return 0
 
 
