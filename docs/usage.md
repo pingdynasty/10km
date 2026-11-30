@@ -39,7 +39,7 @@ Settings are in `config.env` in the central loop worktree, sourced as shell. Rep
 their settings (branch, author, remotes) are not: they are the git repos in `central/`,
 configured with `git config`. An environment variable of the same name overrides a
 setting. Change them in a session's loop worktree: they take effect once a Curator has
-merged them into main. The ones operators usually set:
+merged them into main; or at once with `10km config set` (below). The ones operators usually set:
 
 | Setting | Meaning |
 |---|---|
@@ -57,7 +57,39 @@ Settings for this host, rather than for the loop (agent commands, tool locations
 
 [tenkm/presets.py](../tenkm/presets.py) has commands for Claude Code, kiro-cli, codex, pi and Hermes. There is no default: with no command set, launches fail and `10km doctor` says so. Usage figures (`10km metrics`) come only from harnesses that print them: Claude Code with `--output-format json`, kiro-cli with `--output-format stream-json`.
 
-Also in `config.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `GATE_WAIT` (how long `gate` waits before exiting 3; keep it under the agent's tool-call limit), `LAUNCHER`, `PROJECT_NAME`, `MSM_DB`, `MSM_LOG`, `USAGE_LOG`, `HISTORY_LOGS` and `HISTORY_LOG_MAX`. Each is described in the file.
+### Changing settings at once: `10km config`
+
+`10km config` reads and changes settings without a session or a merge: it keeps your settings in `<root>/.10km/config.json`, outside the repos, so a change applies to the next command and Dispatcher pass, whether the loop runs or is stopped.
+
+```sh
+10km config get budget.total        # the effective value and where it comes from
+10km config set budget.total 120    # write it to .10km/config.json
+10km config unset budget.total      # remove it from config.json
+10km config list                    # every setting `set` accepts, as `get` shows it
+```
+
+A key is a setting's name (`BUDGET_TOTAL`) or its dotted lower-case form (`budget.total`, dots for underscores). Precedence, highest first: the environment, `config.json`, `host.env`, `config.env`. `set` accepts the settings `config.env` sets, the per-role time-outs and `BUDGET_TOTAL`; it refuses the state paths (`MSM_DB`, `MSM_LOG`, `USAGE_LOG`), the agent commands (they go in `host.env`) and unknown keys. `get` and `list` show each value with its source: `environment`, `config.json`, `host.env` or `config.env`, with the file's path. Writes are atomic (a temporary file renamed over `config.json`), and the file is mode 0600: it is yours, and may hold `NOTIFY_CMD`'s webhook. Unlike `host.env`'s settings, `config.json`'s are not exported to agents' environment; every `10km` and `msm` command reads them. A `config.json` that can't be read is ignored and reported (`10km doctor`, the Dispatcher's log), and `set` refuses to replace it until you fix or remove it.
+
+### Budget
+
+`BUDGET_TOTAL` caps what the loop spends; empty (the default) is no budget. Its unit is chosen from the usage log (`usage.jsonl`): credits if any run reported credits (kiro-cli), else dollars (Claude Code's `total_cost_usd`). The two are never added: in a loop with both, only credits count. Spend is the total over every run in the usage log, the operator's included; a run counts once its agent has exited and its usage is recorded, so the loop can go past the budget by what running agents spend.
+
+Each Dispatcher pass checks it:
+
+- At 90% of the budget, it raises a high escalation to you, `ESCn: Budget nearly reached: 108 of 120 credits spent (90%)`, once while it is open or answered.
+- At the budget, it stops the loop (reason `budget reached: ...`, unless the loop was already stopped), raises a blocking escalation to you, `ESCn: Budget reached: 123.4 of 120 credits spent`, unless one is open, and notifies you (critical) once for it.
+
+To go on, raise or remove the budget, resolve the escalation and resume:
+
+```sh
+10km config set budget.total 200    # or: 10km config unset budget.total
+msm issue update <id> '{"status": "resolved", "resolution": "Budget raised to 200"}'
+10km resume
+```
+
+`10km resume` is refused while the escalation is open. If the budget is still reached when you resume, the next pass stops the loop again, with a new escalation. A `BUDGET_TOTAL` that isn't a number above 0 isn't checked: the Dispatcher notifies you once, and `10km status` says so. `10km status` shows the budget when one is set: `Budget: 108 of 120 credits spent (90%)`.
+
+Also in `config.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `GATE_WAIT` (how long `gate` waits before exiting 3; keep it under the agent's tool-call limit), `LAUNCHER`, `PROJECT_NAME`, `MSM_DB`, `MSM_LOG`, `USAGE_LOG`, `HISTORY_LOGS`, `HISTORY_LOG_MAX` and `BUDGET_TOTAL`. Each is described in the file.
 
 ## Interacting with a loop
 
@@ -66,7 +98,7 @@ There are two ways to act on a running loop: change its state directly with `msm
 Run the commands from your own shell, with `LOOP_ROOT` and `PATH` set as in [Run it on a host](../README.md#run-it-on-a-host); in the container both are set already. Unset `LOOP_SESSION`: msm treats a set `LOOP_SESSION` as an agent's session.
 
 ```sh
-10km status               # phase, cycle, Dispatcher, tasks, sessions, issues, audits, repos
+10km status               # phase, cycle, Dispatcher, budget, tasks, sessions, issues, audits, repos
 ```
 
 For example:
@@ -98,7 +130,7 @@ loop        main    47b55b0  0s ago   Kickoff: goals, plan and settings
 10km        main    e6075ca  54m ago  Metrics: skip trailer values with control characters
 ```
 
-Times are local (`TZ`, else the system zone), with the zone in the first line.
+Times are local (`TZ`, else the system zone), with the zone in the first line. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)).
 
 Agents raise escalations as issues for the Planner, Curator, Auditor or you. The loop notifies you only of blocking escalations and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
 
@@ -384,7 +416,7 @@ Each session directory holds the agent's `agent.log` and its `prompt.txt` until 
 
 ## Recovering from a stop
 
-The Curator stops the loop when there is an open blocking operator escalation: a decision only you can make (reason `blocked`), the project is done (`done`), or the loop has been idle for `IDLE_CYCLE_LIMIT` empty cycles (`idle`). A stopped loop launches nothing, but its state and worktrees stay as they were. Inspect it:
+The Curator stops the loop when there is an open blocking operator escalation: a decision only you can make (reason `blocked`), the project is done (`done`), or the loop has been idle for `IDLE_CYCLE_LIMIT` empty cycles (`idle`). The Dispatcher stops it when it reaches its budget (`budget reached: ...`; see [Budget](#budget)). A stopped loop launches nothing, but its state and worktrees stay as they were. Inspect it:
 
 ```sh
 10km status

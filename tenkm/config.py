@@ -2,22 +2,33 @@
 
 Settings come from `config.env` in the central loop worktree, sourced as shell, so
 it can use `${NAME-default}` to let the environment override it. Before the central
-worktree exists (during init), the config.env next to this code is used.
+worktree exists (during init), the config.env next to this code is used. host.env
+(the host's) is sourced first and wins over config.env; `.10km/config.json` (the
+operator's, written by `10km config set`) wins over both; the environment wins
+over all three (R338, R371).
 
     from tenkm import config
     cfg = config.load()
     cfg.root, cfg.central, cfg.repos(), cfg.int("MAX_TASKS_PER_CYCLE", 0)
 """
+import json
 import os
+import re
 import subprocess
 
 CODE_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 BIN = os.path.join(CODE_ROOT, "bin")
 STATE_PATHS = ("MSM_DB", "MSM_LOG", "USAGE_LOG")  # relative to the loop root
+STORE = "config.json"  # in the state directory: `10km config set` (R371)
+NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+# Never taken from config.json: they say where the loop and its config are.
+NOT_STORED = ("LOOP_ROOT", "LOOP_CONFIG")
 
 
 class Config(dict):
     """Settings as a dict of strings, with typed accessors and derived paths."""
+
+    sources = {}  # setting name -> where its value comes from (load sets it)
 
     @property
     def root(self):
@@ -49,6 +60,16 @@ class Config(dict):
         next to the database."""
         return self.get("USAGE_LOG") or os.path.join(os.path.dirname(os.path.abspath(self.db)),
                                                      "usage.jsonl")
+
+    @property
+    def store_path(self):
+        """The operator's settings, written by `10km config set` (R371)."""
+        return os.path.join(self.state_dir, STORE)
+
+    def source(self, name):
+        """Where a setting's value comes from: "environment", "config.json",
+        "host.env", "config.env", or None when it isn't set (R370)."""
+        return self.sources.get(name) if name in self else None
 
     def int(self, name, default):
         value = self.get(name, "")
@@ -112,6 +133,35 @@ def config_path(root):
     return path
 
 
+def store_path(root):
+    return os.path.join(root, ".10km", STORE)
+
+
+def read_store(root):
+    """The settings in <root>/.10km/config.json, a JSON object of setting names to
+    strings (numbers are taken as their text), and an error message or None. A
+    missing file is no settings; an unreadable or malformed one is no settings and
+    an error (R373)."""
+    path = store_path(root)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}, None
+    except (OSError, ValueError) as e:
+        return {}, f"{path}: {e}"
+    if not isinstance(data, dict):
+        return {}, f"{path}: not a JSON object"
+    out = {}
+    for k, v in data.items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            v = str(v)
+        if not NAME.match(k) or not isinstance(v, str) or "\0" in v:
+            return {}, f"{path}: {k!r} is not a setting name with a string value"
+        out[k] = v
+    return out, None
+
+
 def _pairs(items):
     return dict(item.split("=", 1) for item in items if "=" in item)
 
@@ -122,16 +172,23 @@ def host_env_path(root):
 
 
 def load(root=None):
-    """Read host.env, then config.env, with the current environment applied, and
-    return a Config. Settings are written X="${X-default}", so the environment
-    overrides both, and host.env overrides config.env. What host.env sets is also
-    exported, so agents, gates and every command they run inherit it."""
+    """Read host.env, then config.env, with the current environment applied, then
+    .10km/config.json, and return a Config. Settings are written X="${X-default}",
+    so the environment overrides both, and host.env overrides config.env.
+    config.json's settings override both files but not the environment (R371).
+    What host.env sets is also exported, so agents, gates and every command they
+    run inherit it; config.json's settings are not, so a change to it applies to
+    the next command that loads the settings."""
     env = dict(os.environ)
     if root:
         env["LOOP_ROOT"] = root
     env.setdefault("LOOP_ROOT", default_root())
+    given = dict(env)  # the environment, which wins over every file
     path = config_path(env["LOOP_ROOT"])
     host = host_env_path(env["LOOP_ROOT"])
+    stored, store_error = read_store(env["LOOP_ROOT"])
+    stored = {k: v for k, v in stored.items() if k not in NOT_STORED and k not in given}
+    hosted = {}
     if os.path.exists(path) or os.path.exists(host):
         script = ('set -a; if [ -f "$2" ]; then . "$2" >&2 || exit $?; fi; printf "TENKM_HOST_ENV=1\\0"; env -0; printf "TENKM_HOST_ENV=0\\0"; '
                   'if [ -f "$1" ]; then . "$1" >&2 || exit $?; fi; set +a; '
@@ -143,7 +200,7 @@ def load(root=None):
             hosted = _pairs(items[items.index("TENKM_HOST_ENV=1") + 1:
                                   items.index("TENKM_HOST_ENV=0")])
             for k, v in hosted.items():
-                if env.get(k) != v:
+                if env.get(k) != v and k not in stored:  # config.json's value wins
                     os.environ[k] = v
             env = _pairs(items[items.index("TENKM_CONFIG_OK=1") + 1:])
         else:
@@ -151,7 +208,20 @@ def load(root=None):
             failed = "config.env" if "TENKM_HOST_ENV=0" in items else "host.env"
             env["TENKM_CONFIG_ERROR"] = (f"{failed} failed: " + out.stderr.decode().strip()
                                          ).rstrip(": ")
+    if store_error:  # a broken config.json must not stop the loop either (R373)
+        env["TENKM_STORE_ERROR"] = store_error
+    sources = {}
+    for k, v in env.items():
+        if k in given and given[k] == v:
+            sources[k] = "environment"
+        elif k in hosted and hosted[k] == v and given.get(k) != v:
+            sources[k] = "host.env"
+        else:
+            sources[k] = "config.env"
+    env.update(stored)
+    sources.update(dict.fromkeys(stored, "config.json"))
     cfg = Config(env)
+    cfg.sources = sources
     cfg["LOOP_CONFIG_PATH"] = path
     cfg["LOOP_HOST_ENV_PATH"] = host
     # Exported, so msm calls in this process and its children use the same files.

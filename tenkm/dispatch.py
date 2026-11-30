@@ -1,7 +1,8 @@
 """tenkm.dispatch: one Dispatcher pass (R136-R160).
 
-It records the usage of agents that have exited, and notifies only fatal errors
-(R300), after the pass and outside the dispatch lock. Each pass records when it
+It records the usage of agents that have exited, checks the budget (R375-R378),
+and notifies only fatal errors and a reached budget (R300), after the pass and
+outside the dispatch lock. Each pass records when it
 ended and how in <state dir>/dispatch.json, the heartbeat `10km status` reports
 (R337).
 """
@@ -13,7 +14,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import config, launchers, msm, notify, sessions, usage
+from . import budget, config, launchers, msm, notify, sessions, usage
 from .config import BIN, CODE_ROOT
 from .locks import lock
 
@@ -262,6 +263,7 @@ class Pass:
         self.check_database()
         self.expire_sessions()
         self.record_usage()
+        budget.check(self.cfg, self.notice, log)  # R375: may stop the loop
         with msm.transaction(self.cfg.db) as m:
             loop = m.loop_get()
             auditor = not loop["stopped"] and self.auditor_due(m)
@@ -338,8 +340,9 @@ def run_pass(cfg=None, now=None):
 
 def _pass(cfg, now):
     """The pass; returns its result for the heartbeat, None if another runs."""
-    if cfg.get("TENKM_CONFIG_ERROR"):
-        log(f"config error: {cfg['TENKM_CONFIG_ERROR']}")
+    for error in ("TENKM_CONFIG_ERROR", "TENKM_STORE_ERROR"):
+        if cfg.get(error):
+            log(f"config error: {cfg[error]}")
     p = Pass(cfg, now)
     with lock(cfg, "dispatch", blocking=False) as locked:
         if not locked:

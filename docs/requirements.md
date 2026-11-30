@@ -25,8 +25,8 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R11** There is one loop repo, and one or more project repos configured at kickoff.
 **R12** The loop repo contains its scripts and prompts, the plan, goals, deliverables, BACKLOG.md, LEARNINGS.md.
 **R13** The database and action log are at a configured path, outside the repos.
-**R14** Configuration is in `config.env` in the loop repo (see Configuration below). **R15** Scripts read it from the central loop worktree.
-**R338** This host's settings are in `host.env` in the loop root, outside the repos. Scripts read it before `config.env`, and what it sets reaches agents, gates and the commands they run. The environment overrides both.
+**R14** Configuration is in `config.env` in the loop repo (see Configuration below), and in the operator's settings of R371. **R15** Scripts read it from the central loop worktree.
+**R338** This host's settings are in `host.env` in the loop root, outside the repos. Scripts read it before `config.env`, and what it sets reaches agents, gates and the commands they run. The operator's settings (R371) override both, and the environment overrides all three.
 **R16** The operator may provide one or more pre-existing project repos for the loop to work on.
 **R17** If not, a new project repo is created during kickoff.
 **R18** Each session has a directory with git worktrees and scratch files.
@@ -70,6 +70,12 @@ root/central/project-repo2/
 - **R33** Backlog size
 - **R34** Worker and validation gates
 - **R35** Notification action
+- **R374** Budget: `BUDGET_TOTAL`, empty for none (R375). Its unit is chosen from the usage log: credits if any run reported credits, else dollars (`total_cost_usd`). Spend is the sum, over every run in the usage log, of the chosen unit's figure; credits and dollars are never added.
+
+**R370** `10km config get|set|unset|list` reads and changes the loop's settings. A key is a setting's name (`BUDGET_TOTAL`) or its dotted lower-case form (`budget.total`: dots for underscores). `get` prints a setting's effective value and where it comes from: the environment, `config.json`, `host.env`, `config.env`, or not set. `list` does the same for every setting `set` accepts.
+**R371** `set` and `unset` change the operator's settings, `config.json` in the loop's state directory (`<root>/.10km/`), outside the repos, so a change applies to the next command and Dispatcher pass, without a merge, whether the loop runs or is stopped. Precedence: the environment, then `config.json`, then `host.env`, then `config.env`. `config.json`'s settings are not exported to agents' environment; each command that reads the settings reads them.
+**R372** `set` accepts the settings `config.env` sets (10km's and the loop's), the per-role time-outs and `BUDGET_TOTAL`, but neither the state paths (`MSM_DB`, `MSM_LOG`, `USAGE_LOG`) nor the agent commands, which belong to `host.env`. It refuses other keys, and a `BUDGET_TOTAL` other than empty or a number above 0, with exit status 1 and a message saying why.
+**R373** `set` and `unset` write `config.json` atomically, under a lock: a temporary file in the same directory, renamed over it, mode 0600. A `config.json` that can't be read or isn't an object of setting names to strings doesn't stop the loop: its settings are ignored, the error is reported as a configuration error, and `set` and `unset` refuse to replace it.
 
 ## State Machine
 **R36** Loop state is managed through a deterministic script with atomic transactions.
@@ -315,6 +321,13 @@ Notes:
 - **R173** call `loop resume`
 
 **R313** `msm loop resume` refuses with EPERM while a blocking escalation assigned to the operator is open; an answered one doesn't count.
+
+### Budget
+**R375** Each Dispatcher pass, after recording usage, checks the budget when one is set (R374), whether or not the loop is stopped. When spend has reached it, the Dispatcher stops the loop unless it is stopped (`loop stop`, with a reason naming the budget; an earlier stop keeps its reason), creates a blocking escalation to the operator, titled `Budget reached: <spent> of <total> <unit> spent`, unless such an escalation is open, and notifies the operator (critical) once for each such escalation.
+**R376** When spend has reached 90% of the budget but not the budget, the Dispatcher creates a high escalation to the operator, `Budget nearly reached: ...`, unless such an escalation is open or answered. It doesn't notify.
+**R377** The operator answers a reached budget by raising or removing it (`10km config set budget.total <amount>`, `10km config unset budget.total`), resolving the escalation, and resuming the loop, which R313 refuses until the escalation is answered or resolved. While spend still reaches the budget, the next pass stops the loop again, with a new escalation.
+**R378** A `BUDGET_TOTAL` that isn't a number above 0 is not checked: the Dispatcher notifies the operator (critical) once, until it is fixed, and the status report says so.
+**R379** The status report shows a budget line when a budget is set: spent, total, unit and the percentage spent.
 
 ### Start, Pause, Resume, Stop
 **R331** `10km start` starts `run-loop`, which runs a Dispatcher pass every configured interval, in the background unless one is running, and resumes the loop if it is stopped, or starts it (`loop start`) if it has never started.

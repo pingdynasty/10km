@@ -17,8 +17,23 @@ IDLE = SM + "TestIdleStop.test_idle_limit_of_empty_cycles_stops_the_loop"
 OFF_PHASE = SM + "TestOffPhaseCurator.test_done_auditor_and_operator_work_is_curated_outside_the_curate_phase"
 
 LC = RD + "TestLoopControl."
+BC = "tests/test_budget.py:TestBudgetCheck."
 
 MAP = {
+    # Budget
+    "R375": [BC + "test_below_the_budget_the_loop_runs_on",
+             BC + "test_at_the_budget_stop_escalate_and_notify_once",
+             BC + "test_exactly_at_the_budget_is_reached",
+             BC + "test_an_earlier_stop_keeps_its_reason"],
+    "R376": BC + "test_near_the_budget_one_high_escalation_while_unresolved",
+    "R377": [BC + "test_resume_is_refused_until_resolved_then_raising_lets_it_run",
+             BC + "test_a_budget_still_reached_stops_the_loop_again",
+             BC + "test_unset_removes_the_budget"],
+    "R378": [BC + "test_an_invalid_budget_is_not_checked_and_notified_once",
+             "tests/test_budget.py:TestSpend.test_status_line_only_with_a_budget"],
+    "R379": ["tests/test_budget.py:TestSpend.test_status_line_only_with_a_budget",
+             BC + "test_below_the_budget_the_loop_runs_on",
+             BC + "test_resume_is_refused_until_resolved_then_raising_lets_it_run"],
     "R331": [LC + "test_start_runs_one_run_loop_and_stop_ends_it",
              LC + "test_start_starts_a_loop_that_never_started"],
     "R342": [LC + "test_start_initialises_a_loop_that_never_ran",
@@ -120,7 +135,8 @@ MAP = {
     "R313": [RM + "TestLoopRecord."
              "test_resume_is_refused_while_a_blocking_operator_escalation_is_open",
              RM + "TestLoopRecord.test_resume_is_allowed_once_the_blocking_escalation_is_resolved",
-             RM + "TestLoopRecord.test_resume_is_allowed_once_the_blocking_escalation_is_answered"],
+             RM + "TestLoopRecord.test_resume_is_allowed_once_the_blocking_escalation_is_answered",
+             BC + "test_resume_is_refused_until_resolved_then_raising_lets_it_run"],
 }
 
 PENDING = set()

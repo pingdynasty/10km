@@ -7,6 +7,7 @@ L = "tests/test_loop.py:"
 C = "tests/test_curate.py:"
 RL = "tests/test_requirements_loop.py:"
 OT = "tests/test_operator_tools.py:"
+B = "tests/test_budget.py:"
 TWO_REPOS = ("tests/test_scenarios_more.py:TestTwoProjectRepos."
              "test_worker_commits_in_both_repos_are_merged")
 
@@ -18,9 +19,26 @@ MAP = {
             "test_checkout_copies_tracked_files_only_from_the_working_copy"],
     "R13": RL + "TestStatePaths.test_database_and_action_log_are_at_the_configured_paths",
     "R14": [RL + "TestCentralConfig.test_scripts_read_config_env_from_the_central_loop_worktree",
-            L + "TestConfig.test_environment_overrides_config"],
+            L + "TestConfig.test_environment_overrides_config",
+            B + "TestStore.test_precedence_and_nothing_exported"],
     "R338": ["tests/test_loop.py:TestHostEnv.test_host_env_is_read_first_and_exported",
-             "tests/test_loop.py:TestHostEnv.test_broken_host_env_is_reported"],
+             "tests/test_loop.py:TestHostEnv.test_broken_host_env_is_reported",
+             B + "TestStore.test_precedence_and_nothing_exported",
+             B + "TestConfigCommand.test_get_names_each_source_in_precedence_order"],
+    # 10km config
+    "R370": [B + "TestConfigCommand.test_set_get_unset_with_either_key_form",
+             B + "TestConfigCommand.test_get_names_each_source_in_precedence_order",
+             B + "TestConfigCommand.test_list_shows_every_setting_set_accepts"],
+    "R371": [B + "TestConfigCommand.test_set_get_unset_with_either_key_form",
+             B + "TestConfigCommand.test_get_names_each_source_in_precedence_order",
+             B + "TestStore.test_precedence_and_nothing_exported",
+             B + "TestStore.test_a_change_applies_to_the_next_load",
+             B + "TestBudgetCheck.test_resume_is_refused_until_resolved_then_raising_lets_it_run"],
+    "R372": [B + "TestConfigCommand.test_unknown_and_refused_keys_and_values",
+             B + "TestConfigCommand.test_list_shows_every_setting_set_accepts"],
+    "R373": [B + "TestConfigCommand.test_file_is_the_operators_and_writes_leave_no_temporary_files",
+             B + "TestConfigCommand.test_broken_file_is_reported_ignored_and_not_replaced",
+             B + "TestStore.test_a_failed_write_leaves_the_file_as_it_was"],
     "R15": RL + "TestCentralConfig.test_scripts_read_config_env_from_the_central_loop_worktree",
     "R16": [("prompts/kickoff.md", "then clone, copy or create each one in `central/<name>`"),
             TWO_REPOS],
@@ -75,6 +93,9 @@ MAP = {
             OT + "TestOperatorGate.test_runs_in_central_worktrees_without_a_session",
             OT + "TestDoctor.test_healthy_loop_passes_every_check_and_changes_nothing"],
     "R35": L + "TestNotify.test_commands_get_variables_and_keys_send_once",
+    "R374": [B + "TestSpend.test_unit_is_credits_if_any_run_reported_credits",
+             B + "TestSpend.test_values_and_text",
+             B + "TestBudgetCheck.test_no_budget_no_check_and_no_line"],
 }
 
 PENDING = set()

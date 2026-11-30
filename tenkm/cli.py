@@ -13,6 +13,11 @@
   10km metrics [--cycle N] [--json]
                                   sessions, times, commits and usage per cycle and role
   10km dispatch                   one Dispatcher pass
+  10km config get KEY             a setting's effective value and where it comes from
+  10km config set KEY VALUE       set it in <root>/.10km/config.json, at once
+  10km config unset KEY           remove it from config.json
+  10km config list                every setting `config set` accepts
+                                  (KEY: BUDGET_TOTAL or budget.total)
   10km session start <username> [--no-agent] [-- message]
                                   start an operator session
   10km session start <username> --detach -- <message>
@@ -257,6 +262,9 @@ def main(argv=None):
         return _metrics(args, cfg)
     if command == "dispatch":
         return dispatch.run_pass(cfg)
+    if command == "config":
+        from . import configcmd
+        return configcmd.main(cfg, args)
     if command == "session":
         return _session(args, cfg)
     if command == "kickoff":
