@@ -48,7 +48,12 @@ def _dispatcher(cfg, loop, now):
                           "result": beat.get("result")} if beat else None,
             "run_loop": {"running": pid is not None, "pid": pid or None},
             "overdue": not loop["stopped"] and control.overdue(cfg, now),
-            "interval_secs": cfg.int("DISPATCH_INTERVAL", 60)}
+            "interval_secs": _number(runloop.dispatch_interval(cfg))}
+
+
+def _number(x):
+    """An integral float as an int (60, not 60.0)."""
+    return int(x) if float(x).is_integer() else x
 
 
 def _budget(cfg):
@@ -186,7 +191,7 @@ def _dispatcher_line(d, now, tz):
     if d["run_loop"]["running"]:
         line += f"; run-loop running (pid {d['run_loop']['pid'] or '?'})"
     if d["overdue"]:
-        line += (f"; OVERDUE (DISPATCH_INTERVAL {d['interval_secs']}s): "
+        line += (f"; OVERDUE (DISPATCH_INTERVAL {d['interval_secs']:g}s): "
                  "`10km start`, or check your scheduler")
     return line
 
@@ -248,7 +253,7 @@ def text(data, tz=None):
     lines.append(f"Open backlog items: {data['backlog_open']}")
     lines.append(f"Answered issues: {len(data['answered'])}")
     for i in data["answered"]:
-        lines.append(f"  [{i['type']}] {i['title']}  -> {i['assigner_role']}"
+        lines.append(f"  [{i['type']}] {i['title']}  -> {i['assigner_role'] or '?'}"
                      f"  answered {when(i['answered_at'])}")
     audits = data["audits"]
     lines.append(f"Audits: {audits['count']}"

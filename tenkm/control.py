@@ -225,7 +225,7 @@ def overdue(cfg, now=None):
     at = timefmt.parse(beat.get("finished_at")) if beat else None
     if at is None:
         return True
-    limit = max(3 * cfg.int("DISPATCH_INTERVAL", 60), 120)
+    limit = max(3 * runloop.dispatch_interval(cfg), 120)
     return ((timefmt.parse(now) or timefmt.now()) - at).total_seconds() > limit
 
 

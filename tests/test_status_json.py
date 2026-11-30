@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 import schemacheck  # noqa: E402
 from test_loop import LoopCase  # noqa: E402
-from tenkm import loopdata, msm, status  # noqa: E402
+from tenkm import control, loopdata, msm, runloop, status  # noqa: E402
 
 GOLDEN = os.path.join(testenv.TESTS, "golden_status")
 UPDATE = os.environ.get("GOLDEN_STATUS_UPDATE") == "1"
@@ -72,6 +72,11 @@ class TestText(unittest.TestCase):
         self.assertNotIn("Budget:", text)
         self.assertRegex(text, r"\n  c1-w1-aaaa\s+started 19:00\s+running for \? of 1h30m\s+no handle\n")
         self.assertRegex(text, r"\n  op-alice-bbbb\s+started Nov 14 22:00\s+ran \?\s+done \?\n")
+
+    def test_answered_without_an_assigner_role(self):  # R10
+        data = load_golden()
+        data["answered"][0]["assigner_role"] = None
+        self.assertIn("[escalation] Which way  -> ?  answered", status.text(data, CET))
 
     def test_invalid_budget(self):  # R378
         data = load_golden()
@@ -179,6 +184,22 @@ class TestCollect(LoopCase):
                 m.db.execute("UPDATE loop SET empty_cycles = 9")
         with msm.reading(self.cfg.db) as m:
             self.assertEqual(m.loop_get()["empty_cycles"], 1)
+
+    def test_dispatch_interval_as_run_loop_reads_it(self):  # R337
+        self.build()
+        for value, secs, overdue in (("", 60, False), ("90.5", 90.5, False), ("bad", 60, False),
+                                     ("-5", 0, False), ("20", 20, False), ("100", 100, False)):
+            with self.subTest(value=value):
+                cfg = self.reload(DISPATCH_INTERVAL=value)
+                self.assertEqual(runloop.dispatch_interval(cfg), secs)
+                d = status.collect(cfg, now=NOW)["dispatcher"]
+                self.assertEqual((d["interval_secs"], d["overdue"]), (secs, overdue))
+        # The last pass ended at 18:46:30; three intervals of 90.5 s is past two minutes.
+        cfg = self.reload(DISPATCH_INTERVAL="90.5")
+        self.assertFalse(control.overdue(cfg, "2026-11-15T18:51:00Z"))   # 270 s < 271.5 s
+        self.assertTrue(control.overdue(cfg, "2026-11-15T18:51:03Z"))
+        self.assertIn("OVERDUE (DISPATCH_INTERVAL 90.5s)",
+                      status.report(cfg, now="2026-11-15T18:51:03Z"))
 
     def test_without_a_database(self):  # R394
         os.remove(self.cfg.db)

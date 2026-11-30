@@ -1009,7 +1009,7 @@ STATUS = _obj({
     'dispatcher': _obj({
         'last_pass': _obj({'finished_at': S0, 'result': S0}, ('finished_at', 'result'), null=True),
         'run_loop': _obj({'running': B, 'pid': I0}, ('running', 'pid')),
-        'overdue': B, 'interval_secs': I}, ('last_pass', 'run_loop', 'overdue', 'interval_secs')),
+        'overdue': B, 'interval_secs': N}, ('last_pass', 'run_loop', 'overdue', 'interval_secs')),
     'budget': _obj({'valid': B, 'error': S0, 'source': S0, 'total': N0, 'spent': N0,
                     'unit': {'type': ['string', 'null'], 'enum': ['credits', 'dollars', None]},
                     'percent': I0, 'dollars_not_counted': B},
