@@ -1,26 +1,26 @@
-"""tenkm.version: 10km's version and the code revision it runs from (R396).
+"""tenkm.version: 10km's version and the code it runs (R396).
 
     from tenkm import version
-    version.info()   # {"tenkm": "0.1.0", "commit": "a1b2c3d", "tag": "v0.1.0",
-                     #  "commits_after": 4, "dirty": False,
-                     #  "text": "10km 0.1.0 (a1b2c3d, 4 commits after v0.1.0)"}
+    version.info()   # {"tenkm": "0.2.0", "commit": "a1b2c3d", "text": "10km 0.2.0 (a1b2c3d)"}
 
-The revision is git's view of the checkout this package runs from (in a loop, its
-central loop worktree): only read-only git commands, without optional locks, so a
-status report never takes the index lock from a Curator merging there. When git is
-missing, refuses the checkout (dubious ownership, say) or the code isn't the top of a
-checkout of its own, the revision fields are null and the text says "revision
-unavailable".
+`commit` is the newest commit of 10km's main branch that the running code includes:
+the merge base of HEAD and `main` (the local branch or any remote's, whichever is
+newest). In a loop, whose central loop worktree is on the loop's own branch, that is
+the 10km it was created from or last merged; in a checkout on main, HEAD. The loop
+branch's own commits are under repos in the status report. `main` is 10km's main:
+the branch `10km create` leaves following the source (a loop's configured branch is
+its own). Without git, or when git can't read the checkout (dubious ownership, say),
+or outside a checkout of its own, `commit` is None and the text says "unknown". Only
+read-only git commands run, without optional locks, so a report never takes the
+index lock from a Curator working in central/loop.
 """
 import os
-import re
 import subprocess
 
 from . import __version__
 
 CODE_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-# git describe --long: <tag>-<commits after it>-g<sha>
-DESCRIBE = re.compile(r"^(?P<tag>.+)-(?P<after>\d+)-g(?P<sha>[0-9a-f]+)$")
+MAIN = "main"
 # The environment git would take another repository from (a hook's, say).
 GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE")
@@ -38,54 +38,30 @@ def _git(root, *args):
     return p.stdout.strip() if p.returncode == 0 else None
 
 
-def revision(root=CODE_ROOT):
-    """{commit, tag, commits_after, dirty} of the checkout at `root`: its short
-    commit, the newest release tag (`v<digit>...`) it descends from and how many
-    commits it is past it (tag and commits_after None without one), and whether
-    tracked files have uncommitted changes. None when `root` isn't the top of a git
-    checkout with a commit, or git can't be run."""
+def commit(root=CODE_ROOT):
+    """The short sha of the newest main-branch commit the checkout at `root`
+    includes (see the module's doc); HEAD's when no main branch is known; None
+    when git can't tell."""
     top = _git(root, "rev-parse", "--show-toplevel")
     if not top or os.path.realpath(top) != os.path.realpath(root):
         return None
-    commit = _git(root, "rev-parse", "--short=7", "HEAD")
-    if not commit:
+    head = _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    if not head:
         return None
-    tag = after = None
-    m = DESCRIBE.match(_git(root, "describe", "--tags", "--match", "v[0-9]*", "--long",
-                            "--abbrev=7") or "")
-    if m:
-        tag, after = m["tag"], int(m["after"])
-    changes = _git(root, "status", "--porcelain", "--untracked-files=no")
-    return {"commit": commit, "tag": tag, "commits_after": after,
-            "dirty": None if changes is None else bool(changes)}
+    mains = (_git(root, "for-each-ref", "--format=%(objectname)", f"refs/heads/{MAIN}",
+                  f"refs/remotes/*/{MAIN}") or "").split()
+    bases = [b for b in (_git(root, "merge-base", head, m) for m in mains) if b]
+    newest = (_git(root, "merge-base", "--independent", *bases) or "").split() if bases else []
+    return _git(root, "rev-parse", "--short=7", newest[0] if newest else head)
 
 
 def text(v):
-    """The version line (R396): "10km 0.2.0 (a1b2c3d)" at its own release tag,
-    "10km 0.2.0 (a1b2c3d, 4 commits after v0.1.0, local changes)", "(a1b2c3d, at
-    v0.1.0)" on another release tag, "(a1b2c3d, release unknown)" without one, and
-    "10km 0.2.0 (revision unavailable)" when git can't read the checkout."""
-    line = f"10km {v['tenkm']}"
-    if not v.get("commit"):
-        return f"{line} (revision unavailable)"
-    parts = [v["commit"]]
-    if v.get("tag"):
-        n = v["commits_after"]
-        if n:
-            parts.append(f"{n} commit{'s' if n != 1 else ''} after {v['tag']}")
-        elif v["tag"] != "v" + v["tenkm"]:
-            parts.append(f"at {v['tag']}")
-    else:
-        parts.append("release unknown")
-    if v.get("dirty"):
-        parts.append("local changes")
-    return f"{line} ({', '.join(parts)})"
+    """The version line: "10km 0.2.0 (a1b2c3d)", or "10km 0.2.0 (unknown)"."""
+    return f"10km {v['tenkm']} ({v['commit'] or 'unknown'})"
 
 
 def info(root=CODE_ROOT):
-    """The version and revision as a dict, with its `text` (R396)."""
-    rev = revision(root) or {"commit": None, "tag": None, "commits_after": None,
-                             "dirty": None}
-    v = {"tenkm": __version__, **rev}
+    """The version and the commit as a dict, with its `text` (R396)."""
+    v = {"tenkm": __version__, "commit": commit(root)}
     v["text"] = text(v)
     return v

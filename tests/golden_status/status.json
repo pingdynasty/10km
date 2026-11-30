@@ -144,10 +144,6 @@
  "truncated": false,
  "version": {
   "commit": "a1b2c3d",
-  "commits_after": 4,
-  "dirty": false,
-  "tag": "v0.1.0",
-  "tenkm": "0.2.0",
-  "text": "10km 0.2.0 (a1b2c3d, 4 commits after v0.1.0)"
+  "tenkm": "0.2.0"
  }
 }

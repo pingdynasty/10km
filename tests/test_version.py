@@ -1,5 +1,6 @@
-"""10km's version and code revision (R396, R397, R398): tenkm.version on temporary
-git checkouts, `10km version` and `10km --version`, and scripts/check-release."""
+"""10km's version and the code it runs (R396): tenkm.version on temporary git
+checkouts, `10km version` and `10km --version`; scripts/check-release and the image
+workflow (docs/contributing.md, "Releases")."""
 import os
 import shutil
 import subprocess
@@ -32,10 +33,10 @@ class GitCase(unittest.TestCase):
         return subprocess.run(["git", "-C", cwd or self.repo, *args], check=True,
                               capture_output=True, text=True).stdout.strip()
 
-    def commit(self, message):
-        with open(os.path.join(self.repo, "file"), "a") as f:
+    def commit(self, message, name="file"):
+        with open(os.path.join(self.repo, name), "a") as f:
             f.write(message + "\n")
-        self.git("add", "file")
+        self.git("add", name)
         self.git("commit", "-q", "-m", message)
         return self.git("rev-parse", "--short=7", "HEAD")
 
@@ -45,42 +46,45 @@ class GitCase(unittest.TestCase):
 
 
 class TestRevision(GitCase):
-    def test_no_release_tag(self):  # R396
-        sha = self.git("rev-parse", "--short=7", "HEAD")
-        v = self.info()
-        self.assertEqual((v["tenkm"], v["commit"], v["tag"], v["commits_after"], v["dirty"]),
-                         ("0.2.0", sha, None, None, False))
-        self.assertEqual(v["text"], f"10km 0.2.0 ({sha}, release unknown)")
-
-    def test_commits_after_the_last_release(self):  # R396
-        self.git("tag", "v0.1.0")
-        self.git("tag", "not-a-release")  # only v<digit>... tags are releases
-        self.commit("second")
-        self.commit("third")
-        sha = self.commit("fourth")
-        self.git("tag", "loop-tag")
-        v = self.info()
-        self.assertEqual((v["tag"], v["commits_after"]), ("v0.1.0", 3))
-        self.assertEqual(v["text"], f"10km 0.2.0 ({sha}, 3 commits after v0.1.0)")
-        self.git("reset", "-q", "--hard", "HEAD~2")
-        self.assertIn(", 1 commit after v0.1.0)", self.info()["text"])
-
-    def test_at_a_release(self):  # R396
-        self.git("tag", "-a", "-m", "release", "v0.2.0")
-        sha = self.git("rev-parse", "--short=7", "HEAD")
-        self.assertEqual(self.info()["text"], f"10km 0.2.0 ({sha})")
-        self.assertEqual(self.info("0.3.0")["text"], f"10km 0.3.0 ({sha}, at v0.2.0)")
-
-    def test_local_changes(self):  # R396
-        self.git("tag", "v0.1.0")
-        with open(os.path.join(self.repo, "untracked"), "w") as f:
-            f.write("x")
-        self.assertFalse(self.info()["dirty"])  # untracked files aren't changes
+    def test_a_checkout_on_main_is_its_head(self):  # R396
+        self.git("branch", "-M", "main")
+        sha = self.commit("second")
+        self.assertEqual(self.info(), {"tenkm": "0.2.0", "commit": sha,
+                                       "text": f"10km 0.2.0 ({sha})"})
         with open(os.path.join(self.repo, "file"), "a") as f:
-            f.write("edit\n")
-        v = self.info()
-        self.assertTrue(v["dirty"])
-        self.assertTrue(v["text"].endswith(", local changes)"), v["text"])
+            f.write("edit\n")   # local changes aren't shown
+        self.assertEqual(self.info()["text"], f"10km 0.2.0 ({sha})")
+
+    def test_a_loop_branch_shows_the_main_commit_it_includes(self):  # R396
+        """As in a loop: central/loop on the loop's branch, its own commits and a
+        merge of a later main; `main` locally behind the remote's (`local/main`)."""
+        self.git("branch", "-M", "main")
+        first = self.git("rev-parse", "--short=7", "HEAD")
+        self.git("switch", "-q", "-c", "myloop")
+        self.git("config", "tenkm.defaultBranch", "myloop")  # the loop's configured branch
+        self.commit("loop.env", "loop.env")
+        self.assertEqual(self.info()["commit"], first)
+        self.git("switch", "-q", "main")
+        later = self.commit("10km update")
+        newest = self.commit("10km update not merged yet")
+        self.git("update-ref", "refs/remotes/local/main", "HEAD")
+        self.git("reset", "-q", "--hard", first)   # local main stays behind
+        self.git("switch", "-q", "myloop")
+        self.git("merge", "-q", "--no-edit", later)
+        self.commit("loop work", "loop.env")
+        self.assertEqual(self.info()["commit"], later)
+        self.assertNotEqual(later, newest)
+
+    def test_without_a_main_branch_head(self):  # R396
+        self.git("branch", "-M", "trunk")
+        self.assertEqual(self.info()["commit"], self.git("rev-parse", "--short=7", "HEAD"))
+
+    def test_no_commits_is_unknown(self):  # R396
+        empty = os.path.join(self.tmp, "empty")
+        os.makedirs(empty)
+        self.git("init", "-q", cwd=empty)
+        with mock.patch.object(version, "__version__", "0.2.0"):
+            self.assertEqual(version.info(empty)["text"], "10km 0.2.0 (unknown)")
 
     def test_takes_no_index_lock(self):  # R396: read-only, no optional locks
         index = os.path.join(self.repo, ".git", "index")
@@ -97,13 +101,12 @@ class TestRevision(GitCase):
         for root in (inner, bare):
             with self.subTest(root=root), mock.patch.object(version, "__version__", "0.2.0"):
                 v = version.info(root)
-                self.assertEqual((v["commit"], v["tag"], v["commits_after"], v["dirty"]),
-                                 (None, None, None, None))
-                self.assertEqual(v["text"], "10km 0.2.0 (revision unavailable)")
+                self.assertIsNone(v["commit"])
+                self.assertEqual(v["text"], "10km 0.2.0 (unknown)")
 
     def test_without_git(self):  # R396
         with mock.patch.dict(os.environ, {"PATH": self.tmp}):
-            self.assertEqual(self.info()["text"], "10km 0.2.0 (revision unavailable)")
+            self.assertEqual(self.info()["text"], "10km 0.2.0 (unknown)")
 
     def test_git_refuses_the_checkout(self):  # R396: dubious ownership, say
         stub = os.path.join(self.tmp, "stub")
@@ -113,7 +116,7 @@ class TestRevision(GitCase):
         os.chmod(os.path.join(stub, "git"), 0o755)
         with mock.patch.dict(os.environ, {"PATH": stub + os.pathsep + os.environ["PATH"]}):
             v = self.info()
-        self.assertEqual((v["commit"], v["text"]), (None, "10km 0.2.0 (revision unavailable)"))
+        self.assertEqual((v["commit"], v["text"]), (None, "10km 0.2.0 (unknown)"))
 
     def test_ignores_the_callers_git_dir(self):  # R396: a hook's GIT_DIR
         other = os.path.join(self.tmp, "other")
@@ -136,7 +139,7 @@ class TestCommand(unittest.TestCase):
             self.assertEqual((p.returncode, p.stderr), (0, ""), arg)
             out.append(p.stdout)
         self.assertEqual(out[0], out[1])
-        self.assertRegex(out[0], rf"^10km {__version__} \(([0-9a-f]{{7,}}[^)\n]*|revision unavailable)\)\n$")
+        self.assertRegex(out[0], rf"^10km {__version__} \(([0-9a-f]{{7}}|unknown)\)\n$")
         p = subprocess.run([os.path.join(testenv.BIN, "10km"), "version", "--json"], cwd=tmp,
                            env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual((p.returncode, p.stdout), (1, ""))

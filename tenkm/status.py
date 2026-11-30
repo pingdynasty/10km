@@ -180,7 +180,7 @@ def collect(cfg, now=None):
         "format": FORMAT,
         "project": cfg.project_name,
         "generated_at": timefmt.iso(now),
-        "version": version.info(),
+        "version": {k: v for k, v in version.info().items() if k != "text"},
         "loop": _loop(loop),
         "dispatcher": _dispatcher(cfg, loop, now),
         "budget": _budget(cfg),
@@ -251,7 +251,7 @@ def _budget_line(b):
 def text(data, tz=None):
     """The text report of `data` (collect's), times in `tz` (default: the local
     zone). A session or an escalation shows when it started and how long it has
-    lasted, R361, R395; an event (a plan, a pass, an answer, an audit) when it
+    lasted, R361; an event (a plan, a pass, an answer, an audit) when it
     happened and how long ago."""
     now = data["generated_at"]
 
@@ -320,7 +320,7 @@ def text(data, tz=None):
                     (r["name"], r["branch"], "-", "-", "(no commits)"))
     lines += table(rows, indent="")
     lines += more(data["repos"], data["repos_total"], indent="")
-    lines.append(f"\n{data['version']['text']}")
+    lines.append(f"\n{version.text(data['version'])}")
     return _printable("\n".join(lines))
 
 

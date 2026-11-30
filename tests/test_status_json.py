@@ -1,5 +1,5 @@
 """`10km status --json` (R394) and the text report made from the same data (R10,
-R361, R395, R397), against golden files in tests/golden_status/:
+R361, R396), against golden files in tests/golden_status/:
 
     status.json   tenkm.status.collect() on the loop TestCollect builds, at a fixed
                   clock, with the version and the loop repo's commit normalised
@@ -27,8 +27,7 @@ GOLDEN = os.path.join(testenv.TESTS, "golden_status")
 UPDATE = os.environ.get("GOLDEN_STATUS_UPDATE") == "1"
 CET = timezone(timedelta(hours=1), "CET")
 NOW = "2026-11-15T18:47:10Z"   # 19:47 CET
-VERSION = {"tenkm": "0.2.0", "commit": "a1b2c3d", "tag": "v0.1.0", "commits_after": 4,
-           "dirty": False, "text": "10km 0.2.0 (a1b2c3d, 4 commits after v0.1.0)"}
+VERSION = {"tenkm": "0.2.0", "commit": "a1b2c3d"}
 
 
 def dumps(data):
@@ -54,7 +53,7 @@ def load_golden():
 class TestText(unittest.TestCase):
     """The text report is made from the JSON data alone: quick, no loop."""
 
-    def test_golden_text(self):  # R10 R361 R395 R397
+    def test_golden_text(self):  # R10 R361 R396
         text = status.text(load_golden(), CET) + "\n"
         self.assertEqual(text, golden("status.txt", text))
 
@@ -169,13 +168,13 @@ class TestCollect(LoopCase):
                 r["committed_at"] = "2026-11-15T09:00:00Z"
         return data
 
-    def test_golden_json(self):  # R394 R361 R395 R397
+    def test_golden_json(self):  # R394 R361 R396
         self.build()
         data = status.collect(self.cfg, now=NOW)
         self.assertEqual(schemacheck.validate(loopdata.OUT["status.get"], data), [])
         project = [r for r in data["repos"] if r["name"] == "project"][0]
         self.assertEqual(project["committed_at"], "2026-11-15T17:53:10Z")  # git's offset, as UTC
-        self.assertRegex(data["version"]["text"], r"^10km \d+\.\d+\.\d+")
+        self.assertEqual(set(data["version"]), {"tenkm", "commit"})
         got = dumps(self.normalised(data))
         self.assertEqual(got, golden("status.json", got))
 
@@ -268,7 +267,7 @@ class TestCollect(LoopCase):
         size = len(json.dumps(result, separators=(",", ":")).encode())
         self.assertLess(size, 16 * 1024, size)
 
-    def test_without_a_database(self):  # R394
+    def test_without_a_database(self):  # R399
         os.remove(self.cfg.db)
         env = dict(os.environ, LOOP_ROOT=self.root)
         for args in ((), ("--json",)):

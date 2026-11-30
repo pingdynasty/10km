@@ -198,7 +198,7 @@ Run the commands from your own shell, with `LOOP_ROOT` and `PATH` set as in [Run
 ```sh
 10km status               # phase, cycle, Dispatcher, budget, tasks, sessions, issues, audits, repos
 10km status --json        # the same, as JSON (below)
-10km version              # 10km's version and the loop's code revision
+10km version              # 10km's version and the 10km commit the loop runs
 ```
 
 For example:
@@ -230,10 +230,10 @@ Repository  Branch  Commit   When     Message
 loop        main    47b55b0  0s ago   Kickoff: goals, plan and settings
 10km        main    e6075ca  54m ago  Metrics: skip trailer values with control characters
 
-10km 0.2.0 (47b55b0, 12 commits after v0.1.0)
+10km 0.2.0 (e6075ca)
 ```
 
-Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version, and the code the loop runs, `central/loop`: its commit, how many commits it is past the release tag it descends from (the loop's own commits and merges count), and `local changes` if `central/loop` has uncommitted changes to tracked files; `release unknown` when it descends from no release tag (`v` and a digit), `(revision unavailable)` when git is missing or refuses the checkout (dubious ownership, for one).
+Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that `central/loop`'s branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one).
 
 Agents raise escalations as issues for the Planner, Curator, Auditor or you. The loop notifies you only of blocking escalations and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
 
@@ -248,10 +248,7 @@ The report is bounded, so it stays small (`status.get` keeps under MCP's 16 KB p
  "format": 1,                       the shape's version
  "project": "proj",                 PROJECT_NAME, else the first project repo
  "generated_at": "2026-11-15T18:47:10Z",
- "version": {                       as `10km version`: commit null: revision unavailable;
-                                    tag null with a commit: release unknown
-  "tenkm": "0.2.0", "commit": "47b55b0", "tag": "v0.1.0", "commits_after": 12,
-  "dirty": false, "text": "10km 0.2.0 (47b55b0, 12 commits after v0.1.0)"},
+ "version": {"tenkm": "0.2.0", "commit": "e6075ca"},   as `10km version`; commit null: unknown
  "loop": {"stopped": false, "reason": null, "phase": "curate", "cycle": 1, "empty_cycles": 0},
  "dispatcher": {
   "last_pass": {"finished_at": "2026-11-15T18:46:30Z", "result": "ok"},   null: none recorded
@@ -466,7 +463,7 @@ only.
 stateless (no `initialize` or `ping`), with the methods `server/discover`,
 `tools/list` and `tools/call`. Every result's `_meta` has
 `io.modelcontextprotocol/serverInfo`, `{"name": "10km", "version": "0.2.0"}`: the 10km
-version (`status.get` adds the loop's code revision). Every request carries
+version. Every request carries
 `io.modelcontextprotocol/protocolVersion` and
 `io.modelcontextprotocol/clientCapabilities` in its `_meta` (without them: -32602);
 `io.modelcontextprotocol/clientInfo` is optional, and its name is the `<client>` in
@@ -522,7 +519,7 @@ context, and clients may pass larger limits):
 | `docs.get` | `name=GOALS\|PLAN\|LEARNINGS` | `{name, text}` from `central/loop` |
 | `repos.status` | | `{repos}`: each central repo's branch, last commit, uncommitted files, ahead/behind |
 | `status.report` | | `10km status`'s `{code, stdout, stderr, secs}` |
-| `status.get` | | the status report as data: `10km status --json`'s object (see [Status as JSON](#status-as-json)), with the 10km version and the loop's code revision in `version` |
+| `status.get` | | the status report as data: `10km status --json`'s object (see [Status as JSON](#status-as-json)), with the 10km version and commit in `version` |
 
 `q` is a case-insensitive substring match. An unknown id, or bad arguments (an
 argument a tool doesn't take included), give a result with `isError: true` and the

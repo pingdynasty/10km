@@ -109,7 +109,7 @@ does it in one shot, and leaves starting to you.
 10km create <dir> [--agent NAME] a new loop, from this 10km checkout
 10km kickoff [-- message]       set up the loop
 10km status [--json]            status report (--json: the same, as JSON)
-10km version                    10km's version and the loop's code revision
+10km version                    10km's version and the 10km commit the loop runs
 10km start                      start the dispatcher; start or resume the loop
 10km pause|resume               stop or continue the loop
 10km stop [--now]               stop the loop and the dispatcher (--now: and the agents)

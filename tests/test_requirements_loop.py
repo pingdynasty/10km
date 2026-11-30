@@ -28,7 +28,7 @@ class TestStatus(LoopCase):
         # Inactive sessions read "<name>  started <time>  ran <duration>  <status> <ago>"
         # (R361) and the answered count "Answered issues" (operator request, backlog 3e2f9550).
         self.assertRegex(text, rf"\n  {op}\s+started \S+\s+ran \S+\s+done \S+ ago\n")
-        self.assertRegex(text, r"\[blocking\] help  -> operator  raised \S+, open for \S+\n")  # R395
+        self.assertRegex(text, r"\[blocking\] help  -> operator  raised \S+, open for \S+\n")  # R10
         for expected in ("Loop: running, phase plan, cycle 0",
                          "Open escalations: 1", "[blocking] help",
                          "Answered issues: 1",
@@ -89,7 +89,7 @@ class TestStatus(LoopCase):
         self.assertRegex(text, r"\nproject\s+main\s+[0-9a-f]{7,}\s+54m ago\s+"
                                r"Metrics: skip control characters")
         self.assertNotIn("Main:", text)
-        self.assertRegex(lines[-1], r"^10km \d+\.\d+\.\d+ \(([0-9a-f]{7,}.*|revision unavailable)\)$")  # R397
+        self.assertRegex(lines[-1], r"^10km \d+\.\d+\.\d+ \(([0-9a-f]{7}|unknown)\)$")  # R396
         self.assertEqual(lines[-2], "")
 
     @testenv.slow

@@ -22,15 +22,15 @@ MAP = {
             RL + "TestStatus.test_empty_cycles_plural",
             "tests/test_timefmt.py:TestFormat.test_clock_today_other_day_other_year",
             "tests/test_timefmt.py:TestFormat.test_elapsed",
-            "tests/test_timefmt.py:TestParse.test_iso_utc_and_git_offset_are_the_same_instant"],
+            "tests/test_timefmt.py:TestParse.test_iso_utc_and_git_offset_are_the_same_instant",
+            RL + "TestStatus.test_report_shows_loop_cycle_sessions_and_issues"],
     "R394": [J + "TestCollect.test_golden_json", J + "TestCollect.test_command_prints_the_same_data",
-             J + "TestCollect.test_without_a_database", J + "TestCollect.test_reads_without_a_write_lock", J + "TestBounds.test_lists_capped_and_text_cut",
+             J + "TestCollect.test_reads_without_a_write_lock", J + "TestBounds.test_lists_capped_and_text_cut",
              J + "TestCollect.test_a_large_loop_is_capped_and_under_the_payload_budget",
              J + "TestText.test_golden_conforms_to_the_mcp_schema",
              "tests/test_timefmt.py:TestFormat.test_iso_and_seconds",
              "tests/test_loopdata.py:TestStatusReport.test_real_10km_status_json"],
-    "R395": [J + "TestText.test_golden_text",
-             RL + "TestStatus.test_report_shows_loop_cycle_sessions_and_issues"],
+    "R399": J + "TestCollect.test_without_a_database",
 }
 
 PENDING = set()

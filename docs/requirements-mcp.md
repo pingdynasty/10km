@@ -24,7 +24,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M9** It is stateless: no `initialize`, `notifications/initialized` or `ping`. It answers each request from that request alone, never from earlier requests on the connection.
 **M10** Every request must carry `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` in its `_meta`. A request missing either is rejected with -32602 (invalid params). `io.modelcontextprotocol/clientInfo` is optional.
 **M11** A request for any other protocol version is rejected with -32022 (`UnsupportedProtocolVersionError`), whose `data` lists the `supported` versions (`["2026-07-28"]`) and the `requested` one.
-**M12** Every result has `resultType: "complete"`, and `io.modelcontextprotocol/serverInfo` in its `_meta`: `{"name": "10km", "version": <the 10km version, `__version__` (requirements.md R396)>}`. The loop's code revision is in `status.get`'s `version` (M114).
+**M12** Every result has `resultType: "complete"`, and `io.modelcontextprotocol/serverInfo` in its `_meta`: `{"name": "10km", "version": <the 10km version (requirements.md R396)>}`.
 **M13** It serves the methods `server/discover`, `tools/list` and `tools/call`. Any other method gets -32601 (method not found).
 **M14** `server/discover` returns the supported versions (`2026-07-28` only), the capabilities (tools only), and `instructions`: one line naming the loop and its root. Like `tools/list`, it carries `ttlMs` and `cacheScope: "private"`, which MCP requires of a discover result.
 **M15** `tools/list` returns every available tool, always in the same order, with `ttlMs` and `cacheScope: "private"`. The list depends only on how the server was started (`--read-only`), never on earlier requests.
@@ -79,7 +79,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M54** `docs.get(name=GOALS|PLAN|LEARNINGS)`: that document from the central loop worktree, empty when it doesn't exist.
 **M55** `repos.status()`: each repo's state, as mtv 0.1.
 **M56** `status.report()`: the output of `10km status`, as `{code, stdout, stderr, secs}`, with the 120-second time-out of writes.
-**M114** `status.get()`: the status report as data, the object `10km status --json` prints (requirements.md R394), with `status.report`'s 120-second time-out. It reads up to 4 MB of the command's output, not the 64 KB of other commands' results. It is `isError: true`, with the reason, when that command exits non-zero, times out, prints more than that (`output truncated`) or prints no JSON object; on a loop that has never run, it says the loop has no database (M76). Like every read tool it stays within the payload budget (M57): the report's own bounds (requirements.md R394) keep it under 16 KB however large the loop.
+**M114** `status.get()`: the object `10km status --json` prints (requirements.md R394), with `status.report`'s time-out. A failure is `isError: true` with the reason.
 
 ## Payload Budget
 **M57** Each read tool, called with its default parameters, returns under 16 KB on the largest fixture loop.

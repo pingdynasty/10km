@@ -125,8 +125,8 @@ versioning](https://semver.org/): a new major for changes loops must adapt to
 (settings, the database schema, prompts' contracts, the JSON of `10km status --json`
 or of the MCP tools changing incompatibly), a minor for new features, a patch for fixes.
 Between releases it is the next release's version, and `CHANGELOG.md` collects the
-changes under `## [Unreleased] (X.Y.Z)`. `10km version` prints it with the code's
-revision (requirements R396).
+changes under `## [Unreleased] (X.Y.Z)`. `10km version` prints it with the newest commit of
+10km's `main` the running code includes (requirements R396).
 
 To release `X.Y.Z`:
 
@@ -149,7 +149,7 @@ To release `X.Y.Z`:
 A tag that fails the check publishes nothing: delete it (`git push origin :vX.Y.Z`,
 `git tag -d vX.Y.Z`), fix `main`, and tag again. Loops get a release by merging 10km's
 `main` (or the tag) into their branch in an operator session; `10km version` then
-says how far the loop is past it.
+shows the 10km commit they include.
 
 ## Commits and branches
 

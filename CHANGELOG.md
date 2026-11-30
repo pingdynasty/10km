@@ -9,17 +9,16 @@ The notable changes in each release of 10km. The format follows
 
 ### Added
 
-- `10km version` and `10km --version`: the 10km version and the loop's code
-  revision, such as `10km 0.2.0 (a1b2c3d, 4 commits after v0.1.0)`, with
-  `local changes` when the central loop worktree has uncommitted changes, or
-  `(revision unavailable)` when git can't read it (R396).
+- `10km version` and `10km --version`: the 10km version and the newest commit of
+  10km's `main` the loop includes, such as `10km 0.2.0 (a1b2c3d)`, or
+  `10km 0.2.0 (unknown)` when git can't read the checkout (R396).
 - `10km status --json`: the status report as a JSON object, with ISO 8601 UTC times
   and durations in seconds, documented in docs/usage.md (R394). It is compact
   unless stdout is a terminal. The report (text and JSON) shows at most 10 items
   per list, with the totals, and cuts long agent text, so it stays small.
 - `10km mcp`: the read tool `status.get`, the object `10km status --json` prints
   (M114).
-- The status report ends with the version line (R397).
+- The status report ends with the version line (R396).
 - `__version__` in `tenkm/__init__.py`, `CHANGELOG.md`, and `scripts/check-release`,
   which the image workflow runs on a `v*` tag so that a release is published only
   when the tag, `__version__` and this file agree (R398).
@@ -29,9 +28,9 @@ The notable changes in each release of 10km. The format follows
 - `10km status` shows sessions by their start and duration: `started 19:47  running
   for 25s of 1h` for active ones, `started 19:37  ran 4m  done 10m ago` for those
   waiting to be curated (R361); open escalations as `raised 19:35, open for 12m`
-  rather than `since 19:35, 12m ago` (R395).
+  rather than `since 19:35, 12m ago`.
 - `10km mcp`'s `serverInfo.version` is the 10km version (`0.2.0`), no longer
-  `git describe` of its checkout (M12); the revision is in `status.get`'s `version`.
+  `git describe` of its checkout (M12); the commit is in `status.get`'s `version`.
 - The image's `latest` tag is the newest release: a release tag publishes `X.Y.Z`
   and `latest`; builds of `main` publish `main` (no longer `latest`) (R398).
 

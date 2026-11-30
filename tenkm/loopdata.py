@@ -1008,8 +1008,7 @@ _STATUS_INACTIVE = _obj({'name': S, 'role': S, 'cycle': I0, 'status': S, 'starte
                         ('name', 'role', 'cycle', 'status', 'started_at', 'ended_at', 'ran_secs'))
 STATUS = _obj({
     'format': I, 'project': S, 'generated_at': S,
-    'version': _obj({'tenkm': S, 'commit': S0, 'tag': S0, 'commits_after': I0, 'dirty': B0, 'text': S},
-                    ('tenkm', 'commit', 'tag', 'commits_after', 'dirty', 'text')),
+    'version': _obj({'tenkm': S, 'commit': S0}, ('tenkm', 'commit')),
     'loop': _obj({'stopped': B, 'reason': S0, 'phase': S, 'cycle': I, 'empty_cycles': I},
                  ('stopped', 'reason', 'phase', 'cycle', 'empty_cycles')),
     'dispatcher': _obj({
