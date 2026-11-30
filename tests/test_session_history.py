@@ -188,12 +188,14 @@ class TestAgentLog(HistoryCase):
     def test_a_failed_kiro_runs_text_lines_are_cut_to_fit(self):  # R367
         final = json.dumps({"type": "runFinished", "data": {"status": "error", "finalText": ""}})
         text = "first\n" + "x" * 50 + "\nlast\n" + final + "\n"
-        limit = len(final) + 1 + len("last\n") + 3
+        limit = len(final) + 1 + len("...\n") + len("last\n") + 3   # the marker counts too
         self.cfg = self.reload(HISTORY_LOGS="on", HISTORY_LOG_MAX=str(limit))
         name = self.done_operator()
         self.log(name, text)
         sessions.close(self.cfg, name)
-        self.assertEqual(self.row(name)["agent_log"], "...\nlast\n" + final + "\n")
+        kept = self.row(name)["agent_log"]
+        self.assertEqual(kept, "...\nlast\n" + final + "\n")   # the long line is left out
+        self.assertLessEqual(len(kept.encode("utf-8")), limit)
 
     def test_a_kiro_log_without_its_summary_keeps_its_end(self):  # R367 R354
         self.cfg = self.reload(HISTORY_LOGS="on", HISTORY_LOG_MAX="100")

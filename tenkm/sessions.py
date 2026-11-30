@@ -201,10 +201,13 @@ def _with_text_lines(text, summary, limit):
             if line.strip():
                 lines.append(line + "\n")
     room, kept = limit - len(summary.encode("utf-8")), []
+    if len(lines) and room < sum(len(x.encode("utf-8")) for x in lines):
+        room -= len("...\n")  # the marker that some are left out fits too
     for line in reversed(lines):
-        room -= len(line.encode("utf-8"))
-        if room < 0:
-            break
+        size = len(line.encode("utf-8"))
+        if size > room:
+            continue  # an over-long line doesn't stop earlier ones being kept
+        room -= size
         kept.append(line)
     cut = "...\n" if len(kept) < len(lines) else ""
     return cut + "".join(reversed(kept)) + summary

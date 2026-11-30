@@ -159,7 +159,10 @@ def check(cfg, notice, log):
         notice("Budget check failed", f"The Dispatcher could not check the budget: {e}. "
                "It tries again each pass.", "critical", key="budget-check-failed")
         return
-    notify.forget(cfg, "budget-check-failed")
+    try:
+        notify.forget(cfg, "budget-check-failed")
+    except Exception as e:  # noqa: BLE001: never stop a pass (R375)
+        log(f"budget: couldn't clear the failure notice: {e}")
 
 
 def _check(cfg, notice, log):

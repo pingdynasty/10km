@@ -174,8 +174,7 @@ def settable(root):
     and the loop's, as `X="${X-...}"`), the per-role time-outs and BUDGET_TOTAL;
     not the state paths, nor the host's agent commands."""
     names = set(ROLE_TIMEOUTS) | {"BUDGET_TOTAL"}
-    for path in (os.path.join(CODE_ROOT, "config.env"),
-                 os.path.join(root, "central", "loop", "config.env")):
+    for path in (os.path.join(CODE_ROOT, "config.env"), config_path(root)):  # LOOP_CONFIG too
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
                 names.update(DEFAULT.findall(f.read()))
