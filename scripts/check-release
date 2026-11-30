@@ -25,9 +25,11 @@ def main(argv):
         return 2
     tag = argv[0]
     root = argv[1] if len(argv) == 2 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    m = re.fullmatch(r"v(\d+\.\d+\.\d+)", tag)
+    n = r"(?:0|[1-9]\d*)"  # semver: no leading zeros
+    m = re.fullmatch(rf"v({n}\.{n}\.{n})", tag)
     if not m:
-        return fail(f"{tag} is not a release tag: release tags are vX.Y.Z")
+        return fail(f"{tag} is not a release tag: release tags are vX.Y.Z, numbers "
+                    "without leading zeros")
     want = m.group(1)
     try:
         with open(os.path.join(root, "tenkm", "__init__.py"), encoding="utf-8") as f:

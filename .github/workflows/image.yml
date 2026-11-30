@@ -4,10 +4,11 @@ name: image
 # Claude Code's and kiro-cli's licences don't allow redistributing them. The
 # container installs the one AGENT names on start (docker/install-agent.sh).
 #
-# Tags (docs/requirements.md R398, docs/contributing.md "Releases"): `latest` and
-# `sha-<commit>` for each build of main (pushes, the weekly rebuild); `X.Y.Z` and
-# `sha-<commit>` for a release tag vX.Y.Z, once scripts/check-release has found the
-# tag, __version__ and CHANGELOG.md agree. A tag never moves `latest`.
+# Tags (docs/requirements.md R398, docs/contributing.md "Releases"): a release tag
+# vX.Y.Z publishes `X.Y.Z`, `latest` and `sha-<commit>`, once scripts/check-release
+# has found the tag, __version__ and CHANGELOG.md agree and the tagged commit is on
+# main; each build of main (pushes, the weekly rebuild, a manual run) publishes
+# `main` and `sha-<commit>`, never `latest`.
 
 on:
   push:
@@ -28,9 +29,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # origin/main, for the check below
       - name: Check the tag against __version__ and CHANGELOG.md
         if: github.ref_type == 'tag'
         run: python3 scripts/check-release "$GITHUB_REF_NAME"
+      - name: Check the tagged commit is on main
+        if: github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "check-release: $GITHUB_REF_NAME ($GITHUB_SHA) is not on main" >&2; exit 1; }
 
   test:
     needs: release
@@ -55,8 +63,9 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=main,enable={{is_default_branch}}
             type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
             type=sha
       - name: Build for the smoke test
         uses: docker/build-push-action@v6

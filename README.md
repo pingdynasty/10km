@@ -51,8 +51,9 @@ like. To see the central worktrees on the host, add
 `-v "$PWD/central:/home/monkey/loop/central"` (on Linux, writable by uid 1000). Use
 `10km pause` rather than `stop`, which ends the container.
 
-`ghcr.io/pingdynasty/10km` (`:latest`) is the newest build of `main`; each release
-is also published as its version, such as `ghcr.io/pingdynasty/10km:0.2.0`. The
+`ghcr.io/pingdynasty/10km` (`:latest`) is the newest release, also published as its
+version, such as `ghcr.io/pingdynasty/10km:0.2.0`; `:main` is the newest build of
+`main`. The
 changes in each release are in [CHANGELOG.md](CHANGELOG.md).
 
 To run your fork, build its image with `docker build -t 10km .` and run `10km`

@@ -136,10 +136,11 @@ To release `X.Y.Z`:
 2. Tag that commit on `main` and push the tag:
    `git tag -a vX.Y.Z -m "10km X.Y.Z" && git push origin vX.Y.Z`.
 3. The image workflow (`.github/workflows/image.yml`) runs `scripts/check-release
-   vX.Y.Z`, which fails, and publishes nothing, unless the tag is `vX.Y.Z`,
-   `__version__` is `X.Y.Z` and `CHANGELOG.md` has `## [X.Y.Z]`. Then it runs the
-   tests and the smoke test, and publishes `ghcr.io/<owner>/10km:X.Y.Z` (and
-   `sha-<commit>`). `latest` stays the newest build of `main`. Run
+   vX.Y.Z` and checks the tagged commit is on `main`; it fails, and publishes
+   nothing, unless the tag is `vX.Y.Z`, `__version__` is `X.Y.Z`, `CHANGELOG.md` has
+   `## [X.Y.Z]` and the commit is on `main`. Then it runs the tests and the smoke
+   test, and publishes `ghcr.io/<owner>/10km:X.Y.Z`, `:latest` and `:sha-<commit>`.
+   Builds of `main` publish `:main` and `:sha-<commit>`, never `:latest`. Run
    `scripts/check-release vX.Y.Z` yourself before tagging.
 4. Start the next version: on `main`, set `__version__` to the next version (a
    minor bump, say) and add an empty `## [Unreleased] (X.Y.Z)` section to

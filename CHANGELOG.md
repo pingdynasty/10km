@@ -30,8 +30,8 @@ The notable changes in each release of 10km. The format follows
   rather than `since 19:35, 12m ago` (R395).
 - `10km mcp`'s `serverInfo.version` is the 10km version (`0.2.0`), no longer
   `git describe` of its checkout (M12); the revision is in `status.get`'s `version`.
-- The image's `latest` tag is the newest build of `main` only; a release tag
-  publishes `X.Y.Z` and no longer moves `latest`.
+- The image's `latest` tag is the newest release: a release tag publishes `X.Y.Z`
+  and `latest`; builds of `main` publish `main` (no longer `latest`) (R398).
 
 ### Fixed
 

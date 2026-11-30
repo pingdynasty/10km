@@ -142,7 +142,7 @@ class TestCommand(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout), (1, ""))
 
     def test_version_is_semantic(self):  # R396
-        self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(__version__, r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 
 
 class TestReleaseCheck(unittest.TestCase):
@@ -164,10 +164,11 @@ class TestReleaseCheck(unittest.TestCase):
                               text=True, stdin=subprocess.DEVNULL)
 
     def test_tag_version_and_changelog_agree(self):  # R398
-        self.write('__version__ = "0.2.0"', "# Changelog\n\n## [0.2.0] - 2026-12-01\n\n- x\n")
-        p = self.check("v0.2.0")
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("v0.2.0", p.stdout)
+        for v in ("0.2.0", "10.0.12"):
+            self.write(f'__version__ = "{v}"', f"# Changelog\n\n## [{v}] - 2026-12-01\n\n- x\n")
+            p = self.check(f"v{v}")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(f"v{v}", p.stdout)
 
     def test_refusals(self):  # R398
         cases = (
@@ -176,6 +177,8 @@ class TestReleaseCheck(unittest.TestCase):
             ("v0.2.0", '__version__ = "0.2.0"', "## [0.2.01]\n", "CHANGELOG.md"),
             ("0.2.0", '__version__ = "0.2.0"', "## [0.2.0]\n", "vX.Y.Z"),
             ("v0.2.0-rc1", '__version__ = "0.2.0"', "## [0.2.0]\n", "vX.Y.Z"),
+            ("v0.02.0", '__version__ = "0.02.0"', "## [0.02.0]\n", "leading zeros"),
+            ("v01.2.0", '__version__ = "01.2.0"', "## [01.2.0]\n", "leading zeros"),
             ("v0.2.0", "VERSION = 1", "## [0.2.0]\n", "__version__"),
         )
         for tag, line, changelog, word in cases:
@@ -193,20 +196,24 @@ class TestReleaseCheck(unittest.TestCase):
 
 class TestWorkflow(unittest.TestCase):
     def test_image_workflow_checks_releases(self):  # R398
-        """The image workflow checks a tag before the tests and publishing, publishes a
-        release as X.Y.Z, and moves `latest` only for main."""
+        """The image workflow checks a tag (version, CHANGELOG, on main) before the tests
+        and publishing, publishes a release as X.Y.Z and `latest`, and main as `main`."""
         with open(os.path.join(testenv.CODE, ".github", "workflows", "image.yml")) as f:
             text = f.read()
         jobs = text[text.index("\njobs:"):]
         release = jobs[jobs.index("\n  release:"):jobs.index("\n  test:")]
         self.assertIn("if: github.ref_type == 'tag'", release)
         self.assertIn('run: python3 scripts/check-release "$GITHUB_REF_NAME"', release)
+        self.assertIn("fetch-depth: 0", release)
+        self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" origin/main', release)
         self.assertIn("\n  test:\n    needs: release\n", jobs)
         self.assertIn("\n  image:\n    needs: test\n", jobs)
         self.assertIn('tags: ["v*"]', text)
-        self.assertIn("latest=false", text)  # metadata-action's latest=auto would tag releases
-        self.assertIn("type=raw,value=latest,enable={{is_default_branch}}", text)
+        self.assertIn("latest=false", text)  # only the explicit rule below sets latest
+        self.assertIn("type=raw,value=main,enable={{is_default_branch}}", text)
+        self.assertIn("type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}", text)
         self.assertIn("type=semver,pattern={{version}}", text)
+        self.assertNotIn("value=latest,enable={{is_default_branch}}", text)
 
 
 if __name__ == "__main__":
