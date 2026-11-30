@@ -197,6 +197,7 @@ Run the commands from your own shell, with `LOOP_ROOT` and `PATH` set as in [Run
 
 ```sh
 10km status               # phase, cycle, Dispatcher, budget, tasks, sessions, issues, audits, repos
+10km status --json        # the same, as JSON (below)
 10km version              # 10km's version and the loop's code revision
 ```
 
@@ -228,11 +229,61 @@ Audits: 0
 Repository  Branch  Commit   When     Message
 loop        main    47b55b0  0s ago   Kickoff: goals, plan and settings
 10km        main    e6075ca  54m ago  Metrics: skip trailer values with control characters
+
+10km 0.2.0 (loop 47b55b0, 12 commits after v0.1.0)
 ```
 
-Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)).
+Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version, and the code the loop runs, `central/loop`: its commit, how many commits it is past the release tag it descends from (the loop's own commits and merges count), and `local changes` if `central/loop` has uncommitted changes to tracked files.
 
 Agents raise escalations as issues for the Planner, Curator, Auditor or you. The loop notifies you only of blocking escalations and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
+
+### Status as JSON
+
+`10km status --json` prints the same report as one JSON object, for programs such as mtv; over MCP it is the read tool `status.get`. Times are ISO 8601 in UTC, to the second (`"2026-11-15T18:47:10Z"`), or null when unknown; durations are whole seconds. Nothing is formatted for reading except `version.text`, `budget.error`, and what agents and git wrote (titles, headlines, reports, commit subjects); how long ago something happened is `generated_at` minus its time. Fields are added over time; `format` changes only when one is renamed, removed or changes meaning. Without a database, `10km status` (with or without `--json`) prints nothing on stdout and exits non-zero, saying so on stderr.
+
+```
+{
+ "format": 1,                       the shape's version
+ "project": "proj",                 PROJECT_NAME, else the first project repo
+ "generated_at": "2026-11-15T18:47:10Z",
+ "version": {                       as `10km version` (null fields: no git checkout or tag)
+  "tenkm": "0.2.0", "commit": "47b55b0", "tag": "v0.1.0", "commits_after": 12,
+  "dirty": false, "text": "10km 0.2.0 (loop 47b55b0, 12 commits after v0.1.0)"},
+ "loop": {"stopped": false, "reason": null, "phase": "curate", "cycle": 1, "empty_cycles": 0},
+ "dispatcher": {
+  "last_pass": {"finished_at": "2026-11-15T18:46:30Z", "result": "ok"},   null: none recorded
+  "run_loop": {"running": true, "pid": 4120},                             pid null: not known yet
+  "overdue": false,                 passes overdue on a loop that isn't stopped
+  "interval_secs": 60},             DISPATCH_INTERVAL
+ "budget": {                        null without BUDGET_TOTAL
+  "valid": true, "error": null,     valid false: BUDGET_TOTAL isn't a number above 0, error says why
+  "source": "config.json", "total": 120, "spent": 108, "unit": "credits",   or "dollars"
+  "percent": 90, "dollars_not_counted": false},   true: credits count, some runs reported dollars
+ "cycle": {                         the current cycle, null before the first
+  "id": 1, "status": "open", "planned_at": "2026-11-15T18:35:00Z",
+  "headline": "PH1: ...", "report": null,
+  "tasks": [{"id": "1-1-...", "shortname": "msm-fixes", "status": "done",
+             "session": "cycle1-worker1-uru425rs"}]},
+ "sessions": {
+  "active": [{"name": "cycle1-curator-y7hgc9yb", "role": "curator", "cycle": 1,
+              "started_at": "2026-11-15T18:47:00Z", "running_secs": 25,
+              "timeout_secs": 3600,          null for an operator session (none)
+              "handle": "process:20940:...", "pid": 20940}],   pid: a process launcher's
+  "inactive": [{"name": "cycle1-planner-48y3tkot", "role": "planner", "cycle": 1,
+                "status": "done", "started_at": "2026-11-15T18:33:00Z",
+                "ended_at": "2026-11-15T18:37:00Z", "ran_secs": 240}]},   waiting to be curated or closed
+ "escalations": [{"id": "...", "severity": "high", "title": "Which parser?",   open ones, blocking first
+                  "assignee_role": "planner", "created_at": "2026-11-15T18:35:00Z",
+                  "open_secs": 730}],
+ "backlog_open": 0,                 open backlog items
+ "answered": [{"id": "...", "type": "escalation", "title": "...", "assigner_role": "curator",
+               "answered_at": "..."}],   answered, waiting for their assigner to resolve them
+ "audits": {"count": 0, "last_at": null},
+ "repos": [{"name": "loop", "branch": "main", "commit": "47b55b0",   each repo's main branch;
+            "committed_at": "2026-11-15T18:47:10Z",                 commit, committed_at and
+            "subject": "Kickoff: goals, plan and settings"}]        subject null: no commits
+}
+```
 
 ### 1. With msm: state only
 
@@ -403,7 +454,7 @@ only.
 stateless (no `initialize` or `ping`), with the methods `server/discover`,
 `tools/list` and `tools/call`. Every result's `_meta` has
 `io.modelcontextprotocol/serverInfo`, `{"name": "10km", "version": "0.2.0"}`: the 10km
-version. Every request carries
+version (`status.get` adds the loop's code revision). Every request carries
 `io.modelcontextprotocol/protocolVersion` and
 `io.modelcontextprotocol/clientCapabilities` in its `_meta` (without them: -32602);
 `io.modelcontextprotocol/clientInfo` is optional, and its name is the `<client>` in
@@ -459,6 +510,7 @@ context, and clients may pass larger limits):
 | `docs.get` | `name=GOALS\|PLAN\|LEARNINGS` | `{name, text}` from `central/loop` |
 | `repos.status` | | `{repos}`: each central repo's branch, last commit, uncommitted files, ahead/behind |
 | `status.report` | | `10km status`'s `{code, stdout, stderr, secs}` |
+| `status.get` | | the status report as data: `10km status --json`'s object (see [Status as JSON](#status-as-json)), with the 10km version and the loop's code revision in `version` |
 
 `q` is a case-insensitive substring match. An unknown id, or bad arguments (an
 argument a tool doesn't take included), give a result with `isError: true` and the

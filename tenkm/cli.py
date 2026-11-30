@@ -4,7 +4,7 @@
                                   a new loop in <dir>, from this 10km checkout
   10km init                       create the database; register the central repos
   10km kickoff [-- message]       set up the loop with OPERATOR_AGENT
-  10km status                     status report
+  10km status [--json]            status report (--json: as JSON)
   10km version, 10km --version    the 10km version and the loop's code revision
   10km start                      start run-loop unless one runs; start or resume the loop
   10km pause [--now] [reason]     stop the loop; run-loop keeps running
@@ -238,6 +238,20 @@ def _metrics(argv, cfg):
     return 0
 
 
+def _status(argv, cfg):
+    """`10km status [--json]` (R10, R394)."""
+    if argv not in ([], ["--json"]):
+        print("usage: 10km status [--json]", file=sys.stderr)
+        return 1
+    try:
+        data = status.collect(cfg)
+    except msm.MSMError as e:
+        print(f"{e.code}: {e.message}", file=sys.stderr)
+        return e.code
+    print(json.dumps(data, indent=1) if argv else status.text(data))
+    return 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0] in ("-h", "--help"):
@@ -265,8 +279,7 @@ def main(argv=None):
             return e.code
         return 0
     if command == "status":
-        print(status.report(cfg))
-        return 0
+        return _status(args, cfg)
     if command in ("start", "pause", "resume", "stop"):
         return control.main(cfg, command, args)
     if command == "metrics":

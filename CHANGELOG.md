@@ -12,6 +12,11 @@ The notable changes in each release of 10km. The format follows
 - `10km version` and `10km --version`: the 10km version and the loop's code
   revision, such as `10km 0.2.0 (loop a1b2c3d, 4 commits after v0.1.0)`, with
   `local changes` when the central loop worktree has uncommitted changes (R396).
+- `10km status --json`: the status report as a JSON object, with ISO 8601 UTC times
+  and durations in seconds, documented in docs/usage.md (R394).
+- `10km mcp`: the read tool `status.get`, the object `10km status --json` prints
+  (M114).
+- The status report ends with the version line (R397).
 - `__version__` in `tenkm/__init__.py`, `CHANGELOG.md`, and `scripts/check-release`,
   which the image workflow runs on a `v*` tag so that a release is published only
   when the tag, `__version__` and this file agree (R398).
@@ -23,9 +28,14 @@ The notable changes in each release of 10km. The format follows
   waiting to be curated (R361); open escalations as `raised 19:35, open for 12m`
   rather than `since 19:35, 12m ago` (R395).
 - `10km mcp`'s `serverInfo.version` is the 10km version (`0.2.0`), no longer
-  `git describe` of its checkout (M12).
+  `git describe` of its checkout (M12); the revision is in `status.get`'s `version`.
 - The image's `latest` tag is the newest build of `main` only; a release tag
   publishes `X.Y.Z` and no longer moves `latest`.
+
+### Fixed
+
+- `10km status` on a loop without a database says so (`no database at ...`) and
+  exits non-zero, instead of a traceback.
 
 ## [0.1.0] - 2026-11-30
 

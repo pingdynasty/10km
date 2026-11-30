@@ -1,0 +1,182 @@
+"""`10km status --json` (R394) and the text report made from the same data (R10,
+R361, R395, R397), against golden files in tests/golden_status/:
+
+    status.json   tenkm.status.collect() on the loop TestCollect builds, at a fixed
+                  clock, with the version and the loop repo's commit normalised
+    status.txt    tenkm.status.text() of status.json, in CET
+
+Regenerate both after an intended change: GOLDEN_STATUS_UPDATE=1 python3 -m unittest
+tests/test_status_json.py, then review the diff.
+"""
+import json
+import os
+import subprocess
+import sys
+import unittest
+from datetime import timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
+import schemacheck  # noqa: E402
+from test_loop import LoopCase  # noqa: E402
+from tenkm import loopdata, status  # noqa: E402
+
+GOLDEN = os.path.join(testenv.TESTS, "golden_status")
+UPDATE = os.environ.get("GOLDEN_STATUS_UPDATE") == "1"
+CET = timezone(timedelta(hours=1), "CET")
+NOW = "2026-11-15T18:47:10Z"   # 19:47 CET
+VERSION = {"tenkm": "0.2.0", "commit": "a1b2c3d", "tag": "v0.1.0", "commits_after": 4,
+           "dirty": False, "text": "10km 0.2.0 (loop a1b2c3d, 4 commits after v0.1.0)"}
+
+
+def dumps(data):
+    return json.dumps(data, indent=1, sort_keys=True) + "\n"
+
+
+def golden(name, text):
+    """The golden file's text; with GOLDEN_STATUS_UPDATE=1, (re)write it first."""
+    path = os.path.join(GOLDEN, name)
+    if UPDATE:
+        os.makedirs(GOLDEN, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def load_golden():
+    with open(os.path.join(GOLDEN, "status.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+class TestText(unittest.TestCase):
+    """The text report is made from the JSON data alone: quick, no loop."""
+
+    def test_golden_text(self):  # R10 R361 R395 R397
+        text = status.text(load_golden(), CET) + "\n"
+        self.assertEqual(text, golden("status.txt", text))
+
+    def test_golden_conforms_to_the_mcp_schema(self):  # R394 M114
+        data = load_golden()
+        self.assertEqual(schemacheck.validate(loopdata.OUT["status.get"], data), [])
+        self.assertEqual(set(data), set(loopdata.OUT["status.get"]["required"]))
+
+    def test_unknown_durations_and_no_cycle(self):  # R361
+        data = load_golden()
+        data["cycle"] = data["budget"] = None
+        data["sessions"]["inactive"][0].update(ended_at=None, ran_secs=None)
+        data["sessions"]["active"][0].update(running_secs=None, pid=None, handle=None)
+        text = status.text(data, CET)
+        self.assertNotIn("\nCycle ", text)
+        self.assertNotIn("Budget:", text)
+        self.assertRegex(text, r"\n  c1-w1-aaaa\s+started 19:00\s+running for \? of 1h30m\s+no handle\n")
+        self.assertRegex(text, r"\n  op-alice-bbbb\s+started Nov 14 22:00\s+ran \?\s+done \?\n")
+
+    def test_invalid_budget(self):  # R378
+        data = load_golden()
+        data["budget"] = {"valid": False, "error": "BUDGET_TOTAL 'lots' is not a number above 0",
+                          "source": "config.json", "total": None, "spent": None, "unit": None,
+                          "percent": None, "dollars_not_counted": False}
+        self.assertEqual(schemacheck.validate(loopdata.OUT["status.get"], data), [])
+        self.assertIn("\nBudget: BUDGET_TOTAL 'lots' is not a number above 0 (from config.json); "
+                      "not checked\n", status.text(data, CET))
+
+
+class TestCollect(LoopCase):
+    env = {"WORKER_TIMEOUT": "5400", "BUDGET_TOTAL": "120"}
+
+    def build(self):
+        """A loop with something in every part of the report, at fixed times."""
+        with self.m() as m:
+            m.loop_start()
+            db = m.db
+            db.execute("UPDATE loop SET current_cycle = 1, phase = 'execute', empty_cycles = 1")
+            db.execute("INSERT INTO cycles (id, status, planned_at, headline) VALUES "
+                       "(1, 'open', '2026-11-15T18:35:00Z', 'PH1: DEL2 and DEL3')")
+            for seq, (short, task_status, session) in enumerate(
+                    (("msm-fixes", "active", "c1-w1-aaaa"), ("docs", "waiting", None)), 1):
+                db.execute("INSERT INTO tasks (id, seq, cycle, shortname, instructions, branch, "
+                           "session, status, created_at) VALUES (?, ?, 1, ?, 'x', 'b', ?, ?, "
+                           "'2026-11-15T18:35:00Z')", (f"1-{seq}-t", seq, short, session,
+                                                       task_status))
+            for row in (("c1-w1-aaaa", "worker", 1, "active", "process:999999999:Sun Nov 15 19:00:00 2026",
+                         "2026-11-15T18:00:00Z", None),
+                        ("op-run-cccc", "operator", None, "active", None, "2026-11-15T18:40:00Z", None),
+                        ("op-alice-bbbb", "operator", None, "done", None, "2026-11-14T21:00:00Z",
+                         "2026-11-14T22:05:00Z")):
+                db.execute("INSERT INTO sessions (name, role, cycle, status, handle, started_at, "
+                           "ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)", row)
+            for row in (("e-high", "escalation", "Which parser?", "planner", "high", "open",
+                         "2026-11-15T16:00:00Z", None),
+                        ("e-block", "escalation", "Pick a licence", "operator", "blocking", "open",
+                         "2026-11-13T18:00:00Z", None),
+                        ("b-1", "backlog", "Faster tests", "planner", "low", "open",
+                         "2026-11-15T10:00:00Z", None),
+                        ("e-done", "escalation", "Which way", "operator", "low", "answered",
+                         "2026-11-15T17:00:00Z", "2026-11-15T18:30:00Z")):
+                db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, "
+                           "severity, status, created_at, answered_at) VALUES "
+                           "(?, ?, ?, 'curator', ?, ?, ?, ?, ?)", row)
+            db.execute("INSERT INTO audits (period, summary, created_at) VALUES "
+                       "('{}', 's', '2026-11-15T12:00:00Z')")
+        with open(os.path.join(self.cfg.state_dir, "dispatch.json"), "w") as f:
+            json.dump({"started_at": "2026-11-15T18:46:28Z", "finished_at": "2026-11-15T18:46:30Z",
+                       "result": "ok"}, f)
+        with open(self.cfg.usage_log, "a") as f:
+            f.write(json.dumps({"session": "c1-w0", "credits": 108}) + "\n")
+        env = dict(os.environ, GIT_COMMITTER_DATE="2026-11-15T18:53:10+01:00",
+                   GIT_AUTHOR_DATE="2026-11-15T18:53:10+01:00")
+        subprocess.run(["git", "-C", self.cfg.repo_path("project"), "commit", "-q",
+                        "--allow-empty", "-m", "Parser: split on spaces"], env=env, check=True)
+
+    def normalised(self, data):
+        """The data without what differs from run to run: 10km's own revision and
+        the loop repo's commit (the template's), each repo's sha."""
+        data["version"] = dict(VERSION)
+        for r in data["repos"]:
+            r["commit"] = "0123abc" if r["commit"] else None
+            if r["name"] == "loop":
+                r["committed_at"] = "2026-11-15T09:00:00Z"
+        return data
+
+    def test_golden_json(self):  # R394 R361 R395 R397
+        self.build()
+        data = status.collect(self.cfg, now=NOW)
+        self.assertEqual(schemacheck.validate(loopdata.OUT["status.get"], data), [])
+        project = [r for r in data["repos"] if r["name"] == "project"][0]
+        self.assertEqual(project["committed_at"], "2026-11-15T17:53:10Z")  # git's offset, as UTC
+        self.assertRegex(data["version"]["text"], r"^10km \d+\.\d+\.\d+")
+        got = dumps(self.normalised(data))
+        self.assertEqual(got, golden("status.json", got))
+
+    def test_command_prints_the_same_data(self):  # R394
+        self.build()
+        env = dict(os.environ, LOOP_ROOT=self.root)
+        p = subprocess.run([os.path.join(testenv.BIN, "10km"), "status", "--json"], env=env,
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        data = json.loads(p.stdout)
+        self.assertEqual(schemacheck.validate(loopdata.OUT["status.get"], data), [])
+        want = status.collect(self.cfg, now=data["generated_at"])
+        self.assertEqual(data, want)
+        p = subprocess.run([os.path.join(testenv.BIN, "10km"), "status", "--yaml"], env=env,
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual((p.returncode, p.stdout), (1, ""))
+        self.assertIn("usage: 10km status [--json]", p.stderr)
+
+    def test_without_a_database(self):  # R394
+        os.remove(self.cfg.db)
+        env = dict(os.environ, LOOP_ROOT=self.root)
+        for args in ((), ("--json",)):
+            with self.subTest(args=args):
+                p = subprocess.run([os.path.join(testenv.BIN, "10km"), "status", *args], env=env,
+                                   capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertEqual(p.stdout, "")
+                self.assertIn("no database", p.stderr)
+                self.assertNotIn("Traceback", p.stderr)
+                self.assertFalse(os.path.exists(self.cfg.db))
+
+
+if __name__ == "__main__":
+    unittest.main()

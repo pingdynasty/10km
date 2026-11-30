@@ -254,11 +254,15 @@ class LoopData:
         self.cfg = None  # tenkm Config (operator sessions' repos and main branches); see config
 
     # ------------------------------------------------------------ database
+    def check_db(self):
+        """LoopUnavailable when the loop has no database (M76)."""
+        if not os.path.exists(self.db):
+            raise LoopUnavailable(f'No loop database at {self.db}: has this loop run?')
+
     def connect(self, any_version=False):
         """A read-only connection to loop.db (M35), or LoopUnavailable saying why (M36, M76),
         including for a database of another schema version (H9; loop.schema reads any)."""
-        if not os.path.exists(self.db):
-            raise LoopUnavailable(f'No loop database at {self.db}: has this loop run?')
+        self.check_db()
         con = None
         try:
             con = sqlite3.connect(f'file:{self.db}?mode=ro', uri=True, timeout=5)
@@ -928,6 +932,22 @@ class LoopData:
         """`10km status` for this loop: {code, stdout, stderr, secs}, killed after the time-out (M56)."""
         return self.run_10km(['status'])
 
+    def status_get(self):
+        """`10km status --json` for this loop, its object (R394, M114), with status.report's
+        time-out; ToolError when it fails or prints no JSON object."""
+        self.check_db()
+        result = self.run_10km(['status', '--json'])
+        if result['code'] != 0:
+            raise ToolError(f"10km status --json exited {result['code']}: "
+                            f"{result['stderr'].strip() or 'no message'}")
+        try:
+            data = json.loads(result['stdout'])
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            raise ToolError('10km status --json printed no JSON object: is its 10km older than --json?')
+        return data
+
 
 
 # ---------------------------------------------------------------- tool definitions
@@ -972,6 +992,46 @@ REPO_ROW = _obj({'name': S, 'branch': S, 'commit': S, 'when': I0, 'message': S, 
 TASK_SHORT_O = _obj(TASK_SHORT_P, ('id', 'cycle', 'status'))
 ISSUE_SHORT_O = _obj(ISSUE_SHORT_P, ('id', 'type', 'status'))
 CODE_RESULT = _obj({'code': I, 'stdout': S, 'stderr': S, 'secs': N}, ('code', 'stdout', 'stderr', 'secs'))
+
+# status.get (M114): `10km status --json` (R394), as docs/usage.md describes it.
+_STATUS_ACTIVE = _obj({'name': S, 'role': S, 'cycle': I0, 'started_at': S0, 'running_secs': I0,
+                       'timeout_secs': I0, 'handle': S0, 'pid': I0},
+                      ('name', 'role', 'cycle', 'started_at', 'running_secs', 'timeout_secs', 'handle', 'pid'))
+_STATUS_INACTIVE = _obj({'name': S, 'role': S, 'cycle': I0, 'status': S, 'started_at': S0, 'ended_at': S0,
+                         'ran_secs': I0},
+                        ('name', 'role', 'cycle', 'status', 'started_at', 'ended_at', 'ran_secs'))
+STATUS = _obj({
+    'format': I, 'project': S, 'generated_at': S,
+    'version': _obj({'tenkm': S, 'commit': S0, 'tag': S0, 'commits_after': I0, 'dirty': B0, 'text': S},
+                    ('tenkm', 'commit', 'tag', 'commits_after', 'dirty', 'text')),
+    'loop': _obj({'stopped': B, 'reason': S0, 'phase': S, 'cycle': I, 'empty_cycles': I},
+                 ('stopped', 'reason', 'phase', 'cycle', 'empty_cycles')),
+    'dispatcher': _obj({
+        'last_pass': _obj({'finished_at': S0, 'result': S0}, ('finished_at', 'result'), null=True),
+        'run_loop': _obj({'running': B, 'pid': I0}, ('running', 'pid')),
+        'overdue': B, 'interval_secs': I}, ('last_pass', 'run_loop', 'overdue', 'interval_secs')),
+    'budget': _obj({'valid': B, 'error': S0, 'source': S0, 'total': N0, 'spent': N0,
+                    'unit': {'type': ['string', 'null'], 'enum': ['credits', 'dollars', None]},
+                    'percent': I0, 'dollars_not_counted': B},
+                   ('valid', 'error', 'source', 'total', 'spent', 'unit', 'percent', 'dollars_not_counted'),
+                   null=True),
+    'cycle': _obj({'id': I, 'status': S, 'planned_at': S0, 'headline': S0, 'report': S0,
+                   'tasks': _arr(_obj({'id': S, 'shortname': S, 'status': S, 'session': S0},
+                                      ('id', 'shortname', 'status', 'session')))},
+                  ('id', 'status', 'planned_at', 'headline', 'report', 'tasks'), null=True),
+    'sessions': _obj({'active': _arr(_STATUS_ACTIVE), 'inactive': _arr(_STATUS_INACTIVE)},
+                     ('active', 'inactive')),
+    'escalations': _arr(_obj({'id': S, 'severity': S, 'title': S, 'assignee_role': S0, 'created_at': S0,
+                              'open_secs': I0},
+                             ('id', 'severity', 'title', 'assignee_role', 'created_at', 'open_secs'))),
+    'backlog_open': I,
+    'answered': _arr(_obj({'id': S, 'type': S, 'title': S, 'assigner_role': S0, 'answered_at': S0},
+                          ('id', 'type', 'title', 'assigner_role', 'answered_at'))),
+    'audits': _obj({'count': I, 'last_at': S0}, ('count', 'last_at')),
+    'repos': _arr(_obj({'name': S, 'branch': S, 'commit': S0, 'committed_at': S0, 'subject': S0},
+                       ('name', 'branch', 'commit', 'committed_at', 'subject'))),
+}, ('format', 'project', 'generated_at', 'version', 'loop', 'dispatcher', 'budget', 'cycle', 'sessions',
+    'escalations', 'backlog_open', 'answered', 'audits', 'repos'))
 
 OUT = {
     'loop.live': _obj({
@@ -1048,6 +1108,7 @@ OUT = {
     'docs.get': _obj({'name': {'type': 'string', 'enum': list(DOCS)}, 'text': S}, ('name', 'text')),
     'repos.status': _obj({'repos': _arr(REPO_ROW)}, ('repos',)),
     'status.report': CODE_RESULT,
+    'status.get': STATUS,
 }
 OUT['sessions.log']['properties']['events']['items']['properties']['k'] = {
     'type': 'string', 'enum': ['text', 'say', 'tool', 'result']}
@@ -1097,6 +1158,7 @@ IN = {
     'docs.get': _in({'name': {'type': 'string', 'enum': list(DOCS)}}, ('name',)),
     'repos.status': _in(),
     'status.report': _in(),
+    'status.get': _in(),
 }
 
 DESCRIPTIONS = {
@@ -1151,6 +1213,11 @@ DESCRIPTIONS = {
                     'its upstream.',
     'status.report': 'The output of `10km status` for this loop: {code, stdout, stderr, secs}; '
                      'times out after 120 s.',
+    'status.get': 'The status report of `10km status` as data (`10km status --json`): format, project, '
+                  'generated_at, version (10km\'s version and the loop\'s code revision), loop, dispatcher, '
+                  'budget, cycle and its tasks, sessions (active and waiting), open escalations, backlog_open, '
+                  'answered issues, audits and repos. Times are ISO 8601 UTC, durations seconds. '
+                  'Times out after 120 s.',
 }
 
 _JSON_TYPES = {'string': str, 'integer': int, 'number': (int, float), 'boolean': bool,
@@ -1212,6 +1279,7 @@ def _handlers(d):
         'docs.get': lambda a: {'name': a['name'], 'text': d.doc(a['name'])},
         'repos.status': lambda a: {'repos': d.repos()},
         'status.report': lambda a: d.status_report(),
+        'status.get': lambda a: d.status_get(),
     }
 
 
@@ -1219,7 +1287,7 @@ def _handlers(d):
 ORDER = ('loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
          'audits.list', 'audits.get', 'sessions.get', 'sessions.search', 'sessions.worktrees', 'sessions.log',
          'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets',
-         'docs.get', 'repos.status', 'status.report')
+         'docs.get', 'repos.status', 'status.report', 'status.get')
 
 
 def read_tools(data):

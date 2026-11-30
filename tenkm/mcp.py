@@ -564,6 +564,11 @@ READ_SUMMARIES = {
         f"; {r['name']} on {r['branch']}" + (f", {r['dirty']} uncommitted" if r["dirty"] else "")
         for r in d["repos"][:5]),
     "status.report": _code_summary("status.report"),
+    "status.get": lambda d: (f"status.get: {d['project']}, "
+                             + ("stopped" if d["loop"]["stopped"] else "running")
+                             + f", phase {d['loop']['phase']}, cycle {d['loop']['cycle']}; "
+                             f"{_n(len(d['sessions']['active']), 'active session')}, "
+                             f"{_n(len(d['escalations']), 'open escalation')}; {d['version']['text']}"),
 }
 
 

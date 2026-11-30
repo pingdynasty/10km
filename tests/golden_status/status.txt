@@ -1,0 +1,29 @@
+project loop, Nov 15 19:47 CET
+Loop: running, phase execute, cycle 1, 1 empty cycle in a row
+Dispatcher: last pass 19:46, 40s ago (ok)
+Budget: 108 of 120 credits spent (90%)
+
+Cycle 1 (open, planned 19:35, 12m ago):
+  PH1: DEL2 and DEL3
+  active   msm-fixes  c1-w1-aaaa
+  waiting  docs
+
+Active sessions: 2
+  c1-w1-aaaa   started 19:00  running for 47m of 1h30m  pid 999999999
+  op-run-cccc  started 19:40  running for 7m            no handle
+Waiting to be curated or closed: 1
+  op-alice-bbbb  started Nov 14 22:00  ran 1h5m  done 20h42m ago
+
+Open escalations: 2
+  [blocking] Pick a licence  -> operator  raised Nov 13 19:00, open for 2d0h
+  [high] Which parser?  -> planner  raised 17:00, open for 2h47m
+Open backlog items: 1
+Answered issues: 1
+  [escalation] Which way  -> curator  answered 19:30, 17m ago
+Audits: 1, last 13:00, 6h47m ago
+
+Repository  Branch  Commit   When       Message
+loop        main    0123abc  9h47m ago  Loop repo
+project     main    0123abc  54m ago    Parser: split on spaces
+
+10km 0.2.0 (loop a1b2c3d, 4 commits after v0.1.0)
