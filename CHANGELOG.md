@@ -18,6 +18,10 @@ The notable changes in each release of 10km. The format follows
 
 ### Changed
 
+- `10km status` shows sessions by their start and duration: `started 19:47  running
+  for 25s of 1h` for active ones, `started 19:37  ran 4m  done 10m ago` for those
+  waiting to be curated (R361); open escalations as `raised 19:35, open for 12m`
+  rather than `since 19:35, 12m ago` (R395).
 - `10km mcp`'s `serverInfo.version` is the 10km version (`0.2.0`), no longer
   `git describe` of its checkout (M12).
 - The image's `latest` tag is the newest build of `main` only; a release tag

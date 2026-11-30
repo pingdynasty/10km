@@ -6,9 +6,9 @@ from .metrics import table
 
 
 def _ran(cfg, s, now):
-    """How long an active session has run, and of what time-out (none for an
-    operator's, R156), R361."""
-    text = "ran " + timefmt.since(s["started_at"], now)
+    """How long an active session has been running, and of what time-out (none for
+    an operator's, R156), R361."""
+    text = "running for " + timefmt.since(s["started_at"], now)
     if s["role"] != "operator":
         limit = cfg.timeout(s["role"])
         text += " of " + (f"{limit // 3600}h" if limit >= 3600 and limit % 3600 == 0
@@ -120,15 +120,16 @@ def report(cfg, now=None, tz=None):
                       _ran(cfg, s, now), _handle(s.get("handle"))) for s in active])
     if inactive:
         lines.append(f"Waiting to be curated or closed: {len(inactive)}")
-        lines += table([(s["name"], f"{s['status']} {timefmt.clock(s['ended_at'], now, tz)}",
+        lines += table([(s["name"], f"started {timefmt.clock(s['started_at'], now, tz)}",
                           _ran_until(s),
-                          timefmt.ago(s["ended_at"], now)) for s in inactive])
+                          f"{s['status']} {timefmt.ago(s['ended_at'], now)}") for s in inactive])
     escalations = [i for i in issues if i["type"] == "escalation"]
     backlog = [i for i in issues if i["type"] == "backlog"]
     lines.append(f"\nOpen escalations: {len(escalations)}")
     for i in sorted(escalations, key=lambda i: i["severity"] != "blocking"):
         lines.append(f"  [{i['severity']}] {i['title']}  -> {i.get('assignee_role') or '?'}"
-                     f"  since {when(i['created_at'])}")
+                     f"  raised {timefmt.clock(i['created_at'], now, tz)}, open for "
+                     f"{timefmt.since(i['created_at'], now)}")  # R395
     lines.append(f"Open backlog items: {len(backlog)}")
     lines.append(f"Answered issues: {len(answered)}")
     for i in answered:

@@ -20,6 +20,7 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R8** Notification: Send the operator a message
 **R9** Escalation: Ask the operator or another agent role for assistance or a decision
 **R10** Status: Get a project status report
+**R395** The status report shows a span by its start and how long it has lasted, and an event by when it happened and how long ago: each open escalation when it was raised and how long it has been open; a cycle's planning, the last Dispatcher pass, an issue's answer and the last audit, when and how long ago; each repo's last commit, how long ago.
 
 ## Git Repositories and File System
 **R11** There is one loop repo, and one or more project repos configured at kickoff.
@@ -311,7 +312,7 @@ Then, by phase:
 **R155** The Dispatcher times out sessions that have run longer than the configured limit. **R156** Operator sessions are never timed out.
 **R157** It asks the launcher to stop the agent (process launcher: SIGTERM, a short grace period, then SIGKILL, each only while the process group is verifiably the agent's: its leader has the handle's pid and start time, or, once the leader has exited, a member started no earlier; a handle whose pid isn't above 1 is never signalled) and sets the session status to expired. **R158** If the launcher cannot confirm the agent stopped, the Dispatcher also creates a non-blocking operator escalation naming the session.
 **R159** The Dispatcher may also expire sessions whose launcher reports them not running, after a start grace period. **R160** Sessions not launched by the Dispatcher have no handle.
-**R361** The status report shows each active session's start time and how long it has run, against its role's time-out (an operator session has none, R156), and each inactive session's end, how long it ran, and how long ago it ended.
+**R361** The status report shows each active session's start time and how long it has been running, against its role's time-out (an operator session has none, R156), and each inactive session's start time, how long it ran, its status, and how long ago it ended.
 
 Notes:
 **R161** Expired Planners and Curators need no special rule. **R162** The phase hasn't moved, so the next dispatcher run relaunches them. **R163** The next Planner's `cycle create` replaces an open cycle.

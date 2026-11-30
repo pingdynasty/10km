@@ -213,13 +213,14 @@ Cycle 1 (open, planned 19:35, 12m ago):
   done  dispatch-fixes  cycle1-worker2-bhuva5n5
 
 Active sessions: 1
-  cycle1-curator-y7hgc9yb  started 19:47  ran 25s of 1h  pid 20940
+  cycle1-curator-y7hgc9yb  started 19:47  running for 25s of 1h  pid 20940
 Waiting to be curated or closed: 3
-  cycle1-planner-48y3tkot  done 19:37  ran 4m   10m ago
-  cycle1-worker1-uru425rs  done 19:44  ran 8m   3m ago
-  cycle1-worker2-bhuva5n5  done 19:46  ran 10m  1m ago
+  cycle1-planner-48y3tkot  started 19:33  ran 4m   done 10m ago
+  cycle1-worker1-uru425rs  started 19:36  ran 8m   done 3m ago
+  cycle1-worker2-bhuva5n5  started 19:36  ran 10m  done 1m ago
 
-Open escalations: 0
+Open escalations: 1
+  [high] Which parser?  -> planner  raised 19:35, open for 12m
 Open backlog items: 0
 Answered issues: 0
 Audits: 0
@@ -229,7 +230,7 @@ loop        main    47b55b0  0s ago   Kickoff: goals, plan and settings
 10km        main    e6075ca  54m ago  Metrics: skip trailer values with control characters
 ```
 
-Times are local (`TZ`, else the system zone), with the zone in the first line. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)).
+Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)).
 
 Agents raise escalations as issues for the Planner, Curator, Auditor or you. The loop notifies you only of blocking escalations and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
 
