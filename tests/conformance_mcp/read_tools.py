@@ -39,5 +39,7 @@ MAP["M113"] = [D + "TestSessionSearch.test_open_and_closed_newest_first_with_tot
                D + "TestSessionSearch.test_filters", D + "TestSessionSearch.test_paging",
                "tests/test_mcp_read.py:TestReadTools.test_every_read_tool_conforms_on_every_fixture"]
 MAP["M43"] = MAP["M43"] + [D + "TestSessionSearch.test_open_sessions_only_in_loop_live"]
-MAP["M51"] = MAP["M51"] + [D + "TestSessionSearch.test_a_closed_sessions_kept_log"]
+MAP["M51"] = MAP["M51"] + [D + "TestSessionSearch.test_a_closed_sessions_kept_log",
+                          D + "TestDataRules.test_kiro_acp_log_shows_only_its_summary",
+                          D + "TestSessionSearch.test_a_closed_kiro_sessions_kept_summary"]
 PENDING = set()

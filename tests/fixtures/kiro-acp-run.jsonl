@@ -1,0 +1,24 @@
+Cannot open directory /usr/local/ssl/certs to load OpenSSL certificates.
+{"type":"runStarted","data":{"payloadSchema":"acp","acpProtocolVersion":1,"engine":"v3"}}
+{"type":"sandboxStatus","data":{"sessionId":"sess_alpha","enabled":false}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"help"}]}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"config_option_update","configOptions":[]}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"turnStart":true,"kind":"turn_start","turnId":"turn0"}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Merge the"},"_meta":{"kiro":{"executionId":"e","turnId":"turn0"}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" branch."},"_meta":{"kiro":{"executionId":"e","turnId":"turn0"}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"tool_call","toolCallId":"run_command_0","title":"Run Command","kind":"execute","rawInput":{"command":"ls"}}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"tool_call_update","toolCallId":"run_command_0","status":"completed"}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"turn_completion","promptTurnSummaries":[{"unit":"credit","unitPlural":"credits","usage":1.5,"usedTools":["execute_bash"]}],"elapsedTime":1000}}}}}
+{"type":"metadata","data":{"sessionId":"sess_alpha","meteringUsage":[{"value":1.5,"unit":"credit","unitPlural":"credits"}],"turnDurationMs":1000,"contextUsagePercentage":7.5}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"session_usage","credits":[{"usage":1.5,"unit":"credit","unitPlural":"credits"}]}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"turnEnd":{"stopReason":"end_turn"},"kind":"turn_end","turnId":"turn0","stopReason":"end_turn"}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"turnStart":true,"kind":"turn_start","turnId":"turn1"}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Merge the"},"_meta":{"kiro":{"executionId":"e","turnId":"turn1"}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" branch."},"_meta":{"kiro":{"executionId":"e","turnId":"turn1"}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"tool_call","toolCallId":"run_command_1","title":"Run Command","kind":"execute","rawInput":{"command":"ls"}}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"tool_call_update","toolCallId":"run_command_1","status":"completed"}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"turn_completion","promptTurnSummaries":[{"unit":"credit","unitPlural":"credits","usage":2.25,"usedTools":["execute_bash"]}],"elapsedTime":2000}}}}}
+{"type":"metadata","data":{"sessionId":"sess_alpha","meteringUsage":[{"value":2.25,"unit":"credit","unitPlural":"credits"}],"turnDurationMs":2000,"contextUsagePercentage":7.5}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"session_usage","credits":[{"usage":3.75,"unit":"credit","unitPlural":"credits"}]}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_alpha","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"turnEnd":{"stopReason":"end_turn"},"kind":"turn_end","turnId":"turn1","stopReason":"end_turn"}}}}}
+{"type":"runFinished","data":{"sessionId":"sess_alpha","status":"success","stopReason":"end_turn","finalText":"I merged cycle 5.\n\n**Test server:** up.","finalTextTruncated":false}}

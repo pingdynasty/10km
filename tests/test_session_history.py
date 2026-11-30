@@ -15,6 +15,7 @@ from test_loop import LoopCase  # noqa: E402
 from tenkm import gitutil, msm, sessions  # noqa: E402
 
 MSM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "msm")
+FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
 
 class HistoryCase(LoopCase):
@@ -142,6 +143,42 @@ class TestAgentLog(HistoryCase):
         self.log(name, "a" * 10000 + "b" * 16384)
         sessions.close(self.cfg, name)
         self.assertEqual(self.row(name)["agent_log"], "...\n" + "b" * 16384)
+
+    def test_a_kiro_log_keeps_only_its_closing_summary(self):  # R367
+        self.cfg = self.reload(HISTORY_LOGS="on")
+        name = self.done_operator()
+        with open(os.path.join(FIXTURES, "kiro-acp-run.jsonl")) as f:
+            text = f.read()
+        self.log(name, text)
+        sessions.close(self.cfg, name)
+        self.assertEqual(self.row(name)["agent_log"], text.splitlines()[-1] + "\n")
+        self.assertEqual(json.loads(self.row(name)["agent_log"])["type"], "runFinished")
+
+    def test_a_long_kiro_summary_is_cut_to_fit(self):  # R367
+        self.cfg = self.reload(HISTORY_LOGS="on", HISTORY_LOG_MAX="300")
+        name = self.done_operator()
+        final = {"type": "runFinished", "data": {"sessionId": "s", "status": "success",
+                                                 "finalText": "é\n" * 1000, "finalTextTruncated": False}}
+        self.log(name, '{"type": "runStarted", "data": {}}\n' + json.dumps(final) + "\n")
+        sessions.close(self.cfg, name)
+        kept = self.row(name)["agent_log"]
+        self.assertLessEqual(len(kept.encode("utf-8")), 300)
+        self.assertGreater(len(kept.encode("utf-8")), 250)
+        data = json.loads(kept)["data"]
+        self.assertTrue(data["finalTextTruncated"])
+        self.assertTrue(data["finalText"].startswith("é\né\n"))
+        self.assertEqual((data["sessionId"], data["status"]), ("s", "success"))
+        tiny = sessions.kiro_summary(json.dumps(final), 20)   # not even an empty finalText fits
+        self.assertIsNone(tiny)
+
+    def test_a_kiro_log_without_its_summary_keeps_its_end(self):  # R367 R354
+        self.cfg = self.reload(HISTORY_LOGS="on", HISTORY_LOG_MAX="100")
+        name = self.done_operator()
+        with open(os.path.join(FIXTURES, "kiro-acp-run.jsonl")) as f:
+            text = "".join(f.readlines()[:-1])           # killed before its runFinished
+        self.log(name, text)
+        sessions.close(self.cfg, name)
+        self.assertEqual(self.row(name)["agent_log"], "...\n" + text[-100:])
 
     def test_no_log_doesnt_stop_the_closing(self):  # R354
         self.cfg = self.reload(HISTORY_LOGS="on")
