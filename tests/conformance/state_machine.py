@@ -27,6 +27,7 @@ MAP = {
     # Commands
     "R39": RM + "TestInit.test_init_sets_counters_phase_curate_and_stopped",
     "R40": [M + "test_stop_and_resume", RM + "TestLoopRecord.test_start_clears_reason_and_goes_to_plan"],
+    "R382": RM + "TestLoopRecord.test_stop_keeps_the_first_reason",
     "R41": [M + "test_stop_and_resume", RM + "TestLoopRecord.test_stop_sets_stopped_and_reason",
             RM + "TestLoopRecord.test_stop_without_a_reason_is_refused"],
     "R42": M + "test_stop_and_resume",

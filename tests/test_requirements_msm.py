@@ -208,6 +208,12 @@ class TestLoopRecord(MsmCase):
         loop = self.ok("loop", "stop", "idle")
         self.assertEqual((loop["stopped"], loop["reason"]), (True, "idle"))
 
+    def test_stop_keeps_the_first_reason(self):  # R382
+        self.ok("loop", "start")
+        self.ok("loop", "stop", "stopped by the operator")
+        loop = self.ok("loop", "stop", "blocking escalations")   # e.g. a Curator's step 11
+        self.assertEqual((loop["stopped"], loop["reason"]), (True, "stopped by the operator"))
+
     def test_stop_without_a_reason_is_refused(self):  # R41 R76
         self.ok("loop", "start")
         for args in ((), ("",), ("  ",)):

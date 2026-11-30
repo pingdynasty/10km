@@ -83,11 +83,11 @@ A key is a setting's name (`BUDGET_TOTAL`) or its dotted lower-case form (`budge
 Each Dispatcher pass checks it:
 
 - At 90% of the budget, it raises a high escalation to you, `ESCn: Budget nearly reached: 108 of 120 credits spent (90%)`, once for each budget total: resolving it doesn't bring it back, and raising the total allows one at the new total's 90%.
-- At the budget, it stops the loop (reason `budget reached: ...`; a loop already stopped keeps its reason, with the budget added), raises a blocking escalation to you, `ESCn: Budget reached: 123.4 of 120 credits spent`, unless one is open or one was raised with the current stop, and notifies you (critical) once for it.
+- At the budget, it stops the loop (reason `budget reached: ...`; a loop already stopped keeps its first reason), raises a blocking escalation to you, `ESCn: Budget reached: 123.4 of 120 credits spent`, unless one is open, and notifies you (critical) once for it. This happens whether or not the loop is stopped, and `10km resume` is refused while the escalation is open.
 
 Only escalations the Dispatcher raised (no `assigner_session`) count. If the check itself fails, the pass goes on and the Dispatcher notifies you once.
 
-To go on, raise or remove the budget, resolve the escalation and resume:
+To go on, raise or remove the budget first, then resolve the escalation and resume (resolving it while spend still reaches the budget only brings a new one):
 
 ```sh
 10km config set budget.total 200    # or: 10km config unset budget.total

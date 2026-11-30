@@ -296,11 +296,14 @@ class MSM:
                                   "answer it before resuming")
 
     def loop_stop(self, reason):
-        """Stop the loop; the reason is required (R41, R76)."""
+        """Stop the loop; the reason is required (R41, R76). A stopped loop is left as it
+        is: the first stop's reason stands (R382)."""
         self.check_caller()
         if not isinstance(reason, str) or not reason.strip():
             raise MSMError(EINVAL, "loop stop: a reason is required")
-        self.loop()
+        loop = self.loop()
+        if loop["stopped"]:
+            return to_dict(loop)
         self.set_loop(stopped=1, reason=reason)
         self.log("loop stop", reason=reason)
         return to_dict(self.loop())

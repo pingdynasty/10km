@@ -188,33 +188,25 @@ def _check(cfg, notice, log):
 
 
 def _reached(cfg, s, text, log):
-    """R375 R377: stop the loop, and escalate unless an escalation is open, or the
-    loop's current stop already names the budget: its escalation was raised with
-    it, so answering or resolving that before raising the budget brings no new one.
-    A stop for another reason gets the budget added to its reason. Returns the open
-    escalation to notify of, or None."""
+    """R375 R377: stop the loop (on a stopped loop, its first reason stands, R382), and
+    raise one blocking escalation unless one is open. Returns the open escalation to
+    notify of."""
     from .dispatch import next_escalation
     reached = f"budget reached: {text}"
     with msm.transaction(cfg.db) as m:
-        loop = m.loop_get()
-        reason = loop["reason"] or ""
-        marked = bool(loop["stopped"]) and "budget reached:" in reason
-        if not loop["stopped"]:
-            m.loop_stop(reached)
+        if not m.loop_get()["stopped"]:
             log(f"stopped the loop: {reached}")
-        elif not marked:  # an earlier stop keeps its reason, and names the budget too
-            m.loop_stop(f"{reason}; {reached}" if reason else reached)
+        m.loop_stop(reached)
         opened = [i for i in _own(m, REACHED_TITLE) if i["status"] == "open"]
         if opened:
             return opened[0]
-        if marked:
-            return None  # answered or resolved during this stop: wait for the resume
         issue = m.create("issue", {
             "type": "escalation",
             "title": f"{next_escalation(m)}: Budget reached: {text}",
             "description": "The loop has reached its budget, so the Dispatcher stopped it. "
-                           + _how(cfg, s) + " If the budget is still reached after the "
-                           "resume, the next Dispatcher pass stops the loop again.",
+                           + _how(cfg, s) + " Raise or remove the budget before you resolve "
+                           "this: while spend still reaches it, each Dispatcher pass raises a "
+                           "new escalation, and the loop can't be resumed while one is open.",
             "assignee_role": "operator", "severity": "blocking"})
         log(f"escalated: {reached}")
         return issue

@@ -20,6 +20,15 @@ want to use `10km session start --no-agent` and close it with `10km session done
 Exceptions include creating backlog items and answering escalations, which can be 
 done directly with `msm issue`.
 
+## Budget
+
+When the loop reaches its budget (`budget.total`), the Dispatcher stops it and raises a
+blocking escalation. To go on, in this order: raise or remove the budget
+(`10km config set budget.total <amount>`, or `10km config unset budget.total`), resolve
+the escalation (`msm issue update <id> '{"status": "resolved", "resolution": "..."}'`),
+then `10km resume`. Resolving it first, while spend still reaches the budget, only brings
+a new one. `10km status` shows the budget and what has been spent.
+
 ## Customising the loop
 
 If you are running a loop in a 10km fork then feel free to adapt prompts and

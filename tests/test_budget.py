@@ -402,15 +402,15 @@ class TestBudgetCheck(ConfigCase):
         self.dispatch()
         self.assertEqual(self.loop_state(), (1, "budget reached: $12.50 of $12.50 spent"))
 
-    def test_an_earlier_stop_keeps_its_reason(self):  # R375
+    def test_a_stopped_loop_keeps_its_reason_and_is_escalated(self):  # R375 R382
         self.loop.ok("10km", "pause", "for", "lunch")
         self.loop.ok("10km", "config", "set", "budget.total", "1")
         self.spend(total_cost_usd=2)
         self.dispatch()
-        self.assertEqual(self.loop_state(), (1, "for lunch; budget reached: $2.00 of $1.00 spent"))
-        self.dispatch()  # named once
-        self.assertEqual(self.loop_state(), (1, "for lunch; budget reached: $2.00 of $1.00 spent"))
+        self.assertEqual(self.loop_state(), (1, "for lunch"))
+        self.dispatch()
         self.assertEqual(len(self.escalations("Budget reached", "open")), 1)
+        self.assertEqual(len(self.sent()), 1)
         self.assertExit(self.loop.run("10km", "resume"), 2)  # R313
 
     def test_resume_is_refused_until_resolved_then_raising_lets_it_run(self):  # R377 R313
@@ -429,7 +429,7 @@ class TestBudgetCheck(ConfigCase):
         self.assertIn("Budget: 123.4 of 200 credits spent (61%)", self.status())
         self.assertEqual(len(self.sent()), 1)
 
-    def test_answering_before_raising_while_stopped_raises_nothing_new(self):  # R377 R375
+    def test_resolving_before_raising_brings_a_new_escalation(self):  # R377 R375
         self.loop.ok("10km", "config", "set", "budget.total", "120")
         self.spend(credits=130)
         self.dispatch()
@@ -437,10 +437,14 @@ class TestBudgetCheck(ConfigCase):
         self.loop.msm("issue", "update", issue["id"], '{"status": "resolved", '
                       '"resolution": "raising it"}')  # before raising the budget
         self.dispatch()
-        self.dispatch()
-        self.assertEqual(len(self.escalations("Budget reached")), 1)  # no new one
-        self.assertEqual(len(self.sent()), 1)
+        self.assertEqual(len(self.escalations("Budget reached", "open")), 1)   # a new one
+        self.assertExit(self.loop.run("10km", "resume"), 2)  # R313
         self.loop.ok("10km", "config", "set", "budget.total", "300")
+        [issue] = self.escalations("Budget reached", "open")
+        self.loop.msm("issue", "update", issue["id"], '{"status": "resolved", '
+                      '"resolution": "raised to 300"}')
+        self.dispatch()
+        self.assertEqual(self.escalations("Budget reached", "open"), [])
         self.assertExit(self.loop.run("10km", "resume"), 0)
         self.dispatch()
         self.assertEqual(self.loop_state(), (0, None))
