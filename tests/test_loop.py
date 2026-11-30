@@ -479,6 +479,7 @@ class TestDoctorFix(LoopCase):
         os.remove(os.path.join(self.cfg.state_dir, "dispatch.json"))
         if os.path.exists(self.cfg.action_log):
             os.remove(self.cfg.action_log)
+        os.remove(os.path.join(self.cfg.state_dir, init.DB_MARKER))  # nor ever initialised
         done = doctor.fix(config.load())  # never ran: init creates it
         self.assertIn("repos: ran `10km init` (database)", done)
         self.assertTrue(os.path.exists(self.cfg.db))

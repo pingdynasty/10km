@@ -332,7 +332,7 @@ Without `--now`, running agents finish their work: msm accepts their changes (a 
 
 `run-loop` is optional: anything that runs `10km dispatch` every `DISPATCH_INTERVAL` seconds will do, such as cron (`* * * * * LOOP_ROOT=<root> <root>/central/loop/bin/dispatch >> <root>/.10km/dispatch.log 2>&1`), a systemd timer or launchd. Then use `pause` and `resume`, and start or stop the scheduler yourself. `10km status` shows the last Dispatcher pass, and flags it OVERDUE when passes stop coming while the loop runs.
 
-`10km start` initialises a loop that has never run, and starts one that has never started (`msm loop start`, phase plan); `10km resume` is `msm loop resume`, and `10km pause` is `msm loop stop` with a reason. A stopped loop keeps its state and worktrees. Agents can't restart it: msm refuses loop changes from agent sessions while the loop is stopped. `10km resume` is refused while a blocking escalation assigned to you is open; answer it first.
+`10km start` initialises a loop that has never been initialised or run, and starts one that has never started (`msm loop start`, phase plan); `10km resume` is `msm loop resume`, and `10km pause` is `msm loop stop` with a reason. A stopped loop keeps its state and worktrees. Agents can't restart it: msm refuses loop changes from agent sessions while the loop is stopped. `10km resume` is refused while a blocking escalation assigned to you is open; answer it first.
 
 ### 2. In an operator session: files and repos
 
@@ -424,9 +424,12 @@ sourced, fails. It looks up the gates `loop.env` sets. `doctor --fix` (yours: re
 checks: it sets a missing `AGENT_PATH` as `10km create` does (the loop's
 `central/loop/bin`, then the `PATH` you run it with), removes from `config.json` what
 `set` doesn't accept, and records missing branch settings and hooks, as `10km init`
-does. It creates a missing database only for a loop that has never run; for one that
-has, it says so (`check MSM_DB`) and leaves it to you, since a new, empty database
-would split the loop's state. `10km init`, kickoff and `10km start` refuse the same way, and `10km
+does. It creates a missing database only for a loop that has never been initialised
+or run; for one that has, it says so (`check MSM_DB`) and leaves it to you, since a
+new, empty database would split the loop's state. `10km init` (which `10km create`
+runs) records the database's path in `.10km/database`, so a loop created with its
+database elsewhere (`MSM_DB`) and not started yet is caught too, and the message names
+where its database was created. `10km init`, kickoff and `10km start` refuse the same way, and `10km
 doctor` reports it as `missing, but this loop has run before: check MSM_DB`. It lists each fix (`fix  ...`, or
 `fix  nothing to fix`); the rest (a broken `config.json`, settings in `loop.env`, a
 missing agent) is yours to fix.

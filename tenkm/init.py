@@ -83,15 +83,49 @@ def _copy_files(source, dest, paths):
 HEARTBEAT = "dispatch.json"  # in the state dir: tenkm.dispatch.HEARTBEAT
 
 
+DB_MARKER = "database"  # in the state dir: the database init created (R342)
+
+
 def never_ran(cfg):
-    """No database, action log or heartbeat: the loop has never run, here or
-    with another MSM_DB."""
-    beat = os.path.join(cfg.state_dir, HEARTBEAT)
-    return not any(os.path.exists(p) for p in (cfg.db, cfg.action_log, beat))
+    """No database, action log, heartbeat or database marker: the loop has never
+    run or been initialised, here or with another MSM_DB."""
+    paths = (cfg.db, cfg.action_log, os.path.join(cfg.state_dir, HEARTBEAT),
+             os.path.join(cfg.state_dir, DB_MARKER))
+    return not any(os.path.exists(p) for p in paths)
+
+
+def recorded_db(cfg):
+    """The database path init recorded in the state dir, or None."""
+    try:
+        with open(os.path.join(cfg.state_dir, DB_MARKER), encoding="utf-8") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
 
 
 def has_run_message(cfg):
-    return f"No database at {cfg.db}, but this loop has run before: check MSM_DB"
+    recorded = recorded_db(cfg)
+    where = (f"; its database was created at {recorded}"
+             if recorded and os.path.abspath(recorded) != os.path.abspath(cfg.db) else "")
+    return f"No database at {cfg.db}, but this loop has run before{where}: check MSM_DB"
+
+
+def record_db(cfg):
+    """Record the database's path in the state dir, so a loop that was initialised
+    (by `10km create` or kickoff) but never started is known to have a database even
+    when MSM_DB is forgotten (R342)."""
+    os.makedirs(cfg.state_dir, exist_ok=True)
+    path, want = os.path.join(cfg.state_dir, DB_MARKER), os.path.abspath(cfg.db) + "\n"
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == want:
+                return
+    except OSError:
+        pass
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(want)
+    os.replace(tmp, path)
 
 
 def run(cfg):
@@ -111,6 +145,7 @@ def run(cfg):
         else:
             m.init()
             report["database"] = "created"
+    record_db(cfg)
     report.update(register(cfg))
     return report
 

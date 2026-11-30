@@ -38,7 +38,12 @@ The notable changes in each release of 10km. The format follows
 ### Fixed
 
 - `10km status` on a loop without a database says so (`no database at ...`) and
-  exits non-zero, instead of a traceback.
+  exits non-zero, instead of a traceback (R399).
+- A loop created with its database elsewhere (`MSM_DB`) but never started was taken
+  for one that never ran when `MSM_DB` was forgotten, so `10km start` created a
+  second, empty database. `10km init` now records the database's path in
+  `.10km/database`, and start, init, kickoff and `doctor --fix` refuse, saying to
+  check `MSM_DB` and where the database was created (R342).
 
 ## [0.1.0] - 2026-11-30
 
