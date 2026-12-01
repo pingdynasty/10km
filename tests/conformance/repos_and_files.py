@@ -141,6 +141,7 @@ MAP = {
     "R25": [RL + "TestCommitTrailer.test_commits_carry_a_loop_session_trailer",
             ("prompts/common.md", "Commits get a `Loop-Session:` trailer from the commit hook")],
     "R403": ["tests/test_usage.py:UsageTest.test_harness_name_skips_assignments_and_env",
+             "tests/test_usage.py:UsageTest.test_harness_name_skips_wrappers",
              "tests/test_usage.py:UsageTest.test_a_command_with_assignments_records_claude_usage",
              "tests/test_usage.py:UsageTest.test_a_command_through_env_records_kiro_credits"],
     "R26": ["tests/test_requirements_roles.py:TestHarnessSessionName."

@@ -36,7 +36,9 @@ The notable changes in each release of 10km. The format follows
   (`env X=1 kiro-cli ...`) was taken for a harness named after its first word: its
   runs were recorded under a harness `X=1` (`unknown` in `10km mcp`), and read with
   Claude Code's parser, so a kiro-cli run's credits weren't recorded and didn't
-  count towards the budget. The harness is now the program the command runs (R403).
+  count towards the budget. The harness is now the program the command runs, after
+  assignments and wrappers (`env`, `exec`, `command`, `nohup`, `nice`, `timeout`,
+  `stdbuf`) with their options (R403).
 - On hosts with procps-ng 3.3.10, every agent looked dead: that `ps` reads
   `-o pgid=,stat=,lstart=` as one column, so the process launcher found no process
   in any group. The Dispatcher expired running agents after the start grace, and a

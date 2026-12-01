@@ -63,7 +63,7 @@ root/central/project-repo2/
 
 - **R24** Commit trailers: every agent commit carries a `Loop-Session:` trailer. **R25** The session script or the role prompt sets it. With trailers, the Auditor can attribute work even after branches are gone.
 - **R26** Harness sessions: name each coding-harness session after the loop session, or record the harness session name in a trailer. That lets the Auditor join token and time metrics to role and cycle.
-- **R403** An agent run's usage is read as its harness reports it, and the harness is the program its agent command runs: the first word after any leading `NAME=value` assignments, and after `env` with its options and assignments, so `X=1 claude ...` and `env X=1 claude ...` both run Claude Code.
+- **R403** An agent run's usage is read as its harness reports it, and the harness is the program its agent command runs, after leading `NAME=value` assignments and wrappers such as `env`, `exec`, `nice` and `timeout`, with their options: `X=1 claude ...` and `exec timeout 1h claude ...` both run Claude Code.
 
 ### Configuration
 - **R27** Database and action log path

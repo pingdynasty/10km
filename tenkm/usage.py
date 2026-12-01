@@ -24,51 +24,75 @@ TOKENS = ("input_tokens", "output_tokens", "cache_read_input_tokens",
           "cache_creation_input_tokens")
 FIGURES = RESULT + TOKENS + ("credits",)
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-# env's options that take an argument as the next word (GNU and BSD; -S apart).
-ENV_ARGS = ("-u", "--unset", "-C", "--chdir", "-P")
+# Commands that run another command (R403), with their options that take an
+# argument: short ones (letters, which may end a bundle: `-iu NAME`, `-uNAME`) and
+# long ones (`--unset NAME`, `--unset=NAME`). env's -S/--split-string holds the
+# command itself; timeout's first operand is its duration.
+WRAPPERS = {
+    "env": ("uCPSa", ("--unset", "--chdir", "--split-string", "--argv0")),
+    "exec": ("a", ()),
+    "command": ("", ()),
+    "nohup": ("", ()),
+    "nice": ("n", ("--adjustment",)),
+    "timeout": ("sk", ("--signal", "--kill-after")),
+    "stdbuf": ("ioe", ("--input", "--output", "--error")),
+}
+SPLIT = ("S", "--split-string")  # env: the option whose argument is the command
 
 
 def harness_name(command):
     """The harness of an agent command (R403): the basename of the program it runs,
-    its first word after any leading NAME=value assignments, or after `env` with its
-    options and assignments (`X=1 claude ...` and `env -u Y X=1 claude ...` are
-    claude). env's -S string is read as the command it holds."""
+    after any leading NAME=value assignments and wrappers (WRAPPERS) with their
+    options: `X=1 claude ...`, `env -u Y X=1 claude ...` and `exec nice -n 5 timeout
+    1h claude ...` are all claude. env's -S string is read as the command it holds."""
     try:
         words = shlex.split(command or "")
     except ValueError:
         words = (command or "").split()
     while words:
+        name = os.path.basename(words[0])
         if ASSIGNMENT.match(words[0]):
             words = words[1:]
-        elif os.path.basename(words[0]) == "env":
-            words = _after_env_options(words[1:])
+        elif name in WRAPPERS:
+            words = _after_options(name, words[1:])
         else:
-            return os.path.basename(words[0])
+            return name
     return ""
 
 
-def _after_env_options(words):
-    """The words after env's options; -S's string split into words in their place."""
+def _split(text):
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
+
+
+def _after_options(name, words):
+    """The words a wrapper runs, after its options (and timeout's duration, nice's
+    old `-N`); env's -S string split into words in their place."""
+    short, long_ = WRAPPERS[name]
     while words and words[0].startswith("-") and words[0] != "-":
         word = words.pop(0)
         if word == "--":
             break
-        if word in ("-S", "--split-string"):
-            text = words.pop(0) if words else ""
-        elif word.startswith("--split-string="):
-            text = word.partition("=")[2]
-        elif word.startswith("-S"):
-            text = word[2:]
-        else:
-            text = None
-        if text is not None:
-            try:
-                return shlex.split(text) + words
-            except ValueError:
-                return text.split() + words
-        if word in ENV_ARGS and words:
-            words.pop(0)
-    if words and words[0] == "-":  # an old form of -i
+        if word.startswith("--"):
+            option, eq, value = word.partition("=")
+            if option in long_ and not eq:
+                value = words.pop(0) if words else ""
+            if option == "--split-string":
+                return _split(value) + words
+            continue
+        if name == "nice" and word[1:].isdigit():  # nice -10: the old form of -n 10
+            continue
+        for i, letter in enumerate(word[1:], 1):
+            if letter in short:
+                value = word[i + 1:] or (words.pop(0) if words else "")
+                if name == "env" and letter == "S":
+                    return _split(value) + words
+                break
+    if name == "env" and words and words[0] == "-":  # an old form of -i
+        words = words[1:]
+    if name == "timeout" and words:  # its duration
         words = words[1:]
     return words
 

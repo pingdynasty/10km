@@ -158,6 +158,31 @@ class UsageTest(unittest.TestCase):
             "X=1": "", "env": "", "env X=1": "",
             "./my-env X=1": "my-env",  # only env itself is skipped
             "X=1 claude": "claude",
+            "env -iu NAME claude": "claude",       # a bundle ending in an option's letter
+            "env -uNAME -i claude": "claude",
+            "env -a name claude": "claude", "env --argv0 name claude": "claude",
+            "env --argv0=name claude": "claude",
+        }
+        for command, harness in cases.items():
+            self.assertEqual(usage.harness_name(command), harness, command)
+
+    def test_harness_name_skips_wrappers(self):  # R403
+        cases = {
+            "exec claude -p x": "claude", "exec -a name claude": "claude",
+            "exec -c claude": "claude", "exec -l claude": "claude", "exec -cla name claude": "claude",
+            "command claude": "claude", "command -p claude": "claude",
+            "nohup claude": "claude", "nohup -- claude": "claude",
+            "nice claude": "claude", "nice -n 5 claude": "claude", "nice -n5 claude": "claude",
+            "nice -n -5 claude": "claude", "nice -10 claude": "claude",
+            "nice --adjustment=3 claude": "claude", "nice --adjustment 3 claude": "claude",
+            "timeout 1h claude": "claude", "timeout -s KILL -k 10 1h claude": "claude",
+            "timeout -sKILL -k10 1h claude": "claude",
+            "timeout --signal=TERM --preserve-status --foreground 30m claude": "claude",
+            "timeout --kill-after 5 30m claude": "claude",
+            "stdbuf -oL -e0 claude": "claude", "stdbuf -o L -i 0 claude": "claude",
+            "stdbuf --output=L --error 0 claude": "claude",
+            "X=1 exec nice -n 5 timeout 1h env Y=2 stdbuf -oL kiro-cli chat": "kiro-cli",
+            "exec": "", "timeout 1h": "", "nice -n 5": "",
         }
         for command, harness in cases.items():
             self.assertEqual(usage.harness_name(command), harness, command)

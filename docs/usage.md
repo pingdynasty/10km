@@ -151,7 +151,7 @@ out of `loop.env`: it is in the loop repo, and agents read it.
 | `AGENT_PATH` | The `PATH` every agent starts with, whatever shell started `run-loop` or the command: the loop's `central/loop/bin` first, then where the harness and tools are. `10km create` sets it; change it when tools move. Unset: agents get the `PATH` of whatever started them. `10km doctor` warns when it is unset or doesn't find the loop's own `msm` and `10km` first; `10km doctor --fix` sets a missing one as `10km create` does, from the `PATH` you run it with. |
 | `PROJECT_NAME` | The name in notifications (`TENKM_PROJECT`) and `10km status`. Empty: the first project repo. |
 
-[tenkm/presets.py](../tenkm/presets.py) has commands for Claude Code, kiro-cli, codex, pi and Hermes. There is no default: with no command set, launches fail and `10km doctor` says so. Usage figures (`10km metrics`) come only from harnesses that print them: Claude Code with `--output-format json`, kiro-cli with `--output-format stream-json`. The harness is the program the command runs, after any leading `NAME=value` assignments or `env` (`env X=1 claude ...` is Claude Code).
+[tenkm/presets.py](../tenkm/presets.py) has commands for Claude Code, kiro-cli, codex, pi and Hermes. There is no default: with no command set, launches fail and `10km doctor` says so. Usage figures (`10km metrics`) come only from harnesses that print them: Claude Code with `--output-format json`, kiro-cli with `--output-format stream-json`. The harness is the program the command runs, after any leading `NAME=value` assignments and wrappers (`env`, `exec`, `command`, `nohup`, `nice`, `timeout`, `stdbuf`) with their options: `exec timeout 1h env X=1 claude ...` is Claude Code.
 
 ### `10km config`
 
