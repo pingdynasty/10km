@@ -17,6 +17,12 @@ The notable changes in each release of 10km. The format follows
   pass and notifies the operator (critical) once per streak, instead of relaunching
   it every pass. The four are 10km settings (`10km config set`); `LAUNCH_FAIL_LIMIT=0`
   turns it off (R400, R401).
+- A cache for the Curator's gates, set in `loop.env`: `CURATOR_CACHE`, a directory
+  (relative to the loop root unless absolute), and `CURATOR_CACHE_VAR`, the variable
+  the gates read it from. `gate` creates it and passes it to a Curator's gates
+  only; other sessions' gates run with that variable unset, even when their
+  environment sets it (R402). For build outputs that outlive Curator sessions, so a
+  validation run doesn't rebuild from nothing.
 
 ## [0.2.0] - 2026-12-01
 

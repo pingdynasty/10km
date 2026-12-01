@@ -13,6 +13,12 @@ run in the calling session's worktree (LOOP_SESSION), in its agent's environment
 with SCRATCH_DIR set to the session's scratch directory, with the bash on this
 process's PATH (the agent's), else /bin/bash.
 
+A loop may keep a cache for its Curator's gates (R402): CURATOR_CACHE, a directory
+(relative to the loop root unless absolute), and CURATOR_CACHE_VAR, the variable
+the gates read it from, both in loop.env. A Curator's gates get that variable set
+to the directory, created if need be; every other session's gates run with it
+unset, even when their agent's environment sets it (gate_env).
+
 - A gate already passed on the same tree is skipped.
 - A gate runs detached, so a tool-call time limit can't kill it; `gate` waits up
   to GATE_WAIT seconds, and rerunning it waits on the same run.
@@ -31,6 +37,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -44,6 +51,7 @@ TIERS = {"worker": "WORKER_GATES", "validation": "VALIDATION_GATES"}
 GATE_WAIT = 540  # seconds, when the environment doesn't set GATE_WAIT
 POLL_FIRST, POLL_MAX = 0.05, 1.0  # seconds between checks on a run, backing off
 STATUS_GRACE = 2.0  # seconds a finished run's status file may take to appear
+VAR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def recording(command, rc_path):
@@ -109,6 +117,48 @@ def _new_log(evidence, name):
             n += 1
 
 
+class GateEnvError(Exception):
+    """The gate's environment can't be built (the cache directory can't be made)."""
+
+
+def cache_var(env=None):
+    """CURATOR_CACHE_VAR from env (default os.environ): a variable name, or None when
+    it is unset, empty, or not a name a gate could be given (a session's variable or
+    PATH, which the cache must not replace); a bad name is reported on stderr."""
+    env = os.environ if env is None else env
+    var = env.get("CURATOR_CACHE_VAR", "").strip()
+    if not var:
+        return None
+    if not VAR_NAME.fullmatch(var) or var in config.SESSION_VARS or var == "PATH":
+        print(f"gate: CURATOR_CACHE_VAR {var!r} isn't a variable a gate can be given; "
+              "the gates run without the Curator cache", file=sys.stderr)
+        return None
+    return var
+
+
+def gate_env(cfg, session, scratch, env=None):
+    """The environment a gate runs in (R402): env (default os.environ, the agent's)
+    with SCRATCH_DIR, and the Curator cache: for a Curator session, the variable
+    CURATOR_CACHE_VAR names set to CURATOR_CACHE (under the loop root unless
+    absolute; created here); for every other session, or with CURATOR_CACHE empty,
+    that variable removed. GateEnvError when the cache directory can't be made."""
+    env = dict(os.environ if env is None else env)
+    var = cache_var(env)
+    env["SCRATCH_DIR"] = scratch
+    if var is None:
+        return env
+    env.pop(var, None)
+    cache = env.get("CURATOR_CACHE", "")
+    if session.get("role") == "curator" and cache:
+        cache = os.path.join(cfg.root, cache)  # an absolute cache stays as it is
+        try:
+            os.makedirs(cache, exist_ok=True)
+        except OSError as e:
+            raise GateEnvError(f"the Curator cache {cache} can't be made: {e}") from None
+        env[var] = cache
+    return env
+
+
 def run_gate(cfg, session, repo, command, wait):
     """Run one gate in <session working_directory>/<repo>, in this environment.
     Returns (status, log): status 'passed', 'skipped', 'failed', 'running'."""
@@ -140,8 +190,8 @@ def run_gate(cfg, session, repo, command, wait):
                     child = subprocess.Popen([config.bash(), "-c", recording(command, rc_path)],
                                              cwd=cwd, stdout=f, stderr=f,
                                              stdin=subprocess.DEVNULL, start_new_session=True,
-                                             env={**os.environ, "SCRATCH_DIR": scratch})
-                except OSError as e:  # it never ran: a failed gate, retried next call
+                                             env=gate_env(cfg, session, scratch))
+                except (OSError, GateEnvError) as e:  # it never ran: a failed gate, retried next call
                     f.write(f"gate did not start: {e}\n".encode())
                     return "failed", log
             run = {"log": log, "rc": rc_path, "command": command, "repo": repo,

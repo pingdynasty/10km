@@ -51,7 +51,7 @@ configured with `git config`. Every other setting has one home:
 | File | Holds | Changed by |
 |---|---|---|
 | `defaults.env`, in 10km's code | 10km's defaults, for every 10km setting, as `KEY=value` lines | 10km's updates only |
-| `central/loop/loop.env`, in the loop repo | the loop's own settings: `WORKER_GATES`, `VALIDATION_GATES`, `GATE_WAIT`, and the setup the project needs (variables its gates and agents use, such as a tool's location, and additions to `PATH`), sourced as shell into agents' environment at their launch | agents and you, in a session (or kickoff); applies once a Curator merges it |
+| `central/loop/loop.env`, in the loop repo | the loop's own settings: `WORKER_GATES`, `VALIDATION_GATES`, `GATE_WAIT`, `CURATOR_CACHE`, `CURATOR_CACHE_VAR`, and the setup the project needs (variables its gates and agents use, such as a tool's location, and additions to `PATH`), sourced as shell into agents' environment at their launch | agents and you, in a session (or kickoff); applies once a Curator merges it |
 | `<root>/.10km/config.json` | the 10km settings you set: time-outs, limits, audit schedule, history, `NOTIFY_CMD`, `LAUNCHER`, `BUDGET_TOTAL`, `PROJECT_NAME`, the agent commands, `AGENT_PATH` | you, with `10km config set` or `10km doctor --fix` (agents' sessions are refused) |
 
 A change applies from the next launch of anything: an agent, a Dispatcher pass, a
@@ -90,8 +90,9 @@ sessions') gets an environment built at its launch, each step overriding the las
 
 1. the environment of the command that launches it (for the Dispatcher's agents,
    whatever started `run-loop` or `10km dispatch`), without `WORKER_GATES`,
-   `VALIDATION_GATES` and `GATE_WAIT`: the gates come only from `loop.env`, so an
-   exported gate never reaches an agent;
+   `VALIDATION_GATES`, `GATE_WAIT`, `CURATOR_CACHE` and `CURATOR_CACHE_VAR`: the
+   gates and the Curator cache come only from `loop.env`, so an exported one never
+   reaches an agent;
 2. `PATH` = `AGENT_PATH`, if it is set;
 3. everything `loop.env` sets or changes, sourced with that `PATH`: its gates, its
    project variables, and `PATH` if it adds to it;
@@ -140,6 +141,7 @@ out of `loop.env`: it is in the loop repo, and agents read it.
 |---|---|
 | `WORKER_GATES` | (`loop.env`) Commands Workers run (`gate worker`) before done; one per line, or `repo: command`. Empty: no gates; unset: `gate` fails closed. |
 | `VALIDATION_GATES` | (`loop.env`) Commands the Curator runs (`gate validation`); same format. |
+| `CURATOR_CACHE`, `CURATOR_CACHE_VAR` | (`loop.env`) A cache for the Curator's gates that outlives its sessions, such as a build's output directory: the directory (relative to the loop root unless absolute, e.g. `.10km/cache/curator`), and the variable `gate` passes it in, which the project's gate scripts read (`CURATOR_CACHE_VAR=PROJECT_BUILD_CACHE`). `gate` creates it; only a Curator's gates get the variable, other sessions' gates run without it, even when it is in their environment, so Workers never share it. Put there only what the project rebuilds correctly from any worktree path; test outputs stay in the session's scratch. Either empty or unset: no cache. |
 | `NOTIFY_CMD` | Notification commands, one per line, run with `TENKM_PRIORITY`, `TENKM_TITLE`, `TENKM_BODY` and `TENKM_PROJECT` set, in the environment of whoever notifies (an agent's, yours, the Dispatcher's). A notification with a key (the Dispatcher's) is sent once: a retry goes only through the commands that failed. Empty: append to `NOTIFICATIONS.md` in the central loop worktree. |
 | `LOOP_AGENT` | Agent command for every role, run with `SESSION`, `PROMPT_FILE` and `FIRST_MESSAGE` set. |
 | `PLANNER_AGENT`, `WORKER_AGENT`, `CURATOR_AGENT`, `AUDITOR_AGENT` | Per-role overrides of `LOOP_AGENT`, e.g. to choose a model. |
