@@ -36,6 +36,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0  # origin/main, for the check below
+          persist-credentials: false
       - name: Check the tag against __version__ and CHANGELOG.md
         if: github.ref_type == 'tag'
         run: python3 scripts/check-release "$GITHUB_REF_NAME"
@@ -59,6 +60,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0  # the image keeps 10km's history, for loops to merge
+          persist-credentials: false  # .git ships in the image: no token in its config
       - name: A release's main is the release
         # A tag build is a detached HEAD: its local main (the loop's local/main, and
         # `10km version`'s commit) is the release, not main's tip.
@@ -66,24 +68,6 @@ jobs:
         run: git branch -f main HEAD
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-      - name: Is this the newest release?
-        id: newest
-        # `latest` only for the newest release: a patch to an older release, or a
-        # manual run on an older tag, must not move it back.
-        run: |
-          top=$(scripts/newest-release)
-          echo "latest=$([ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" = "$top" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.IMAGE }}
-          flavor: |
-            latest=false
-          tags: |
-            type=raw,value=main,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}
-            type=sha
       - name: Build for the smoke test
         uses: docker/build-push-action@v6
         with:
@@ -95,10 +79,45 @@ jobs:
           no-cache: ${{ github.event_name == 'schedule' }}  # the weekly run: newer packages
           pull: true
       - name: Smoke test
-        run: >-
-          docker run --rm 10km:smoke sh -c '/opt/10km/tests/smoke.sh
-          && cd /opt/10km && python3 -m unittest tests/test_scenarios.py
-          && ! /opt/10km/bin/10km version | grep -F "(unknown)"'
+        env:
+          VERSION_CHECK: "yes"
+        # The smoke test and scenarios in the image; no git credentials in its .git
+        # (checkout's token must not ship); `10km version` works and knows its commit.
+        run: |
+          docker run --rm -e VERSION_CHECK 10km:smoke sh -c '
+            set -e
+            /opt/10km/tests/smoke.sh
+            cd /opt/10km && python3 -m unittest tests/test_scenarios.py
+            if grep -qiE "extraheader|authorization|x-access-token" /opt/10km/.git/config; then
+              echo "smoke: /opt/10km/.git/config holds git credentials" >&2; exit 1
+            fi
+            if [ "$VERSION_CHECK" = yes ]; then
+              v=$(/opt/10km/bin/10km version) && [ -n "$v" ] || { echo "smoke: 10km version failed" >&2; exit 1; }
+              case "$v" in *"(unknown)"*) echo "smoke: $v" >&2; exit 1;; esac
+              echo "$v"
+            fi'
+      - name: Is this the newest release?
+        id: newest
+        # `latest` only for the newest release, checked against the remote right before
+        # pushing (on a copy of .git: the build context stays as tested): a patch to an
+        # older release, a manual run on an older tag, or a newer release tagged while
+        # this ran, must not move it back.
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then scripts/still-newest "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else echo latest=false >> "$GITHUB_OUTPUT"; fi
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=main,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}
+            type=sha
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -129,12 +148,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false  # .git ships in the image: no token in its config
       - name: Check out the newest release and check it
         id: release
         run: |
-          cp scripts/newest-release scripts/check-release "$RUNNER_TEMP/"  # main's, for later
+          mkdir -p "$RUNNER_TEMP/scripts"  # main's scripts, for later
+          cp scripts/newest-release scripts/check-release scripts/still-newest "$RUNNER_TEMP/scripts/"
           tag=$(scripts/newest-release)
-          if [ -z "$tag" ]; then echo "no release to rebuild"; exit 0; fi
+          if [ -z "$tag" ]; then echo "::warning::no release to rebuild (no vX.Y.Z tag on main passes its checks)"; exit 0; fi
           git checkout -q "refs/tags/$tag"
           git merge-base --is-ancestor HEAD origin/main || {
             echo "check-release: $tag is not on main" >&2; exit 1; }
@@ -143,6 +164,9 @@ jobs:
           git branch -f main HEAD  # the release's main is the release
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # `10km version` came with v0.2.0 too.
+          echo "version_check=$([ -f tenkm/version.py ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
         if: steps.release.outputs.tag != ''
       - uses: docker/setup-buildx-action@v3
@@ -159,20 +183,32 @@ jobs:
           cache-to: type=gha,mode=max,scope=release
       - name: Smoke test
         if: steps.release.outputs.tag != ''
-        run: >-
-          docker run --rm 10km:smoke sh -c '/opt/10km/tests/smoke.sh
-          && cd /opt/10km && python3 -m unittest tests/test_scenarios.py
-          && ! /opt/10km/bin/10km version | grep -F "(unknown)"'
+        env:
+          VERSION_CHECK: ${{ steps.release.outputs.version_check }}
+        # The smoke test and scenarios in the image; no git credentials in its .git
+        # (checkout's token must not ship); `10km version` works and knows its commit.
+        run: |
+          docker run --rm -e VERSION_CHECK 10km:smoke sh -c '
+            set -e
+            /opt/10km/tests/smoke.sh
+            cd /opt/10km && python3 -m unittest tests/test_scenarios.py
+            if grep -qiE "extraheader|authorization|x-access-token" /opt/10km/.git/config; then
+              echo "smoke: /opt/10km/.git/config holds git credentials" >&2; exit 1
+            fi
+            if [ "$VERSION_CHECK" = yes ]; then
+              v=$(/opt/10km/bin/10km version) && [ -n "$v" ] || { echo "smoke: 10km version failed" >&2; exit 1; }
+              case "$v" in *"(unknown)"*) echo "smoke: $v" >&2; exit 1;; esac
+              echo "$v"
+            fi'
       - name: Still the newest release?
-        # A release tagged while this ran takes latest; this one keeps only X.Y.Z.
+        # A release tagged while this ran takes latest; this one keeps only X.Y.Z. On a
+        # copy of .git: the build context stays as tested.
         id: newest
         if: steps.release.outputs.tag != ''
-        run: |
-          git fetch -q --tags origin "+refs/heads/main:refs/remotes/origin/main"
-          top=$("$RUNNER_TEMP/newest-release")
-          echo "latest=$([ "$top" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+        run: '"$RUNNER_TEMP/scripts/still-newest" "$TAG" >> "$GITHUB_OUTPUT"'
         env:
           TAG: ${{ steps.release.outputs.tag }}
+          GITHUB_TOKEN: ${{ github.token }}
       - id: meta
         if: steps.release.outputs.tag != ''
         uses: docker/metadata-action@v5
@@ -183,6 +219,9 @@ jobs:
           tags: |
             type=raw,value=${{ steps.release.outputs.version }}
             type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.release.outputs.sha }}
+            org.opencontainers.image.version=${{ steps.release.outputs.version }}
       - uses: docker/login-action@v3
         if: steps.release.outputs.tag != ''
         with:

@@ -42,6 +42,9 @@ The notable changes in each release of 10km. The format follows
 
 ### Fixed
 
+- The image no longer contains a GitHub Actions job token: `actions/checkout`
+  wrote it into `.git/config`, which the image ships. Images published before this
+  (v0.1.0 and builds of `main`) contain one, expired when its job ended.
 - `10km status` on a loop without a database says so (`no database at ...`) and
   exits non-zero, instead of a traceback (R399).
 - A loop created with its database elsewhere (`MSM_DB`) but never started was taken

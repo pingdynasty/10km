@@ -1,0 +1,25 @@
+#!/bin/sh
+# Usage: scripts/still-newest <tag>
+#
+# Prints latest=true if <tag> is the newest release (scripts/newest-release) on the
+# remote now, else latest=false: for the image workflow, right before it pushes
+# `latest`, so a release tagged while it ran keeps `latest`. It fetches the remote's
+# tags and main into a copy of .git in a temporary directory, leaving the checkout
+# (the image's build context) untouched. GITHUB_TOKEN, if set, is passed to that one
+# fetch only, never written to a git config.
+set -e
+tag=${1:?usage: scripts/still-newest <tag>}
+here=$(cd "$(dirname "$0")" && pwd -P)
+top=$(git rev-parse --show-toplevel)
+copy=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/still-newest.XXXXXX")
+trap 'rm -rf "$copy"' EXIT
+cp -R "$top/.git" "$copy/git"
+if [ -n "$GITHUB_TOKEN" ]; then
+    auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
+    set -- -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth"
+else
+    set --
+fi
+git --git-dir="$copy/git" "$@" fetch -q --tags origin "+refs/heads/main:refs/remotes/origin/main"
+newest=$("$here/newest-release" "$copy/git" origin/main)
+if [ "$newest" = "$tag" ]; then echo latest=true; else echo latest=false; fi

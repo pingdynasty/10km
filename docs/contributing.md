@@ -141,9 +141,10 @@ To release `X.Y.Z`:
    `## [X.Y.Z]` and the commit is on `main`. Then it runs the tests and the smoke
    test, and publishes `ghcr.io/<owner>/10km:X.Y.Z` and `:sha-<commit>`, and
    `:latest` if it is the newest release (`scripts/newest-release`: the highest
-   `vX.Y.Z` tag on `main` that passes `check-release`, so a stray tag is skipped): a
-   patch to an older release, or a manual run of the workflow on an older tag,
-   doesn't move `latest` back. The image's local `main` is the release, so loops
+   `vX.Y.Z` tag on `main` that passes `check-release`, so a stray tag is skipped),
+   checked against the remote right before pushing (`scripts/still-newest`, on a copy
+   of `.git`): a patch to an older release, a manual run of the workflow on an older
+   tag, or a release tagged while it ran, doesn't move `latest` back. The image's local `main` is the release, so loops
    created from it merge from, and `10km version` shows, the release. What is pushed
    is built from the smoke-tested build's cache. Builds of `main` publish `:main` and
    `:sha-<commit>`, never `:latest`. Run `scripts/check-release vX.Y.Z` yourself
@@ -161,7 +162,9 @@ the image, not the full test workflow, which ran when it was released) and re-pu
 code on newer Debian and pi packages, so those tags' digests change weekly. Older
 releases aren't rebuilt; a manual run of the workflow on an older tag republishes its
 `:X.Y.Z` but never `:latest`. The image smoke tests also check that `10km version` in
-the image isn't `(unknown)`.
+the image works and isn't `(unknown)` (from v0.2.0), and that the image's
+`/opt/10km/.git/config` holds no git credentials: the workflow checks out without
+persisting its token (`persist-credentials: false`), since `.git` ships in the image.
 
 A tag that fails the check publishes nothing: delete it (`git push origin :vX.Y.Z`,
 `git tag -d vX.Y.Z`), fix `main`, and tag again. Loops get a release by merging 10km's
