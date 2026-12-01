@@ -19,7 +19,8 @@ MAP = {
     "R398": [V + "TestReleaseCheck.test_tag_version_and_changelog_agree", V + "TestReleaseCheck.test_refusals",
              V + "TestReleaseCheck.test_this_checkout_has_a_changelog_entry_for_its_version",
              V + "TestWorkflow.test_image_workflow_checks_releases",
-             V + "TestWorkflow.test_latest_only_for_the_highest_release_tag"],
+             V + "TestWorkflow.test_latest_only_for_the_highest_release_tag",
+             V + "TestWorkflow.test_the_weekly_run_rebuilds_the_newest_release"],
 }
 
 PENDING = set()

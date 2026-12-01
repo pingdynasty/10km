@@ -253,8 +253,12 @@ class TestWorkflow(unittest.TestCase):
         env = dict(os.environ, **GIT_ENV)
         subprocess.run(["git", "init", "-q", tmp], check=True, env=env)
         subprocess.run(["git", "-C", tmp, "commit", "-q", "--allow-empty", "-m", "x"], check=True, env=env)
-        for tag in ("v0.1.0", "v0.2.0", "v0.10.0", "v0.9.3", "v1.0.0-rc1", "loop-tag"):
+        for tag in ("v0.1.0", "v0.2.0", "v0.10.0", "v0.9.3", "v1.0.0-rc1", "v01.0.0", "loop-tag"):
             subprocess.run(["git", "-C", tmp, "tag", tag], check=True, env=env)
+        shutil.copytree(os.path.join(testenv.CODE, "scripts"), os.path.join(tmp, "scripts"))
+        p = subprocess.run([os.path.join(testenv.CODE, "scripts", "newest-release"), tmp], env=env,
+                           capture_output=True, text=True, check=True)
+        self.assertEqual(p.stdout, "v0.10.0\n")   # semver order; no pre-releases, no leading zeros
         out = os.path.join(tmp, "out")
         for ref_type, name, want in (("tag", "v0.10.0", "true"), ("tag", "v0.9.3", "false"),
                                      ("tag", "v0.2.0", "false"), ("branch", "main", "false")):
@@ -263,6 +267,73 @@ class TestWorkflow(unittest.TestCase):
                 subprocess.run(["bash", "-c", script], cwd=tmp, check=True, env=dict(
                     env, GITHUB_REF_TYPE=ref_type, GITHUB_REF_NAME=name, GITHUB_OUTPUT=out))
                 self.assertEqual(testenv.read(out), f"latest={want}\n")
+
+    def test_the_weekly_run_rebuilds_the_newest_release(self):  # R398
+        """rebuild-release, on the schedule only, after main's image: checks out the
+        highest vX.Y.Z tag, checks it is on main and agrees with __version__ and
+        CHANGELOG.md, then builds without cache, smoke-tests, and pushes X.Y.Z and latest."""
+        with open(os.path.join(testenv.CODE, ".github", "workflows", "image.yml")) as f:
+            text = f.read()
+        job = text[text.index("\n  rebuild-release:"):]
+        self.assertIn("if: github.event_name == 'schedule'", job)
+        self.assertIn("needs: image", job)
+        self.assertIn("fetch-depth: 0", job)
+        self.assertIn("Smoke test", job)
+        self.assertEqual(job.count("no-cache: true"), 2)
+        self.assertIn("${{ env.IMAGE }}:${{ steps.release.outputs.version }}\n", job)
+        self.assertIn("${{ env.IMAGE }}:latest\n", job)
+        self.assertIn("no-cache: ${{ github.event_name == 'schedule' }}", text)   # main's weekly build too
+        step = job[job.index("id: release"):]
+        script = step[step.index("run: |") + len("run: |"):step.index("- uses: docker/setup-qemu-action")]
+        script = "\n".join(line.strip() for line in script.splitlines() if line.strip())
+        tmp = tempfile.mkdtemp(prefix="10km-rebuild-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        env = dict(os.environ, **GIT_ENV)
+
+        def git(*args):
+            subprocess.run(["git", "-C", tmp, *args], check=True, env=env, capture_output=True)
+
+        def run():
+            out = os.path.join(tmp, "..", os.path.basename(tmp) + ".out")
+            open(out, "w").close()
+            p = subprocess.run(["bash", "-e", "-c", script], cwd=tmp, env=dict(env, GITHUB_OUTPUT=out),
+                               capture_output=True, text=True)
+            return p, testenv.read(out)
+
+        git("init", "-q")
+        git("symbolic-ref", "HEAD", "refs/heads/main")
+        shutil.copytree(os.path.join(testenv.CODE, "scripts"), os.path.join(tmp, "scripts"))
+        os.makedirs(os.path.join(tmp, "tenkm"))
+        with open(os.path.join(tmp, "tenkm", "__init__.py"), "w") as f:
+            f.write('__version__ = "0.2.0"\n')
+        with open(os.path.join(tmp, "CHANGELOG.md"), "w") as f:
+            f.write("## [0.2.0] - 2026-12-01\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "0.2.0")
+        p, out = run()
+        self.assertEqual((p.returncode, out), (0, ""), p.stderr)   # no release yet: nothing to rebuild
+        git("tag", "v0.2.0")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        p, out = run()
+        self.assertEqual((p.returncode, out), (0, "tag=v0.2.0\nversion=0.2.0\n"), p.stderr)
+        git("switch", "-q", "-c", "side")
+        with open(os.path.join(tmp, "tenkm", "__init__.py"), "w") as f:
+            f.write('__version__ = "0.3.0"\n')
+        with open(os.path.join(tmp, "CHANGELOG.md"), "w") as f:
+            f.write("## [0.3.0] - 2026-12-08\n")
+        git("commit", "-q", "-am", "0.3.0, not on main")
+        git("tag", "v0.3.0")
+        git("switch", "-q", "main")
+        p, out = run()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("v0.3.0 is not on main", p.stderr)
+        git("update-ref", "refs/remotes/origin/main", "v0.3.0")
+        git("switch", "-q", "--detach", "v0.2.0")
+        git("tag", "-d", "v0.3.0")
+        git("tag", "v0.3.0", "HEAD")   # on main, but its __version__ is 0.2.0
+        p, out = run()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("__version__", p.stderr)
 
 
 class TestImage(GitCase):

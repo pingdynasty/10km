@@ -145,9 +145,13 @@ To release `X.Y.Z`:
    Builds of `main` publish `:main` and `:sha-<commit>`, never `:latest`. Run
    `scripts/check-release vX.Y.Z` yourself before tagging.
 
-The weekly scheduled run rebuilds `:main` only, for Debian and pi updates; a release
-image is built once, when it is tagged, and gets those updates only with the next
-release (or a manual run of the workflow on its tag, which republishes `:X.Y.Z`).
+The weekly scheduled run rebuilds, without the build cache, both `main` (`:main` and
+`:sha-<commit>`) and the newest release: it checks out the highest `vX.Y.Z` tag
+(`scripts/newest-release`, semver order), makes the same checks as for a release (on
+`main`; `__version__` and `CHANGELOG.md` agree, from v0.2.0), smoke-tests it and
+re-pushes `:X.Y.Z` and `:latest`: the same code on newer Debian and pi packages, so
+those tags' digests change weekly. Older releases aren't rebuilt; a manual run of the
+workflow on an older tag republishes its `:X.Y.Z` but never `:latest`.
 4. Start the next version: on `main`, set `__version__` to the next version (a
    minor bump, say) and add an empty `## [Unreleased] (X.Y.Z)` section to
    `CHANGELOG.md`.

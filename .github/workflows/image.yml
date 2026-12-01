@@ -9,7 +9,8 @@ name: image
 # vX.Y.Z tag, once scripts/check-release has found the tag, __version__ and
 # CHANGELOG.md agree and the tagged commit is on main; each build of main (pushes,
 # the weekly rebuild, a manual run) publishes `main` and `sha-<commit>`, never
-# `latest`. The weekly rebuild is main's only: release images aren't rebuilt.
+# `latest`. The weekly run also rebuilds the highest release tag, after the same
+# checks, and re-pushes `X.Y.Z` and `latest` (rebuild-release).
 
 on:
   push:
@@ -62,7 +63,7 @@ jobs:
         # `latest` only for the highest vX.Y.Z tag: a patch to an older release, or a
         # manual run on an older tag, must not move it back.
         run: |
-          top=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          top=$(scripts/newest-release)
           echo "latest=$([ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" = "$top" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@v5
@@ -83,6 +84,8 @@ jobs:
           tags: 10km:smoke
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          no-cache: ${{ github.event_name == 'schedule' }}  # the weekly run: newer packages
+          pull: true
       - name: Smoke test
         run: docker run --rm 10km:smoke sh -c '/opt/10km/tests/smoke.sh && cd /opt/10km && python3 -m unittest tests/test_scenarios.py'
       - uses: docker/login-action@v3
@@ -99,3 +102,65 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
+          no-cache: ${{ github.event_name == 'schedule' }}
+          pull: true
+
+  # The weekly run also rebuilds the newest release: the same code, on newer Debian and
+  # pi, re-pushed as X.Y.Z and latest, after the same checks as a release.
+  rebuild-release:
+    if: github.event_name == 'schedule'
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check out the newest release and check it
+        id: release
+        run: |
+          tag=$(scripts/newest-release)
+          if [ -z "$tag" ]; then echo "no release to rebuild"; exit 0; fi
+          git checkout -q "refs/tags/$tag"
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "check-release: $tag is not on main" >&2; exit 1; }
+          # check-release came with v0.2.0; v0.1.0 predates __version__.
+          if [ -x scripts/check-release ]; then python3 scripts/check-release "$tag"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+        if: steps.release.outputs.tag != ''
+      - uses: docker/setup-buildx-action@v3
+        if: steps.release.outputs.tag != ''
+      - name: Build for the smoke test
+        if: steps.release.outputs.tag != ''
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: 10km:smoke
+          no-cache: true
+          pull: true
+      - name: Smoke test
+        if: steps.release.outputs.tag != ''
+        run: docker run --rm 10km:smoke sh -c '/opt/10km/tests/smoke.sh && cd /opt/10km && python3 -m unittest tests/test_scenarios.py'
+      - uses: docker/login-action@v3
+        if: steps.release.outputs.tag != ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        if: steps.release.outputs.tag != ''
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          no-cache: true
+          pull: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.release.outputs.version }}
+            ${{ env.IMAGE }}:latest
