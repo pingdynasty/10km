@@ -17,7 +17,8 @@ A loop may keep a cache for its Curator's gates (R402): CURATOR_CACHE, a directo
 (relative to the loop root unless absolute), and CURATOR_CACHE_VAR, the variable
 the gates read it from, both in loop.env. A Curator's gates get that variable set
 to the directory, created if need be; every other session's gates run with it
-unset, even when their agent's environment sets it (gate_env).
+unset, even when their agent's environment sets it (gate_env). Runs that pass the
+cache take turns: each holds <cache>.lock while it runs (gate_argv).
 
 - A gate already passed on the same tree is skipped.
 - A gate runs detached, so a tool-call time limit can't kill it; `gate` waits up
@@ -42,7 +43,7 @@ import subprocess
 import sys
 import time
 
-from . import config, gitutil, msm
+from . import config, gitutil, msm, sessions
 from .launchers import process
 from .locks import lock
 
@@ -54,11 +55,33 @@ STATUS_GRACE = 2.0  # seconds a finished run's status file may take to appear
 VAR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
-def recording(command, rc_path):
+def recording(command, rc_path, close_fd=None):
     """A bash script running command in a subshell, so its own exit or set -e can't
-    skip recording its exit status in rc_path; it exits with that status."""
-    return (f'(\n{command}\n)\nrc=$?\n'
+    skip recording its exit status in rc_path; it exits with that status. close_fd:
+    a descriptor the script holds (a lock) and the command doesn't get."""
+    close = f" {close_fd}>&-" if close_fd is not None else ""
+    return (f'(\n{command}\n){close}\nrc=$?\n'
             f'echo "$rc" > "{rc_path}.tmp" && mv "{rc_path}.tmp" "{rc_path}"\nexit "$rc"\n')
+
+
+LOCK_FD = 9  # the Curator cache's lock, in a gate run's bash (not in its command)
+# Run as `python -c LOCKER lock bash script`: take the lock (waiting for it), keep it
+# on LOCK_FD and become bash, which holds it until the run has recorded its status.
+LOCKER = (f"import fcntl, os, sys\n"
+          f"fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR, 0o600)\n"
+          f"fcntl.flock(fd, fcntl.LOCK_EX)\n"
+          f"if fd != {LOCK_FD}:\n    os.dup2(fd, {LOCK_FD})\n    os.close(fd)\n"
+          f"os.execv(sys.argv[2], [sys.argv[2], '-c', sys.argv[3]])\n")
+
+
+def gate_argv(command, rc_path, cache=None):
+    """The argv of a gate run: bash running recording(command), from 10km's PATH (the
+    environment's, AGENT_PATH, may lack it). With the Curator cache, the run holds
+    <cache>.lock first, so runs that share the cache take turns (R402)."""
+    if cache is None:
+        return [config.bash(), "-c", recording(command, rc_path)]
+    return [sys.executable, "-I", "-c", LOCKER, cache.rstrip(os.sep) + ".lock",
+            config.bash(), recording(command, rc_path, LOCK_FD)]
 
 
 def gates(cfg, tier, env=None):
@@ -123,13 +146,15 @@ class GateEnvError(Exception):
 
 def cache_var(env=None):
     """CURATOR_CACHE_VAR from env (default os.environ): a variable name, or None when
-    it is unset, empty, or not a name a gate could be given (a session's variable or
-    PATH, which the cache must not replace); a bad name is reported on stderr."""
+    it is unset, empty, or not a name a gate could be given (a session's variable,
+    PATH or the cache's own settings, which the cache must not replace); a bad name is
+    reported on stderr."""
     env = os.environ if env is None else env
     var = env.get("CURATOR_CACHE_VAR", "").strip()
     if not var:
         return None
-    if not VAR_NAME.fullmatch(var) or var in config.SESSION_VARS or var == "PATH":
+    if not VAR_NAME.fullmatch(var) or var in config.SESSION_VARS or var in (
+            "PATH", "CURATOR_CACHE", "CURATOR_CACHE_VAR"):
         print(f"gate: CURATOR_CACHE_VAR {var!r} isn't a variable a gate can be given; "
               "the gates run without the Curator cache", file=sys.stderr)
         return None
@@ -142,21 +167,27 @@ def gate_env(cfg, session, scratch, env=None):
     CURATOR_CACHE_VAR names set to CURATOR_CACHE (under the loop root unless
     absolute; created here); for every other session, or with CURATOR_CACHE empty,
     that variable removed. GateEnvError when the cache directory can't be made."""
+    return _gate_env(cfg, session, scratch, env)[0]
+
+
+def _gate_env(cfg, session, scratch, env=None):
+    """(gate_env's environment, the Curator cache it passes or None)."""
     env = dict(os.environ if env is None else env)
     var = cache_var(env)
+    cache = env.get("CURATOR_CACHE", "")
     env["SCRATCH_DIR"] = scratch
     if var is None:
-        return env
+        return env, None
     env.pop(var, None)
-    cache = env.get("CURATOR_CACHE", "")
-    if session.get("role") == "curator" and cache:
-        cache = os.path.join(cfg.root, cache)  # an absolute cache stays as it is
-        try:
-            os.makedirs(cache, exist_ok=True)
-        except OSError as e:
-            raise GateEnvError(f"the Curator cache {cache} can't be made: {e}") from None
-        env[var] = cache
-    return env
+    if session.get("role") != "curator" or not cache:
+        return env, None
+    cache = os.path.join(cfg.root, cache)  # an absolute cache stays as it is
+    try:
+        os.makedirs(cache, exist_ok=True)
+    except OSError as e:
+        raise GateEnvError(f"the Curator cache {cache} can't be made: {e}") from None
+    env[var] = cache
+    return env, cache
 
 
 def run_gate(cfg, session, repo, command, wait):
@@ -180,17 +211,18 @@ def run_gate(cfg, session, repo, command, wait):
         if run is None or os.path.exists(run["rc"]) and _rc(run) != 0:
             log = _new_log(evidence, f"{session['name']}-{repo}-{key}")
             rc_path = log[:-4] + ".rc"
-            scratch = os.path.join(session["working_directory"], "scratch")
+            scratch = sessions.scratch_dir(session["working_directory"])
             os.makedirs(scratch, exist_ok=True)
             with open(log, "ab") as f:
                 f.write(f"$ {command}\n# repo {repo}, tree {tree}\n".encode())
                 f.flush()
                 t0 = time.time()  # before it starts: a quick run's status may be written at once
-                try:  # bash from 10km's PATH: the environment's (AGENT_PATH) may lack it
-                    child = subprocess.Popen([config.bash(), "-c", recording(command, rc_path)],
+                try:
+                    env, cache = _gate_env(cfg, session, scratch)
+                    child = subprocess.Popen(gate_argv(command, rc_path, cache),
                                              cwd=cwd, stdout=f, stderr=f,
                                              stdin=subprocess.DEVNULL, start_new_session=True,
-                                             env=gate_env(cfg, session, scratch))
+                                             env=env)
                 except (OSError, GateEnvError) as e:  # it never ran: a failed gate, retried next call
                     f.write(f"gate did not start: {e}\n".encode())
                     return "failed", log

@@ -17,14 +17,15 @@ The notable changes in each release of 10km. The format follows
   pass and notifies the operator (critical) once per streak, instead of relaunching
   it every pass. After a hold it launches one session of the role at a time until
   one outlives the window. `10km resume` and `pause --now`/`stop --now` end a
-  streak, so agents the operator stopped are no quick deaths. The four are 10km settings (`10km config set`); `LAUNCH_FAIL_LIMIT=0`
-  turns it off (R400, R401).
+  streak, so agents the operator stopped are no quick deaths. The four are 10km
+  settings (`10km config set`); `LAUNCH_FAIL_LIMIT=0` turns it off (R400, R401).
 - A cache for the Curator's gates, set in `loop.env`: `CURATOR_CACHE`, a directory
   (relative to the loop root unless absolute), and `CURATOR_CACHE_VAR`, the variable
   the gates read it from. `gate` creates it and passes it to a Curator's gates
   only; other sessions' gates run with that variable unset, even when their
-  environment sets it (R402). For build outputs that outlive Curator sessions, so a
-  validation run doesn't rebuild from nothing.
+  environment sets it; runs that get it take turns, holding `<cache>.lock` (R402).
+  For build outputs that outlive Curator sessions, so a validation run doesn't
+  rebuild from nothing.
 
 ### Fixed
 

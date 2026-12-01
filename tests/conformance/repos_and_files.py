@@ -100,6 +100,8 @@ MAP = {
         "test_no_variable_no_cache",
         "test_a_variable_a_gate_cant_be_given_is_refused",
         "test_a_cache_that_cant_be_made_fails_the_gate",
+        "test_a_curator_run_holds_the_cache_lock_and_its_command_doesnt",
+        "test_runs_sharing_the_cache_take_turns",
         "test_the_cache_settings_are_the_loops_own")],
     "R392": [L + "TestSettingsFiles.test_gates_come_only_from_this_loop_env",
              L + "TestSettingsFiles.test_doctor_warns_when_loop_env_sets_no_gates",

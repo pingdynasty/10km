@@ -2,8 +2,10 @@
 CURATOR_CACHE_VAR are the loop's own settings, from loop.env, so gates read them
 from the agent's environment, as they read the gates."""
 import contextlib
+import fcntl
 import io
 import os
+import shlex
 import sys
 import unittest
 from unittest import mock
@@ -68,7 +70,8 @@ class TestCuratorCache(LoopCase):
 
     def test_a_variable_a_gate_cant_be_given_is_refused(self):  # R402
         curator = self.session("curator")
-        for var in ("SCRATCH_DIR", "PATH", "LOOP_SESSION", "A=B", "1X", "A B"):
+        for var in ("SCRATCH_DIR", "PATH", "LOOP_SESSION", "CURATOR_CACHE", "CURATOR_CACHE_VAR",
+                    "A=B", "1X", "A B"):
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 env = self.gate_env(curator, CURATOR_CACHE=".10km/cache/c", CURATOR_CACHE_VAR=var,
@@ -87,6 +90,48 @@ class TestCuratorCache(LoopCase):
             state, log = gate.run_gate(self.cfg, session, "project", PROBE, 10)
         self.assertEqual(state, "failed")
         self.assertIn("the Curator cache", testenv.read(log))
+
+    def lock_path(self):
+        return os.path.join(self.cfg.root, ".10km", "cache", "curator.lock")
+
+    def test_a_curator_run_holds_the_cache_lock_and_its_command_doesnt(self):  # R402
+        probe = shlex.quote(sys.executable) + " -I -c " + shlex.quote(
+            "import fcntl, os, sys\n"
+            "fd = os.open(sys.argv[1], os.O_RDWR)\n"
+            "try:\n    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); print('free')\n"
+            "except BlockingIOError:\n    print('held')\n") + \
+            f' {shlex.quote(self.lock_path())} > "$SCRATCH_DIR/lock"; ' \
+            '{ [ -e /dev/fd/9 ] && echo fd9 || echo no-fd9; } > "$SCRATCH_DIR/fd"'
+        session = self.session("curator")
+        with mock.patch.dict(os.environ, LOOP_ENV):
+            self.assertEqual(gate.run_gate(self.cfg, session, "project", probe, 60)[0],
+                             "passed")
+        scratch = os.path.join(session["working_directory"], "scratch")
+        self.assertEqual(testenv.read(os.path.join(scratch, "lock")), "held\n")
+        self.assertEqual(testenv.read(os.path.join(scratch, "fd")), "no-fd9\n")
+
+    def test_runs_sharing_the_cache_take_turns(self):  # R402
+        os.makedirs(os.path.dirname(self.lock_path()), exist_ok=True)
+        fd = os.open(self.lock_path(), os.O_CREAT | os.O_RDWR)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)  # another run's turn
+        curator, worker = self.session("curator"), self.session("worker")
+        marker = os.path.join(curator["working_directory"], "scratch", "ran")
+        command = 'touch "$SCRATCH_DIR/ran"'
+        try:
+            with mock.patch.dict(os.environ, LOOP_ENV):
+                self.assertEqual(gate.run_gate(self.cfg, curator, "project", command, 0)[0],
+                                 "running")
+                self.assertFalse(os.path.exists(marker))  # waiting for its turn
+                # A run without the cache doesn't wait for it.
+                self.assertEqual(gate.run_gate(self.cfg, worker, "project", "true", 60)[0],
+                                 "passed")
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        with mock.patch.dict(os.environ, LOOP_ENV):
+            self.assertEqual(gate.run_gate(self.cfg, curator, "project", command,
+                                           testenv.DEADLINE)[0], "passed")
+        self.assertTrue(os.path.exists(marker))
 
     def test_the_cache_settings_are_the_loops_own(self):  # R14 R402
         self.assertLessEqual({"CURATOR_CACHE", "CURATOR_CACHE_VAR"}, set(config.LOOP_SETTINGS))
