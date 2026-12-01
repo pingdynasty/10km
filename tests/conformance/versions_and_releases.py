@@ -6,10 +6,11 @@ V = "tests/test_version.py:"
 MAP = {
     "R396": [V + "TestRevision.test_a_checkout_on_main_is_its_head",
              V + "TestRevision.test_a_loop_branch_shows_the_main_commit_it_includes",
-             V + "TestRevision.test_without_a_main_branch_head", V + "TestRevision.test_no_commits_is_unknown",
+             V + "TestRevision.test_without_a_main_ref_unknown",
+             V + "TestRevision.test_the_newest_main_ref_by_date", V + "TestRevision.test_no_commits_is_unknown",
              V + "TestRevision.test_takes_no_index_lock", V + "TestRevision.test_without_a_checkout_of_its_own",
              V + "TestRevision.test_without_git", V + "TestRevision.test_git_refuses_the_checkout",
-             V + "TestRevision.test_ignores_the_callers_git_dir",
+             V + "TestRevision.test_ignores_the_callers_git_dir", V + "TestImage.test_a_release_build_gets_a_local_main",
              V + "TestCommand.test_version_and_dash_dash_version_need_no_loop",
              V + "TestCommand.test_version_is_semantic",
              "tests/test_status_json.py:TestText.test_golden_text",

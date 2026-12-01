@@ -2,6 +2,7 @@
 checkouts, `10km version` and `10km --version`; scripts/check-release and the image
 workflow (docs/contributing.md, "Releases")."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,7 @@ class GitCase(unittest.TestCase):
         self.repo = os.path.join(self.tmp, "loop")
         os.makedirs(self.repo)
         self.git("init", "-q")
+        self.git("symbolic-ref", "HEAD", "refs/heads/main")
         self.commit("first")
 
     def git(self, *args, cwd=None):
@@ -34,10 +36,14 @@ class GitCase(unittest.TestCase):
                               capture_output=True, text=True).stdout.strip()
 
     def commit(self, message, name="file"):
+        """A commit, each a minute after the last (committer dates order main refs)."""
+        self.clock = getattr(self, "clock", 0) + 60
         with open(os.path.join(self.repo, name), "a") as f:
             f.write(message + "\n")
         self.git("add", name)
-        self.git("commit", "-q", "-m", message)
+        date = f"@{1795000000 + self.clock} +0000"
+        with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": date, "GIT_AUTHOR_DATE": date}):
+            self.git("commit", "-q", "-m", message)
         return self.git("rev-parse", "--short=7", "HEAD")
 
     def info(self, tenkm="0.2.0"):
@@ -75,9 +81,26 @@ class TestRevision(GitCase):
         self.assertEqual(self.info()["commit"], later)
         self.assertNotEqual(later, newest)
 
-    def test_without_a_main_branch_head(self):  # R396
+    def test_without_a_main_ref_unknown(self):  # R396: HEAD may not be on main
         self.git("branch", "-M", "trunk")
+        self.assertEqual(self.info()["text"], "10km 0.2.0 (unknown)")
+        self.git("switch", "-q", "--detach")    # as a release image's checkout, without main
+        self.git("update-ref", "refs/remotes/origin/trunk", "HEAD")
+        self.assertIsNone(self.info()["commit"])
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")   # any remote's main will do
         self.assertEqual(self.info()["commit"], self.git("rev-parse", "--short=7", "HEAD"))
+
+    def test_the_newest_main_ref_by_date(self):  # R396
+        """Several main refs (local, origin, a fork): the newest merge base by committer
+        date, whatever the refs' names sort as."""
+        self.git("branch", "-M", "main")
+        old = self.git("rev-parse", "HEAD")
+        new = self.commit("newer")
+        self.git("update-ref", "refs/remotes/aaa/main", "HEAD")
+        self.git("update-ref", "refs/remotes/zzz/main", old)
+        self.git("update-ref", "refs/heads/main", old)
+        self.git("switch", "-q", "--detach", "refs/remotes/aaa/main")
+        self.assertEqual(self.info()["commit"], new)
 
     def test_no_commits_is_unknown(self):  # R396
         empty = os.path.join(self.tmp, "empty")
@@ -217,6 +240,31 @@ class TestWorkflow(unittest.TestCase):
         self.assertIn("type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}", text)
         self.assertIn("type=semver,pattern={{version}}", text)
         self.assertNotIn("value=latest,enable={{is_default_branch}}", text)
+
+
+class TestImage(GitCase):
+    def test_a_release_build_gets_a_local_main(self):  # R396
+        """The Dockerfile's step on a tag build's checkout (detached at the tag, with
+        origin/main and no main): a local main, which `10km create`'s clone (git clone
+        copies only branches) has as local/main, so the loop's version is the tag's."""
+        with open(os.path.join(testenv.CODE, "Dockerfile")) as f:
+            step = re.search(r"(?m)^RUN cd /opt/10km && (.*)$", f.read()).group(1)
+        tag = self.commit("release")
+        self.commit("after the release")
+        ci = os.path.join(self.tmp, "ci")
+        self.git("clone", "-q", self.repo, ci, cwd=self.tmp)
+        self.git("switch", "-q", "--detach", tag, cwd=ci)
+        self.git("branch", "-D", "main", cwd=ci)
+        for _ in range(2):  # safe to run again
+            subprocess.run(["sh", "-c", step], cwd=ci, check=True, capture_output=True)
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=ci), "HEAD")  # still the tag
+        self.git("show-ref", "--verify", "refs/heads/main", cwd=ci)
+        loop = os.path.join(self.tmp, "loop-root")
+        self.git("clone", "-q", "--origin", "local", ci, loop, cwd=self.tmp)
+        self.git("switch", "-q", "-c", "myloop", tag, cwd=loop)
+        self.git("show-ref", "--verify", "refs/remotes/local/main", cwd=loop)
+        with mock.patch.object(version, "__version__", "0.2.0"):
+            self.assertEqual(version.info(loop)["commit"], tag)
 
 
 if __name__ == "__main__":

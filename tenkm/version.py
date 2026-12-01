@@ -4,13 +4,14 @@
     version.info()   # {"tenkm": "0.2.0", "commit": "a1b2c3d", "text": "10km 0.2.0 (a1b2c3d)"}
 
 `commit` is the newest commit of 10km's main branch that the running code includes:
-the merge base of HEAD and `main` (the local branch or any remote's, whichever is
-newest). In a loop, whose central loop worktree is on the loop's own branch, that is
+the merge base of HEAD and `main` (the local branch or any remote's; of those merge
+bases, the newest by committer date). In a loop, whose central loop worktree is on the loop's own branch, that is
 the 10km it was created from or last merged; in a checkout on main, HEAD. The loop
 branch's own commits are under repos in the status report. `main` is 10km's main:
 the branch `10km create` leaves following the source (a loop's configured branch is
-its own). Without git, or when git can't read the checkout (dubious ownership, say),
-or outside a checkout of its own, `commit` is None and the text says "unknown". Only
+its own). Code on a branch that main hasn't merged shows only where it left main. Without
+git, when git can't read the checkout (dubious ownership, say), outside a checkout
+of its own, or with no `main` ref at all, `commit` is None and the text says "unknown". Only
 read-only git commands run, without optional locks, so a report never takes the
 index lock from a Curator working in central/loop.
 """
@@ -40,8 +41,8 @@ def _git(root, *args):
 
 def commit(root=CODE_ROOT):
     """The short sha of the newest main-branch commit the checkout at `root`
-    includes (see the module's doc); HEAD's when no main branch is known; None
-    when git can't tell."""
+    includes (see the module's doc); None when git can't tell, or no `main` ref
+    exists (a detached checkout without one: HEAD may not be on main)."""
     top = _git(root, "rev-parse", "--show-toplevel")
     if not top or os.path.realpath(top) != os.path.realpath(root):
         return None
@@ -50,9 +51,15 @@ def commit(root=CODE_ROOT):
         return None
     mains = (_git(root, "for-each-ref", "--format=%(objectname)", f"refs/heads/{MAIN}",
                   f"refs/remotes/*/{MAIN}") or "").split()
-    bases = [b for b in (_git(root, "merge-base", head, m) for m in mains) if b]
-    newest = (_git(root, "merge-base", "--independent", *bases) or "").split() if bases else []
-    return _git(root, "rev-parse", "--short=7", newest[0] if newest else head)
+    dated = []
+    for m in mains:
+        base = _git(root, "merge-base", head, m)
+        when = base and _git(root, "show", "-s", "--format=%ct", base)
+        if when and when.isdigit():
+            dated.append((int(when), base))
+    if not dated:
+        return None
+    return _git(root, "rev-parse", "--short=7", max(dated)[1])  # the newest, by committer date
 
 
 def text(v):
