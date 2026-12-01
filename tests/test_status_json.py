@@ -252,7 +252,9 @@ class TestCollect(LoopCase):
         data = status.collect(self.cfg, now=NOW)
         self.assertEqual((len(data["escalations"]), len(data["answered"]), len(data["cycle"]["tasks"]),
                           len(data["sessions"]["active"]), len(data["sessions"]["inactive"]),
-                          len(data["repos"])), (10, 9, 22, 17, 16, 8))   # no list caps
+                          len(data["repos"])), (4, 4, 22, 17, 16, 8))   # four shown; other lists whole
+        self.assertEqual((data["escalations_more"], data["answered_more"]),
+                         ({"blocking": 0, "high": 6, "low": 0}, {"blocking": 0, "high": 4, "low": 1}))
         for text, field in ((data["escalations"][2]["title"], "title"), (data["answered"][-1]["title"], "title"),
                             (data["cycle"]["headline"], "headline"), (data["cycle"]["report"], "report"),
                             (data["loop"]["reason"], "reason"), (data["cycle"]["tasks"][0]["shortname"], "shortname"),
@@ -271,30 +273,43 @@ class TestCollect(LoopCase):
         result = client.reply(rid)["result"]
         self.assertFalse(result["isError"], result["content"])
         size = len(json.dumps(result, separators=(",", ":")).encode())
-        if size >= 16 * 1024:
-            # Without list caps a busy loop can pass M57's budget; the operator is deciding
-            # whether M57 applies to status.get. Reports the margin meanwhile.
-            self.skipTest(f"M57 for status.get pending an operator decision: {size} bytes "
-                          f"for this loop, the budget is {16 * 1024}")
-        self.assertLess(size, 16 * 1024, size)
+        # M57 exempts status.get from the 16 KB budget: what it lists grows with the loop
+        # (its sessions, tasks and repos), but it stays reasonable: here, about 30 KB.
+        self.assertLess(size, 4 * 16 * 1024, size)
 
     def test_operator_escalations_and_answers(self):  # R394
-        """Escalations to the operator, blocking first then oldest; the answered issues
-        the operator raised, newest first; the rest as a count, or not at all."""
+        """The four open escalations to the operator (or to nobody) of highest severity,
+        the most recent first, and the rest counted by severity; the same for the
+        answered issues the operator raised, by their answer; other roles' escalations
+        as a count, their answered issues not at all."""
         self.build()
+        rows = [("e-nobody", "escalation", "To nobody", "curator", None, "low", "open",
+                 "2026-11-15T17:00:00Z", None),
+                ("e-new", "backlog", "Later", "operator", "planner", "low", "answered",
+                 "2026-11-15T17:00:00Z", "2026-11-15T18:40:00Z")]
+        for n, sev in enumerate(("blocking", "high", "high", "low", "high")):
+            rows.append((f"e-{n}", "escalation", f"Op {n}", "curator", "operator", sev, "open",
+                         f"2026-11-15T1{n}:00:00Z", None))
+            rows.append((f"a-{n}", "escalation", f"Answer {n}", "operator", "planner", sev, "answered",
+                         "2026-11-15T09:00:00Z", f"2026-11-15T1{n}:30:00Z"))
         with self.m() as m:
-            m.db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, severity, "
-                         "status, created_at, answered_at) VALUES ('e-new', 'backlog', 'Later', "
-                         "'operator', 'planner', 'low', 'answered', '2026-11-15T17:00:00Z', "
-                         "'2026-11-15T18:40:00Z')")
-            m.db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, severity, "
-                         "status, created_at) VALUES ('e-nobody', 'escalation', 'To nobody', "
-                         "'curator', NULL, 'low', 'open', '2026-11-15T17:00:00Z')")
+            for row in rows:
+                m.db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, severity, "
+                             "status, created_at, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
         data = status.collect(self.cfg, now=NOW)
-        # No assignee: the operator's (nobody else will answer it).
-        self.assertEqual([i["id"] for i in data["escalations"]], ["e-block", "e-old", "e-nobody"])
+        # Open to the operator: e-block (Nov 14), e-old (high, Nov 13), e-0..e-4, e-nobody.
+        self.assertEqual([i["id"] for i in data["escalations"]], ["e-0", "e-block", "e-4", "e-2"])   # blocking, most recent first
+        self.assertEqual(data["escalations_more"], {"blocking": 0, "high": 2, "low": 2})
         self.assertEqual(data["other_escalations"], 1)
-        self.assertEqual([i["id"] for i in data["answered"]], ["e-new", "e-done"])
+        # Answered, raised by the operator: e-done (low, 18:30), e-new (low, 18:40), a-0..a-4.
+        self.assertEqual([i["id"] for i in data["answered"]], ["a-0", "a-4", "a-2", "a-1"])
+        self.assertEqual(data["answered_more"], {"blocking": 0, "high": 0, "low": 3})
+        text = status.text(data, CET)
+        self.assertIn("\nOpen escalations to the operator: 8\n", text)
+        self.assertIn("\n  and 4 more: 2 high, 2 low\n", text)
+        self.assertIn("\nAnswered, for the operator to resolve: 7\n", text)
+        self.assertIn("\n  and 3 more: 3 low\n", text)
+        self.assertIn("\n  [blocking escalation] Answer 0  answered ", text)
 
     def test_reading_never_masks_the_error_that_ended_it(self):  # R394
         self.build()

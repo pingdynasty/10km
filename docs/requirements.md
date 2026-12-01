@@ -20,7 +20,7 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R8** Notification: Send the operator a message
 **R9** Escalation: Ask the operator or another agent role for assistance or a decision
 **R10** Status: Get a project status report
-**R394** `10km status --json` prints the status report as one JSON object, whose schema is in docs/usage.md; its `format` number changes only when a field is renamed, removed or changes meaning. It lists only the open escalations to the operator and the answered issues the operator raised; long texts are cut with `...`.
+**R394** `10km status --json` prints the status report as one JSON object, whose schema is in docs/usage.md; its `format` number changes only when a field is renamed, removed or changes meaning. It lists only the open escalations to the operator and the answered issues the operator raised, at most four of each, the rest counted by severity; long texts are cut with `...`.
 **R399** Without a database, `10km status` exits non-zero with the reason on stderr.
 
 ## Git Repositories and File System

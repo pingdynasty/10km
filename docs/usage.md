@@ -234,7 +234,7 @@ loop        main    47b55b0  0s ago   Kickoff: goals, plan and settings
 10km 0.2.0 (e6075ca)
 ```
 
-Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. It lists the open escalations to you (and any with no assignee), blocking first then oldest, and counts those to other roles; it lists the issues you raised that are answered (newest first), for you to act on and resolve (`"status": "resolved"`), and counts open backlog items. `msm issue list` has the rest. Free text is cut with `...` to keep the report about a page: stop reasons and cycle headlines at 120 characters, cycle reports at 300, task names at 40, issue titles at 80, commit subjects at 72. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that `central/loop`'s branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`; code on a branch `main` hasn't merged shows only the commit where it left `main`, so unmerged changes aren't visible in it. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one), or when the checkout has no `main` (local or a remote's).
+Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. It lists four of the open escalations to you (and any with no assignee): the highest severity first (blocking, high, low), then the most recent, with the rest counted by severity (`and 6 more: 2 blocking, 3 high, 1 low`), and counts those to other roles; it lists four of the issues you raised that are answered, for you to act on and resolve (`"status": "resolved"`), the same way by their answer, and counts open backlog items. `msm issue list` has the rest. Free text is cut with `...` to keep the report about a page: stop reasons and cycle headlines at 120 characters, cycle reports at 300, task names at 40, issue titles at 80, commit subjects at 72. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that `central/loop`'s branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`; code on a branch `main` hasn't merged shows only the commit where it left `main`, so unmerged changes aren't visible in it. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one), or when the checkout has no `main` (local or a remote's).
 
 Agents raise escalations as issues for the Planner, Curator, Auditor or you. The loop notifies you only of blocking escalations and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
 
@@ -274,12 +274,15 @@ The JSON has the same content and cuts as the text report. Without a database, `
                 "status": "done", "started_at": "2026-11-15T18:33:00Z",
                 "ended_at": "2026-11-15T18:37:00Z", "ran_secs": 240}]},   waiting to be curated or closed
  "escalations": [{"id": "...", "severity": "blocking",   open, to the operator (or nobody):
-                  "title": "Pick a licence",             blocking first, then oldest
-                  "created_at": "2026-11-15T18:35:00Z", "open_secs": 730}],
+                  "title": "Pick a licence",             at most 4: highest severity,
+                  "created_at": "2026-11-15T18:35:00Z",  then most recent, first
+                  "open_secs": 730}],
+ "escalations_more": {"blocking": 0, "high": 0, "low": 0},   the rest, by severity
  "other_escalations": 2,            open, to other roles: how many
  "backlog_open": 0,                 open backlog items: how many
- "answered": [{"id": "...", "type": "escalation", "title": "...",   raised by the operator,
-               "answered_at": "..."}],                              answered: newest first
+ "answered": [{"id": "...", "type": "escalation", "severity": "low",   raised by the operator,
+               "title": "...", "answered_at": "..."}],   answered: at most 4, as escalations
+ "answered_more": {"blocking": 0, "high": 0, "low": 0},     the rest, by severity
  "audits": {"count": 0, "last_at": null},
  "repos": [{"name": "loop", "branch": "main", "commit": "47b55b0",   each repo's main branch;
             "committed_at": "2026-11-15T18:47:10Z",                 commit, committed_at and

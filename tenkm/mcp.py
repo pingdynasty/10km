@@ -568,7 +568,8 @@ READ_SUMMARIES = {
                              + ("stopped" if d["loop"]["stopped"] else "running")
                              + f", phase {d['loop']['phase']}, cycle {d['loop']['cycle']}; "
                              f"{_n(len(d['sessions']['active']), 'active session')}, "
-                             f"{_n(len(d['escalations']), 'open escalation')} to the operator; 10km {d['version']['tenkm']}"
+                             f"{_n(len(d['escalations']) + sum(d['escalations_more'].values()), 'open escalation')}"
+                             f" to the operator; 10km {d['version']['tenkm']}"
                              f" ({d['version']['commit'] or 'unknown'})"),
 }
 

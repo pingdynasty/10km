@@ -22,6 +22,23 @@ LIMITS = {"reason": 120, "headline": 120, "report": 300, "shortname": 40, "title
 CUT = "..."
 
 
+SEVERITIES = ("blocking", "high", "low")  # msm's, highest first
+SHOWN = 4  # R394: the escalations and answered issues listed; the rest are counted
+
+
+def _top(items, when):
+    """(the SHOWN items of highest severity, the most recent `when` first; the rest
+    counted by severity, {blocking, high, low})."""
+    rank = {s: n for n, s in enumerate(SEVERITIES)}
+    ordered = sorted(sorted(items, key=lambda i: i.get(when) or "", reverse=True),
+                     key=lambda i: rank.get(i.get("severity"), len(SEVERITIES)))
+    more = {s: 0 for s in SEVERITIES}
+    for i in ordered[SHOWN:]:
+        if i.get("severity") in more:
+            more[i["severity"]] += 1
+    return ordered[:SHOWN], more
+
+
 def _cut(text, field):
     """`text` cut to LIMITS[field] characters with CUT at the end; None stays None."""
     limit = LIMITS[field]
@@ -148,9 +165,11 @@ def collect(cfg, now=None):
         answered = m.list("issue", '{"status": "answered"}')
         audits = m.list("audit")
     escalations = [i for i in issues if i["type"] == "escalation"]
-    mine = sorted((i for i in escalations  # no assignee: nobody else will answer it
-                   if (i.get("assignee_role") or "operator") == "operator"),
-                  key=lambda i: (i["severity"] != "blocking", i["created_at"]))
+    mine = [i for i in escalations  # no assignee: nobody else will answer it
+            if (i.get("assignee_role") or "operator") == "operator"]
+    shown, more = _top(mine, "created_at")
+    answers, answers_more = _top([i for i in answered if i.get("assigner_role") == "operator"],
+                                 "answered_at")
     return {
         "format": FORMAT,
         "project": cfg.project_name,
@@ -162,19 +181,21 @@ def collect(cfg, now=None):
         "cycle": _cycle(cycle),
         "sessions": {"active": [_active(cfg, s, now) for s in active],
                      "inactive": [_inactive(s) for s in inactive]},
-        # R394: the open escalations to the operator, blocking first, then oldest
+        # R394: the open escalations to the operator: the SHOWN of highest severity,
+        # the most recent first; the rest counted by severity
         "escalations": [{"id": i["id"], "severity": i["severity"],
                          "title": _cut(i["title"], "title"),
                          "created_at": timefmt.iso(i["created_at"]),
-                         "open_secs": timefmt.seconds(i["created_at"], now)} for i in mine],
+                         "open_secs": timefmt.seconds(i["created_at"], now)} for i in shown],
+        "escalations_more": more,
         "other_escalations": len(escalations) - len(mine),  # open, to other roles
         "backlog_open": sum(1 for i in issues if i["type"] == "backlog"),
-        # R394: the issues the operator raised that are answered: for the operator to
-        # act on and resolve. Newest first.
-        "answered": [{"id": i["id"], "type": i["type"], "title": _cut(i["title"], "title"),
-                      "answered_at": timefmt.iso(i.get("answered_at"))}
-                     for i in sorted((i for i in answered if i.get("assigner_role") == "operator"),
-                                     key=lambda i: i.get("answered_at") or "", reverse=True)],
+        # R394: the issues the operator raised that are answered, for the operator to
+        # act on and resolve: as the escalations, by the most recent answer
+        "answered": [{"id": i["id"], "type": i["type"], "severity": i["severity"],
+                      "title": _cut(i["title"], "title"),
+                      "answered_at": timefmt.iso(i.get("answered_at"))} for i in answers],
+        "answered_more": answers_more,
         "audits": {"count": len(audits),
                    "last_at": timefmt.iso(audits[-1]["created_at"]) if audits else None},
         "repos": _repos(cfg),
@@ -268,15 +289,25 @@ def text(data, tz=None):
         lines += table([(s["name"], f"started {clock(s['started_at'])}",
                          f"ran {_duration(s['ran_secs'])}",
                          s["status"]) for s in inactive])
-    lines.append(f"\nOpen escalations to the operator: {len(data['escalations'])}")
+    def more(counts):
+        """R394: "  and 6 more: 2 blocking, 3 high, 1 low", or nothing."""
+        n = sum(counts.values())
+        return [f"  and {n} more: " + ", ".join(f"{counts[s]} {s}" for s in SEVERITIES
+                                                if counts.get(s))] if n else []
+
+    lines.append(f"\nOpen escalations to the operator: "
+                 f"{len(data['escalations']) + sum(data['escalations_more'].values())}")
     for i in data["escalations"]:
         lines.append(f"  [{i['severity']}] {i['title']}"
                      f"  raised {clock(i['created_at'])}, open for {_duration(i['open_secs'])}")
+    lines += more(data["escalations_more"])
     lines.append(f"Open escalations to other roles: {data['other_escalations']}")
     lines.append(f"Open backlog items: {data['backlog_open']}")
-    lines.append(f"Answered, for the operator to resolve: {len(data['answered'])}")
+    lines.append(f"Answered, for the operator to resolve: "
+                 f"{len(data['answered']) + sum(data['answered_more'].values())}")
     for i in data["answered"]:
-        lines.append(f"  [{i['type']}] {i['title']}  answered {when(i['answered_at'])}")
+        lines.append(f"  [{i['severity']} {i['type']}] {i['title']}  answered {when(i['answered_at'])}")
+    lines += more(data["answered_more"])
     audits = data["audits"]
     lines.append(f"Audits: {audits['count']}"
                  + (f", last {when(audits['last_at'])}" if audits["last_at"] else ""))

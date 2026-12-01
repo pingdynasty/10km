@@ -3,10 +3,16 @@
   {
    "answered_at": "2026-11-15T18:30:00Z",
    "id": "e-done",
+   "severity": "low",
    "title": "Which way",
    "type": "escalation"
   }
  ],
+ "answered_more": {
+  "blocking": 0,
+  "high": 0,
+  "low": 0
+ },
  "audits": {
   "count": 1,
   "last_at": "2026-11-15T12:00:00Z"
@@ -71,6 +77,11 @@
    "title": "Old question"
   }
  ],
+ "escalations_more": {
+  "blocking": 0,
+  "high": 0,
+  "low": 0
+ },
  "format": 1,
  "generated_at": "2026-11-15T18:47:10Z",
  "loop": {

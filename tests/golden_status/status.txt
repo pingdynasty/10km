@@ -20,7 +20,7 @@ Open escalations to the operator: 2
 Open escalations to other roles: 1
 Open backlog items: 1
 Answered, for the operator to resolve: 1
-  [escalation] Which way  answered 19:30, 17m ago
+  [low escalation] Which way  answered 19:30, 17m ago
 Audits: 1, last 13:00, 6h47m ago
 
 Repository  Branch  Commit   When       Message

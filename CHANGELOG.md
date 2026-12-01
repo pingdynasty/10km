@@ -29,7 +29,8 @@ The notable changes in each release of 10km. The format follows
   waiting to be curated (R361); open escalations as `raised 19:35, open for 12m`
   rather than `since 19:35, 12m ago`. It lists only the open escalations to the
   operator (counting those to other roles) and the answered issues the operator
-  raised, and cuts long free text with `...` (R394).
+  raised, four of each by severity then most recent, the rest counted by severity,
+  and cuts long free text with `...` (R394).
 - `10km mcp`'s `serverInfo.version` is the 10km version (`0.2.0`), no longer
   `git describe` of its checkout (M12); the commit is in `status.get`'s `version`.
 - The image's `latest` tag is the newest release: a release tag publishes `X.Y.Z`,

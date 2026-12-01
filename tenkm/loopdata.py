@@ -1006,6 +1006,7 @@ _STATUS_ACTIVE = _obj({'name': S, 'role': S, 'cycle': I0, 'started_at': S0, 'run
 _STATUS_INACTIVE = _obj({'name': S, 'role': S, 'cycle': I0, 'status': S, 'started_at': S0, 'ended_at': S0,
                          'ran_secs': I0},
                         ('name', 'role', 'cycle', 'status', 'started_at', 'ended_at', 'ran_secs'))
+_STATUS_MORE = _obj({'blocking': I, 'high': I, 'low': I}, ('blocking', 'high', 'low'))  # R394
 STATUS = _obj({
     'format': I, 'project': S, 'generated_at': S,
     'version': _obj({'tenkm': S, 'commit': S0}, ('tenkm', 'commit')),
@@ -1028,14 +1029,16 @@ STATUS = _obj({
                      ('active', 'inactive')),
     'escalations': _arr(_obj({'id': S, 'severity': S, 'title': S, 'created_at': S0, 'open_secs': I0},
                              ('id', 'severity', 'title', 'created_at', 'open_secs'))),
-    'other_escalations': I, 'backlog_open': I,
-    'answered': _arr(_obj({'id': S, 'type': S, 'title': S, 'answered_at': S0},
-                          ('id', 'type', 'title', 'answered_at'))),
+    'escalations_more': _STATUS_MORE, 'other_escalations': I, 'backlog_open': I,
+    'answered': _arr(_obj({'id': S, 'type': S, 'severity': S, 'title': S, 'answered_at': S0},
+                          ('id', 'type', 'severity', 'title', 'answered_at'))),
+    'answered_more': _STATUS_MORE,
     'audits': _obj({'count': I, 'last_at': S0}, ('count', 'last_at')),
     'repos': _arr(_obj({'name': S, 'branch': S, 'commit': S0, 'committed_at': S0, 'subject': S0},
                        ('name', 'branch', 'commit', 'committed_at', 'subject'))),
 }, ('format', 'project', 'generated_at', 'version', 'loop', 'dispatcher', 'budget', 'cycle', 'sessions',
-    'escalations', 'other_escalations', 'backlog_open', 'answered', 'audits', 'repos'))
+    'escalations', 'escalations_more', 'other_escalations', 'backlog_open', 'answered', 'answered_more',
+    'audits', 'repos'))
 
 OUT = {
     'loop.live': _obj({

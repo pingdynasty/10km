@@ -33,7 +33,7 @@ class TestStatus(LoopCase):
                          "Open escalations to the operator: 1", "[blocking] help",
                          "Open escalations to other roles: 0",
                          "Answered, for the operator to resolve: 1",
-                         "[escalation] which way  answered ", "\nproject "):
+                         "[low escalation] which way  answered ", "\nproject "):
             self.assertIn(expected, text)
         self.assertNotIn("empty cycles in a row", text)
 

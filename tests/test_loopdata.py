@@ -465,7 +465,9 @@ class TestPayloadBudget(Base):
                         out = t['handler'](args.get(name, {}))
                     except ToolError:
                         continue
-                    self.assertLess(len(json.dumps(out).encode()), BUDGET)
+                    # M57, M114: status.get is exempt from the budget; reasonable, though
+                    limit = 4 * BUDGET if name == 'status.get' else BUDGET
+                    self.assertLess(len(json.dumps(out).encode()), limit)
 
 
 class SessionsBase(Base):
