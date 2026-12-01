@@ -21,7 +21,7 @@ from testenv import BIN, SUFFIX, wait_for  # noqa: E402
 from test_curate_scripts import CurateScriptCase  # noqa: E402
 from test_loop import LoopCase  # noqa: E402
 from test_scripts import ScriptCase  # noqa: E402
-from tenkm import dispatch, sessions  # noqa: E402
+from tenkm import dispatch, msm, sessions  # noqa: E402
 
 
 @testenv.slow
@@ -487,6 +487,7 @@ class TestLaunchBackoff(LoopCase):
             again.flush()
         self.assertEqual(self.notifications().count("curator launches held"), 1)
         self.assertFalse(self.held("curator", end + timedelta(seconds=180)))  # the wait is over
+        self.assertEqual(key, "launch-held-curator-curator-seed0")  # the streak's first
 
     def test_the_hold_doubles_up_to_the_cap(self):  # R401
         with redirect_stdout(StringIO()):
@@ -552,6 +553,81 @@ class TestLaunchBackoff(LoopCase):
         with redirect_stdout(StringIO()):
             self.assertTrue(self.held("curator", now, self.reload(LAUNCH_FAIL_LIMIT="4")))
         self.assertFalse(self.held("curator", now, self.reload(LAUNCH_FAIL_LIMIT="5")))
+
+    def test_rows_started_together_are_ordered_by_insertion(self):  # R401
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        start = self.T0.strftime(fmt)
+        end = (self.T0 + timedelta(seconds=self.QUICK)).strftime(fmt)
+        with self.m() as m:
+            for i, status in enumerate(["expired"] * 3 + ["done"]):  # the done one is newest
+                m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at) "
+                             "VALUES (?, 'worker', ?, ?, ?)", (f"w{i}", status, start, end))
+        self.assertEqual(dispatch.Pass(self.cfg).quick_deaths("worker"), [])
+
+    def test_a_new_streak_notifies_again(self):  # R401
+        end = self.seed("curator", self.quick(3))
+        with redirect_stdout(StringIO()):
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=10))
+            self.assertTrue(p.held("curator"))
+            p.flush()
+            dispatch.reset_launches(self.cfg, now=end)  # ends the streak, nothing forgotten
+            end = self.seed("curator", self.quick(3), after=end)
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=10))
+            self.assertTrue(p.held("curator"))
+            self.assertEqual(len(dispatch.Pass(self.cfg).quick_deaths("curator")), 3)
+            p.flush()
+        self.assertEqual(self.notifications().count("curator launches held"), 2)
+
+    def execute_phase(self, tasks=4):
+        """A started loop in the execute phase, with `tasks` waiting tasks."""
+        with self.m() as m:
+            m.loop_start()
+            planner = m.session_create("planner")["name"]
+        with msm.transaction(self.cfg.db, caller=planner) as m:
+            m.cycle_create({"planner_session": planner, "headline": "h", "tasks": [
+                {"shortname": f"t{i}", "instructions": "i", "branch": planner}
+                for i in range(tasks)]})
+            m.session_status(planner, "done")
+
+    def active(self, role):
+        return [s["name"] for s in self.sessions(role) if s["status"] == "active"]
+
+    def test_after_the_hold_one_trial_launch_at_a_time(self):  # R401
+        self.cfg = self.reload(LOOP_AGENT="sleep 300")
+        self.execute_phase()
+        self.seed("worker", self.quick(3))  # long ago: the hold is over
+        out = StringIO()
+        with redirect_stdout(out):
+            dispatch.Pass(self.cfg).run()
+            [trial] = self.active("worker")  # one, not four
+            later = datetime.now(timezone.utc) + timedelta(seconds=600)
+            dispatch.Pass(self.cfg, now=later).run()  # the trial may still die quickly
+            self.assertEqual(self.active("worker"), [trial])
+        self.assertIn(f"launch worker held: 3 quick deaths, trial {trial} running",
+                      out.getvalue())
+        with redirect_stdout(StringIO()):  # it outlived the window: the rest launch
+            dispatch.Pass(self.cfg, now=later + timedelta(seconds=301)).run()
+        self.assertEqual(len(self.active("worker")), 4)
+
+    def test_agents_stopped_by_the_operator_are_no_quick_deaths(self):  # R401 R336
+        from tenkm import control
+        self.cfg = self.reload(LOOP_AGENT="sleep 300")
+        self.execute_phase(tasks=3)
+        with redirect_stdout(StringIO()):
+            dispatch.Pass(self.cfg).run()
+            self.assertEqual(len(self.active("worker")), 3)
+            self.assertEqual(control.pause(self.cfg, now=True), 0)  # they expire at once
+            self.assertEqual(self.active("worker"), [])
+            self.assertEqual(len(self.sessions("worker")), 3)
+            self.assertEqual(control.resume(self.cfg), 0)
+            p = dispatch.Pass(self.cfg)
+            p.run()
+            self.assertFalse(p.held("worker"))
+        self.assertEqual(p.notices, [])
+        self.assertEqual(len(self.active("curator")), 1)  # it curates the stopped work
+        os.remove(os.path.join(self.cfg.state_dir, dispatch.LAUNCH_RESET))
+        with redirect_stdout(StringIO()):  # without the reset they would be quick deaths
+            self.assertTrue(dispatch.Pass(self.cfg).held("worker"))
 
 
 if __name__ == "__main__":

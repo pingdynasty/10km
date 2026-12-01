@@ -86,6 +86,7 @@ class Pass:
                 self.expire(s["name"], "stopped by the operator")
                 if not stopped:
                     self.escalate_unstopped(s, handle, "was stopped by the operator")
+        reset_launches(self.cfg)  # R401: these expiries are no quick deaths
         return [s["name"] for s in active]
 
     def escalate_unstopped(self, s, handle, what):
@@ -149,49 +150,71 @@ class Pass:
 
     def quick_deaths(self, role):
         """R401: the latest ended sessions of role, newest first, while each expired
-        within LAUNCH_FAIL_WINDOW seconds of its start; the first that didn't (done,
-        or lived longer) ends the streak."""
+        within LAUNCH_FAIL_WINDOW seconds of its start. The first that didn't (done,
+        or lived longer) ends the streak, and so does the operator's last stop of
+        the agents or resume (reset_launches): a session that ended then or before
+        isn't counted."""
         window = self.cfg.int("LAUNCH_FAIL_WINDOW", 900)
+        reset = launches_reset(self.cfg)
         streak = []
         with msm.transaction(self.cfg.db) as m:
             rows = m.db.execute(
-                "SELECT name, status, started_at, ended_at FROM sessions "
-                "WHERE role = ? AND status != 'active' ORDER BY started_at DESC", (role,))
+                "SELECT name, status, started_at, ended_at FROM sessions WHERE role = ? "
+                "AND status != 'active' ORDER BY started_at DESC, rowid DESC", (role,))
             for s in rows:
                 # A row a crash or migration left without ended_at ended at its start.
                 ended = parse_time(s["ended_at"] or s["started_at"])
-                if s["status"] != "expired" or \
+                if s["status"] != "expired" or (reset is not None and ended <= reset) or \
                         (ended - parse_time(s["started_at"])).total_seconds() > window:
                     break
                 streak.append({"name": s["name"], "ended": ended})
         return streak
 
+    def trial(self, role, after):
+        """R401: the active session of role started after `after` (the streak's newest
+        death) that may still die quickly, the hold's one trial launch; or None."""
+        window = self.cfg.int("LAUNCH_FAIL_WINDOW", 900)
+        with msm.transaction(self.cfg.db) as m:
+            rows = m.db.execute("SELECT name, started_at FROM sessions WHERE role = ? "
+                                "AND status = 'active'", (role,)).fetchall()
+        for s in rows:
+            started = parse_time(s["started_at"])
+            if started > after and (self.now - started).total_seconds() <= window:
+                return s["name"]
+        return None
+
     def held(self, role):
         """R401: True while role's launches are held after LAUNCH_FAIL_LIMIT quick
         deaths in a row: for LAUNCH_BACKOFF seconds after the newest, doubling with
-        each further one, up to LAUNCH_BACKOFF_MAX. The operator is notified once
-        per streak (critical, R300); a streak's end allows the next notice."""
+        each further one, up to LAUNCH_BACKOFF_MAX; then one trial launch, held
+        again while it runs, until it outlives the window. The operator is notified
+        once per streak (critical, R300)."""
         limit = self.cfg.int("LAUNCH_FAIL_LIMIT", 3)
         if limit <= 0:
             return False
         streak = self.quick_deaths(role)
-        key = f"launch-held-{role}"
+        prefix = f"launch-held-{role}-"
         if len(streak) < limit:
-            notify.forget(self.cfg, key)
+            notify.forget(self.cfg, prefix)
             return False
         cap = self.cfg.int("LAUNCH_BACKOFF_MAX", 1800)
         wait = min(self.cfg.int("LAUNCH_BACKOFF", 180) * 2 ** min(len(streak) - limit, 32),
                    cap)
         retry = streak[0]["ended"] + timedelta(seconds=min(max(wait, 0), 10 ** 9))
         if self.now >= retry:
-            return False
+            trial = self.trial(role, streak[0]["ended"])
+            if trial is None:
+                return False
+            log(f"launch {role} held: {len(streak)} quick deaths, trial {trial} running")
+            return True
         self.notice(f"{role} launches held: {len(streak)} quick deaths",
                     f"The last {len(streak)} {role} sessions expired within "
                     f"{self.cfg.int('LAUNCH_FAIL_WINDOW', 900)} seconds of their launch "
                     f"(the newest: {streak[0]['name']}). The Dispatcher holds {role} "
-                    f"launches, for up to {cap} seconds after each quick death, until one "
-                    "lives longer. Check the agent's log and what it needs to start, such "
-                    "as its credentials.", "critical", key=key)
+                    f"launches, for up to {cap} seconds after each quick death, then "
+                    "launches one at a time until one lives longer. Check the agent's log "
+                    "and what it needs to start, such as its credentials.", "critical",
+                    key=prefix + streak[-1]["name"])  # the streak's first: once per streak
         log(f"launch {role} held: {len(streak)} quick deaths, retry after "
             f"{retry:%Y-%m-%dT%H:%M:%SZ}")
         return True
@@ -356,6 +379,32 @@ class Pass:
     def flush(self):
         for title, body, priority, key in self.notices:
             notify.send(self.cfg, title, body, priority, key)
+
+
+LAUNCH_RESET = "launch-reset.json"
+
+
+def reset_launches(cfg, now=None):
+    """R401: record that the operator stopped the agents or resumed the loop now, so
+    sessions that ended until then count in no launch backoff streak."""
+    stamp = f"{now or datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+    path = os.path.join(cfg.state_dir, LAUNCH_RESET)
+    try:
+        os.makedirs(cfg.state_dir, exist_ok=True)
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            json.dump({"at": stamp}, f)
+        os.replace(path + ".new", path)
+    except OSError as e:
+        log(f"launch backoff reset not recorded: {e}")
+
+
+def launches_reset(cfg):
+    """When reset_launches last ran, or None."""
+    try:
+        with open(os.path.join(cfg.state_dir, LAUNCH_RESET), encoding="utf-8") as f:
+            return parse_time(json.load(f)["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 HEARTBEAT = "dispatch.json"

@@ -15,7 +15,9 @@ The notable changes in each release of 10km. The format follows
   that role's launches for `LAUNCH_BACKOFF` (180) seconds after the newest, doubling
   with each further quick death up to `LAUNCH_BACKOFF_MAX` (1800), logs each held
   pass and notifies the operator (critical) once per streak, instead of relaunching
-  it every pass. The four are 10km settings (`10km config set`); `LAUNCH_FAIL_LIMIT=0`
+  it every pass. After a hold it launches one session of the role at a time until
+  one outlives the window. `10km resume` and `pause --now`/`stop --now` end a
+  streak, so agents the operator stopped are no quick deaths. The four are 10km settings (`10km config set`); `LAUNCH_FAIL_LIMIT=0`
   turns it off (R400, R401).
 - A cache for the Curator's gates, set in `loop.env`: `CURATOR_CACHE`, a directory
   (relative to the loop root unless absolute), and `CURATOR_CACHE_VAR`, the variable

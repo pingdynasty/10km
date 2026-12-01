@@ -125,7 +125,11 @@ MAP = {
         "test_the_hold_doubles_up_to_the_cap",
         "test_a_done_or_long_lived_session_ends_the_streak",
         "test_the_end_of_a_streak_allows_a_new_notice",
-        "test_the_hold_is_per_role_and_can_be_disabled")],
+        "test_the_hold_is_per_role_and_can_be_disabled",
+        "test_rows_started_together_are_ordered_by_insertion",
+        "test_a_new_streak_notifies_again",
+        "test_after_the_hold_one_trial_launch_at_a_time",
+        "test_agents_stopped_by_the_operator_are_no_quick_deaths")],
     # Notes
     "R161": [DEAD_PLANNER, TIME_OUT,
              "tests/test_scripts.py:TestSessionScript."
