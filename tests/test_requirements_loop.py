@@ -25,9 +25,9 @@ class TestStatus(LoopCase):
                                           "assignee_role": "operator"})
             m.update("issue", answered["id"], {"status": "answered", "resolution": "left"})
         text = status.report(self.cfg)
-        # Inactive sessions read "<name>  started <time>  ran <duration>  <status> <ago>"
+        # Inactive sessions read "<name>  started <time>  ran <duration>  <status>"
         # (R361) and the answered count "Answered issues" (operator request, backlog 3e2f9550).
-        self.assertRegex(text, rf"\n  {op}\s+started \S+\s+ran \S+\s+done \S+ ago\n")
+        self.assertRegex(text, rf"\n  {op}\s+started \S+\s+ran \S+\s+done\n")
         self.assertRegex(text, r"\[blocking\] help  -> operator  raised \S+, open for \S+\n")  # R10
         for expected in ("Loop: running, phase plan, cycle 0",
                          "Open escalations: 1", "[blocking] help",
@@ -48,7 +48,7 @@ class TestStatus(LoopCase):
         text = status.report(self.reload(WORKER_TIMEOUT="5400"), now="2026-11-15T18:45:00Z")
         self.assertRegex(text, r"\n  op-run\s+started \S+\s+running for 45m\s")   # no time-out
         self.assertRegex(text, r"\n  c1-w1\s+started \S+\s+running for 45m of 1h30m\s")
-        self.assertRegex(text, r"\n  c1-w2\s+started \S+\s+ran \?\s+done \?\n")   # no end recorded
+        self.assertRegex(text, r"\n  c1-w2\s+started \S+\s+ran \?\s+done\n")   # no end recorded
 
     @testenv.slow
     def test_report_times_are_local_and_elapsed(self):  # R10 R361
@@ -83,7 +83,7 @@ class TestStatus(LoopCase):
         self.assertIn("Cycle 1 (open, planned 19:35, 12m ago):\n  PH1: DEL2 and DEL3\n"
                       "  waiting  msm-fixes", text)
         self.assertRegex(text, rf"\n  {planner}\s+started 19:47\s+running for 10s of 1h\s+pid 20940\n")
-        self.assertRegex(text, rf"\n  {op}\s+started Nov 14 22:00\s+ran 1h5m\s+done 20h42m ago\n")
+        self.assertRegex(text, rf"\n  {op}\s+started Nov 14 22:00\s+ran 1h5m\s+done\n")
         self.assertIn("Audits: 1, last Nov 14 2025 23:05, 365d20h ago", text)
         self.assertRegex(text, r"\nRepository\s+Branch\s+Commit\s+When\s+Message\n")
         self.assertRegex(text, r"\nproject\s+main\s+[0-9a-f]{7,}\s+54m ago\s+"

@@ -71,7 +71,7 @@ class TestText(unittest.TestCase):
         self.assertNotIn("\nCycle ", text)
         self.assertNotIn("Budget:", text)
         self.assertRegex(text, r"\n  c1-w1-aaaa\s+started 19:00\s+running for \? of 1h30m\s+no handle\n")
-        self.assertRegex(text, r"\n  op-alice-bbbb\s+started Nov 14 22:00\s+ran \?\s+done \?\n")
+        self.assertRegex(text, r"\n  op-alice-bbbb\s+started Nov 14 22:00\s+ran \?\s+done\n")
 
     def test_answered_without_an_assigner_role(self):  # R10
         data = load_golden()
