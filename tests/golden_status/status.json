@@ -2,13 +2,11 @@
  "answered": [
   {
    "answered_at": "2026-11-15T18:30:00Z",
-   "assigner_role": "curator",
    "id": "e-done",
    "title": "Which way",
    "type": "escalation"
   }
  ],
- "answered_total": 1,
  "audits": {
   "count": 1,
   "last_at": "2026-11-15T12:00:00Z"
@@ -43,8 +41,7 @@
     "shortname": "docs",
     "status": "waiting"
    }
-  ],
-  "tasks_total": 2
+  ]
  },
  "dispatcher": {
   "interval_secs": 60,
@@ -60,23 +57,20 @@
  },
  "escalations": [
   {
-   "assignee_role": "operator",
-   "created_at": "2026-11-13T18:00:00Z",
+   "created_at": "2026-11-14T18:00:00Z",
    "id": "e-block",
-   "open_secs": 175630,
+   "open_secs": 89230,
    "severity": "blocking",
    "title": "Pick a licence"
   },
   {
-   "assignee_role": "planner",
-   "created_at": "2026-11-15T16:00:00Z",
-   "id": "e-high",
-   "open_secs": 10030,
+   "created_at": "2026-11-13T18:00:00Z",
+   "id": "e-old",
+   "open_secs": 175630,
    "severity": "high",
-   "title": "Which parser?"
+   "title": "Old question"
   }
  ],
- "escalations_total": 2,
  "format": 1,
  "generated_at": "2026-11-15T18:47:10Z",
  "loop": {
@@ -86,6 +80,7 @@
   "reason": null,
   "stopped": false
  },
+ "other_escalations": 1,
  "project": "project",
  "repos": [
   {
@@ -103,7 +98,6 @@
    "subject": "Parser: split on spaces"
   }
  ],
- "repos_total": 2,
  "sessions": {
   "active": [
    {
@@ -127,7 +121,6 @@
     "timeout_secs": null
    }
   ],
-  "active_total": 2,
   "inactive": [
    {
     "cycle": null,
@@ -138,10 +131,8 @@
     "started_at": "2026-11-14T21:00:00Z",
     "status": "done"
    }
-  ],
-  "inactive_total": 1
+  ]
  },
- "truncated": false,
  "version": {
   "commit": "a1b2c3d",
   "tenkm": "0.2.0"

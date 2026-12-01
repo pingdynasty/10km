@@ -567,8 +567,8 @@ READ_SUMMARIES = {
     "status.get": lambda d: (f"status.get: {d['project']}, "
                              + ("stopped" if d["loop"]["stopped"] else "running")
                              + f", phase {d['loop']['phase']}, cycle {d['loop']['cycle']}; "
-                             f"{_n(d['sessions']['active_total'], 'active session')}, "
-                             f"{_n(d['escalations_total'], 'open escalation')}; 10km {d['version']['tenkm']}"
+                             f"{_n(len(d['sessions']['active']), 'active session')}, "
+                             f"{_n(len(d['escalations']), 'open escalation')} to the operator; 10km {d['version']['tenkm']}"
                              f" ({d['version']['commit'] or 'unknown'})"),
 }
 

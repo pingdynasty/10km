@@ -6,6 +6,6 @@ MAP = {
             "tests/test_mcp_read.py:TestPayloadBudget.test_defaults_under_16k_on_every_fixture",
             "tests/test_loopdata.py:TestSessionOutcome.test_terminal_read_defaults_under_16k",
             "tests/test_loopdata.py:TestSessionSearch.test_a_default_page_of_many_sessions_is_under_16k",
-            "tests/test_status_json.py:TestCollect.test_a_large_loop_is_capped_and_under_the_payload_budget"],
+            "tests/test_status_json.py:TestCollect.test_long_non_ascii_text_is_cut_and_under_the_payload_budget"],
 }
 PENDING = set()

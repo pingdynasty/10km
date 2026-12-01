@@ -1022,24 +1022,20 @@ STATUS = _obj({
                    null=True),
     'cycle': _obj({'id': I, 'status': S, 'planned_at': S0, 'headline': S0, 'report': S0,
                    'tasks': _arr(_obj({'id': S, 'shortname': S, 'status': S, 'session': S0},
-                                      ('id', 'shortname', 'status', 'session'))), 'tasks_total': I},
-                  ('id', 'status', 'planned_at', 'headline', 'report', 'tasks', 'tasks_total'), null=True),
-    'sessions': _obj({'active': _arr(_STATUS_ACTIVE), 'inactive': _arr(_STATUS_INACTIVE),
-                      'active_total': I, 'inactive_total': I},
-                     ('active', 'inactive', 'active_total', 'inactive_total')),
-    'escalations': _arr(_obj({'id': S, 'severity': S, 'title': S, 'assignee_role': S0, 'created_at': S0,
-                              'open_secs': I0},
-                             ('id', 'severity', 'title', 'assignee_role', 'created_at', 'open_secs'))),
-    'escalations_total': I, 'backlog_open': I,
-    'answered': _arr(_obj({'id': S, 'type': S, 'title': S, 'assigner_role': S0, 'answered_at': S0},
-                          ('id', 'type', 'title', 'assigner_role', 'answered_at'))),
-    'answered_total': I, 'audits': _obj({'count': I, 'last_at': S0}, ('count', 'last_at')),
+                                      ('id', 'shortname', 'status', 'session')))},
+                  ('id', 'status', 'planned_at', 'headline', 'report', 'tasks'), null=True),
+    'sessions': _obj({'active': _arr(_STATUS_ACTIVE), 'inactive': _arr(_STATUS_INACTIVE)},
+                     ('active', 'inactive')),
+    'escalations': _arr(_obj({'id': S, 'severity': S, 'title': S, 'created_at': S0, 'open_secs': I0},
+                             ('id', 'severity', 'title', 'created_at', 'open_secs'))),
+    'other_escalations': I, 'backlog_open': I,
+    'answered': _arr(_obj({'id': S, 'type': S, 'title': S, 'answered_at': S0},
+                          ('id', 'type', 'title', 'answered_at'))),
+    'audits': _obj({'count': I, 'last_at': S0}, ('count', 'last_at')),
     'repos': _arr(_obj({'name': S, 'branch': S, 'commit': S0, 'committed_at': S0, 'subject': S0},
                        ('name', 'branch', 'commit', 'committed_at', 'subject'))),
-    'repos_total': I, 'truncated': B,
 }, ('format', 'project', 'generated_at', 'version', 'loop', 'dispatcher', 'budget', 'cycle', 'sessions',
-    'escalations', 'escalations_total', 'backlog_open', 'answered', 'answered_total', 'audits', 'repos',
-    'repos_total', 'truncated'))
+    'escalations', 'other_escalations', 'backlog_open', 'answered', 'audits', 'repos'))
 
 OUT = {
     'loop.live': _obj({
@@ -1222,9 +1218,10 @@ DESCRIPTIONS = {
     'status.report': 'The output of `10km status` for this loop: {code, stdout, stderr, secs}; '
                      'times out after 120 s.',
     'status.get': 'The status report of `10km status` as data (`10km status --json`): format, project, '
-                  'generated_at, version (10km\'s version and the loop\'s code revision), loop, dispatcher, '
-                  'budget, cycle and its tasks, sessions (active and waiting), open escalations, backlog_open, '
-                  'answered issues, audits and repos. Times are ISO 8601 UTC, durations seconds. '
+                  'generated_at, version (10km\'s version and main commit), loop, dispatcher, '
+                  'budget, cycle and its tasks, sessions (active and waiting), the open escalations to the '
+                  'operator (other_escalations: how many to other roles), backlog_open, the answered issues '
+                  'the operator raised, audits and repos. Times are ISO 8601 UTC, durations seconds. '
                   'Times out after 120 s.',
 }
 

@@ -61,6 +61,7 @@ class TestText(unittest.TestCase):
         data = load_golden()
         self.assertEqual(schemacheck.validate(loopdata.OUT["status.get"], data), [])
         self.assertEqual(set(data), set(loopdata.OUT["status.get"]["required"]))
+        self.assertLess(len(status.text(data, CET).splitlines()), 60)   # about a page
 
     def test_unknown_durations_and_no_cycle(self):  # R361
         data = load_golden()
@@ -73,11 +74,6 @@ class TestText(unittest.TestCase):
         self.assertRegex(text, r"\n  c1-w1-aaaa\s+started 19:00\s+running for \? of 1h30m\s+no handle\n")
         self.assertRegex(text, r"\n  op-alice-bbbb\s+started Nov 14 22:00\s+ran \?\s+done\n")
 
-    def test_answered_without_an_assigner_role(self):  # R10
-        data = load_golden()
-        data["answered"][0]["assigner_role"] = None
-        self.assertIn("[escalation] Which way  -> ?  answered", status.text(data, CET))
-
     def test_invalid_budget(self):  # R378
         data = load_golden()
         data["budget"] = {"valid": False, "error": "BUDGET_TOTAL 'lots' is not a number above 0",
@@ -88,27 +84,13 @@ class TestText(unittest.TestCase):
                       "not checked\n", status.text(data, CET))
 
 
-class TestBounds(unittest.TestCase):
-    def test_lists_capped_and_text_cut(self):  # R394
-        data = load_golden()
-        many = 3 * status.LIST_CAP
-        data["repos"] = [dict(data["repos"][0], name=f"r{n}", subject="s" * 500) for n in range(many)]
-        data["escalations"] = [dict(data["escalations"][0], id=f"e{n}", title="t" * 500)
-                               for n in range(many)]
-        data["cycle"]["report"] = "r" * 5000
-        for key in [k for k in data if k.endswith("_total")] + ["truncated"]:
-            del data[key]
-        status._bound(data)
-        self.assertTrue(data["truncated"])
-        self.assertEqual((len(data["repos"]), data["repos_total"]), (status.LIST_CAP, many))
-        self.assertEqual(data["escalations_total"], many)
-        self.assertEqual(data["escalations"][0]["title"], "t" * (status.TEXT_CAP - 3) + "...")
-        self.assertEqual(len(data["cycle"]["report"]), status.REPORT_CAP)
-        self.assertTrue(data["cycle"]["report"].endswith(status.CUT))
-        text = status.text(data, CET)
-        self.assertIn("\nOpen escalations: 30\n", text)
-        self.assertEqual(text.count(f"... and {many - status.LIST_CAP} more"), 2)  # escalations, repos
-        self.assertFalse(load_golden()["truncated"])
+class TestCut(unittest.TestCase):
+    def test_free_text_is_cut_with_dots(self):  # R394
+        limit = status.LIMITS["title"]
+        self.assertEqual(status._cut("t" * limit, "title"), "t" * limit)
+        self.assertEqual(status._cut("t" * (limit + 1), "title"), "t" * (limit - 3) + "...")
+        self.assertIsNone(status._cut(None, "title"))
+        self.assertEqual(len(status._cut("\U0001F600" * 500, "report")), status.LIMITS["report"])
 
 
 class TestCollect(LoopCase):
@@ -135,17 +117,22 @@ class TestCollect(LoopCase):
                          "2026-11-14T22:05:00Z")):
                 db.execute("INSERT INTO sessions (name, role, cycle, status, handle, started_at, "
                            "ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)", row)
-            for row in (("e-high", "escalation", "Which parser?", "planner", "high", "open",
-                         "2026-11-15T16:00:00Z", None),
-                        ("e-block", "escalation", "Pick a licence", "operator", "blocking", "open",
-                         "2026-11-13T18:00:00Z", None),
-                        ("b-1", "backlog", "Faster tests", "planner", "low", "open",
+            # (id, type, title, assigner_role, assignee_role, severity, status, created, answered)
+            for row in (("e-high", "escalation", "Which parser?", "curator", "planner", "high", "open",
+                         "2026-11-15T16:00:00Z", None),                  # another role's: a count
+                        ("e-block", "escalation", "Pick a licence", "curator", "operator", "blocking",
+                         "open", "2026-11-14T18:00:00Z", None),
+                        ("e-old", "escalation", "Old question", "auditor", "operator", "high", "open",
+                         "2026-11-13T18:00:00Z", None),                  # older, after blocking
+                        ("b-1", "backlog", "Faster tests", "operator", "planner", "low", "open",
                          "2026-11-15T10:00:00Z", None),
-                        ("e-done", "escalation", "Which way", "operator", "low", "answered",
-                         "2026-11-15T17:00:00Z", "2026-11-15T18:30:00Z")):
+                        ("e-done", "escalation", "Which way", "operator", "planner", "low", "answered",
+                         "2026-11-15T17:00:00Z", "2026-11-15T18:30:00Z"),   # the operator's: listed
+                        ("e-theirs", "escalation", "Theirs", "curator", "planner", "low", "answered",
+                         "2026-11-15T17:00:00Z", "2026-11-15T18:31:00Z")):  # not the operator's
                 db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, "
                            "severity, status, created_at, answered_at) VALUES "
-                           "(?, ?, ?, 'curator', ?, ?, ?, ?, ?)", row)
+                           "(?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
             db.execute("INSERT INTO audits (period, summary, created_at) VALUES "
                        "('{}', 's', '2026-11-15T12:00:00Z')")
         with open(os.path.join(self.cfg.state_dir, "dispatch.json"), "w") as f:
@@ -225,33 +212,37 @@ class TestCollect(LoopCase):
         self.assertIn("OVERDUE (DISPATCH_INTERVAL 90.5s)",
                       status.report(cfg, now="2026-11-15T18:51:03Z"))
 
-    def test_a_large_loop_is_capped_and_under_the_payload_budget(self):  # R394 M57 M114
+    def test_long_non_ascii_text_is_cut_and_under_the_payload_budget(self):  # R394 M57 M114
+        """Escalations to the operator with long titles of accents and emoji (6 and 12
+        bytes each in escaped JSON), and every other free text long: all cut, and
+        status.get through `10km mcp` stays under 16 KB."""
         self.build()
-        many, long = 4 * status.LIST_CAP, "x" * 2000
+        wide = "x\u00e9\U0001F600" * 700
         with self.m() as m:
             db = m.db
-            db.execute("UPDATE cycles SET headline = ?, report = ?", (long, long))
-            db.execute("UPDATE loop SET reason = ?", (long,))
-            for n in range(many):
-                db.execute("INSERT INTO tasks (id, seq, cycle, shortname, instructions, branch, status, "
-                           "created_at) VALUES (?, ?, 1, ?, 'x', 'b', 'waiting', '2026-11-15T18:35:00Z')",
-                           (f"1-{n + 10}-big", n + 10, f"task-{n}-" + long))
-                for status_, ended in (("active", None), ("done", "2026-11-15T18:30:00Z")):
-                    db.execute("INSERT INTO sessions (name, role, cycle, status, handle, started_at, "
-                               "ended_at) VALUES (?, 'worker', 1, ?, ?, '2026-11-15T18:00:00Z', ?)",
-                               (f"cycle1-worker{n}-{status_}-{'k' * 40}", status_,
-                                f"process:999999999:{'h' * 40}", ended))
-                for kind, st in (("escalation", "open"), ("escalation", "answered")):
+            db.execute("UPDATE cycles SET headline = ?, report = ?", (wide, wide))
+            db.execute("UPDATE loop SET reason = ?", (wide,))
+            db.execute("UPDATE tasks SET shortname = ?", (wide,))
+            for n in range(8):
+                for st, assigner, assignee in (("open", "curator", "operator"),
+                                               ("answered", "operator", "planner")):
                     db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, severity, "
-                               "status, created_at, answered_at) VALUES (?, ?, ?, 'curator', 'operator', "
-                               "'high', ?, '2026-11-15T16:00:00Z', '2026-11-15T17:00:00Z')",
-                               (f"{st}-{n}-{'i' * 20}", kind, f"{st} {n} " + long, st))
+                               "status, created_at, answered_at) VALUES (?, 'escalation', ?, ?, ?, 'high', ?, "
+                               "'2026-11-15T16:00:00Z', '2026-11-15T17:00:00Z')",
+                               (f"{st}-{n}", f"{n} {wide}", assigner, assignee, st))
+        env = dict(os.environ, GIT_COMMITTER_DATE="2026-11-15T18:54:10+01:00",
+                   GIT_AUTHOR_DATE="2026-11-15T18:54:10+01:00")
+        subprocess.run(["git", "-C", self.cfg.repo_path("project"), "commit", "-q",
+                        "--allow-empty", "-m", wide], env=env, check=True)
         data = status.collect(self.cfg, now=NOW)
-        self.assertTrue(data["truncated"])
-        self.assertEqual((data["sessions"]["active_total"], len(data["sessions"]["active"])),
-                         (many + 2, status.LIST_CAP))
-        self.assertEqual((data["cycle"]["tasks_total"], data["escalations_total"], data["answered_total"]),
-                         (many + 2, many + 2, many + 1))
+        self.assertEqual((len(data["escalations"]), len(data["answered"])), (10, 9))   # no list caps
+        for text, field in ((data["escalations"][2]["title"], "title"), (data["answered"][-1]["title"], "title"),
+                            (data["cycle"]["headline"], "headline"), (data["cycle"]["report"], "report"),
+                            (data["loop"]["reason"], "reason"), (data["cycle"]["tasks"][0]["shortname"], "shortname"),
+                            (data["repos"][1]["subject"], "subject")):
+            with self.subTest(field=field):
+                self.assertEqual(len(text), status.LIMITS[field])
+                self.assertTrue(text.endswith("..."))
         env = dict(os.environ, LOOP_ROOT=self.root)
         p = subprocess.Popen([os.path.join(testenv.BIN, "10km"), "mcp", "--read-only"], env=env,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -260,22 +251,24 @@ class TestCollect(LoopCase):
         client = Client(p.stdin, p.stdout)
         self.addCleanup(client.close)
         rid = client.request("tools/call", {"name": "status.get", "arguments": {}})
-        message = client.reply(rid)
-        result = message["result"]
+        result = client.reply(rid)["result"]
         self.assertFalse(result["isError"], result["content"])
-        self.assertTrue(result["structuredContent"]["truncated"])
         size = len(json.dumps(result, separators=(",", ":")).encode())
         self.assertLess(size, 16 * 1024, size)
 
-    def test_answered_newest_first(self):  # R394: a capped list keeps the newest
+    def test_operator_escalations_and_answers(self):  # R394
+        """Escalations to the operator, blocking first then oldest; the answered issues
+        the operator raised, newest first; the rest as a count, or not at all."""
         self.build()
         with self.m() as m:
             m.db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, severity, "
-                         "status, created_at, answered_at) VALUES ('e-new', 'escalation', 'Later', "
-                         "'curator', 'operator', 'low', 'answered', '2026-11-15T17:00:00Z', "
+                         "status, created_at, answered_at) VALUES ('e-new', 'backlog', 'Later', "
+                         "'operator', 'planner', 'low', 'answered', '2026-11-15T17:00:00Z', "
                          "'2026-11-15T18:40:00Z')")
-        ids = [i["id"] for i in status.collect(self.cfg, now=NOW)["answered"]]
-        self.assertEqual(ids, ["e-new", "e-done"])
+        data = status.collect(self.cfg, now=NOW)
+        self.assertEqual([i["id"] for i in data["escalations"]], ["e-block", "e-old"])
+        self.assertEqual(data["other_escalations"], 1)
+        self.assertEqual([i["id"] for i in data["answered"]], ["e-new", "e-done"])
 
     def test_reading_never_masks_the_error_that_ended_it(self):  # R394
         self.build()

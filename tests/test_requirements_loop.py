@@ -26,13 +26,14 @@ class TestStatus(LoopCase):
             m.update("issue", answered["id"], {"status": "answered", "resolution": "left"})
         text = status.report(self.cfg)
         # Inactive sessions read "<name>  started <time>  ran <duration>  <status>"
-        # (R361) and the answered count "Answered issues" (operator request, backlog 3e2f9550).
+        # (R361); the operator's escalations and answered issues are listed (R394).
         self.assertRegex(text, rf"\n  {op}\s+started \S+\s+ran \S+\s+done\n")
-        self.assertRegex(text, r"\[blocking\] help  -> operator  raised \S+, open for \S+\n")  # R10
+        self.assertRegex(text, r"\[blocking\] help  raised \S+, open for \S+\n")  # R10
         for expected in ("Loop: running, phase plan, cycle 0",
-                         "Open escalations: 1", "[blocking] help",
-                         "Answered issues: 1",
-                         "[escalation] which way  -> operator", "\nproject "):
+                         "Open escalations to the operator: 1", "[blocking] help",
+                         "Open escalations to other roles: 0",
+                         "Answered, for the operator to resolve: 1",
+                         "[escalation] which way  answered ", "\nproject "):
             self.assertIn(expected, text)
         self.assertNotIn("empty cycles in a row", text)
 

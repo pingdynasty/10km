@@ -220,10 +220,11 @@ Waiting to be curated or closed: 3
   cycle1-worker1-uru425rs  started 19:36  ran 8m   done
   cycle1-worker2-bhuva5n5  started 19:36  ran 10m  done
 
-Open escalations: 1
-  [high] Which parser?  -> planner  raised 19:35, open for 12m
+Open escalations to the operator: 1
+  [blocking] Pick a licence  raised 19:35, open for 12m
+Open escalations to other roles: 2
 Open backlog items: 0
-Answered issues: 0
+Answered, for the operator to resolve: 0
 Audits: 0
 
 Repository  Branch  Commit   When     Message
@@ -233,7 +234,7 @@ loop        main    47b55b0  0s ago   Kickoff: goals, plan and settings
 10km 0.2.0 (e6075ca)
 ```
 
-Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that `central/loop`'s branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`; code on a branch `main` hasn't merged shows only the commit where it left `main`, so unmerged changes aren't visible in it. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one), or when the checkout has no `main` (local or a remote's).
+Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. It lists the open escalations to you, blocking first then oldest, and counts those to other roles; it lists the issues you raised that are answered (newest first), for you to act on and resolve (`"status": "resolved"`), and counts open backlog items. `msm issue list` has the rest. Free text is cut with `...` to keep the report about a page: stop reasons and cycle headlines at 120 characters, cycle reports at 300, task names at 40, issue titles at 80, commit subjects at 72. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that `central/loop`'s branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`; code on a branch `main` hasn't merged shows only the commit where it left `main`, so unmerged changes aren't visible in it. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one), or when the checkout has no `main` (local or a remote's).
 
 Agents raise escalations as issues for the Planner, Curator, Auditor or you. The loop notifies you only of blocking escalations and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
 
@@ -241,7 +242,7 @@ Agents raise escalations as issues for the Planner, Curator, Auditor or you. The
 
 `10km status --json` prints the same report as one JSON object, for programs such as mtv; over MCP it is the read tool `status.get`. Times are ISO 8601 in UTC, to the second (`"2026-11-15T18:47:10Z"`), or null when unknown; durations are whole seconds. Nothing is formatted for reading except `budget.error` and what agents and git wrote (titles, headlines, reports, commit subjects); how long ago something happened is `generated_at` minus its time. Fields are added over time; `format` changes only when one is renamed, removed or changes meaning. It is compact, one line, unless stdout is a terminal, where it is indented.
 
-The report is bounded, so it stays small (`status.get` keeps under MCP's 16 KB payload budget): each list (a cycle's tasks, active and waiting sessions, escalations, answered issues, repos) keeps its first 10 items, with its full count beside it (`tasks_total`, `active_total`, `inactive_total`, `escalations_total`, `answered_total`, `repos_total`), and text agents wrote is cut to 100 characters (a stop reason and a cycle's headline to 200, its report to 400), ending in `...`. `truncated` is true when anything was left out; `msm` lists everything. Answered issues are the newest first. The text report has the same bounds, with a line `... and N more` under a list that was cut. Without a database, `10km status` (with or without `--json`) prints nothing on stdout and exits non-zero, saying so on stderr.
+The JSON has the same content and cuts as the text report. Without a database, `10km status` prints nothing on stdout and exits non-zero, saying so on stderr.
 
 ```
 {
@@ -263,8 +264,7 @@ The report is bounded, so it stays small (`status.get` keeps under MCP's 16 KB p
   "id": 1, "status": "open", "planned_at": "2026-11-15T18:35:00Z",
   "headline": "PH1: ...", "report": null,
   "tasks": [{"id": "1-1-...", "shortname": "msm-fixes", "status": "done",
-             "session": "cycle1-worker1-uru425rs"}],
-  "tasks_total": 2},                  every task; the list keeps the first 10
+             "session": "cycle1-worker1-uru425rs"}]},
  "sessions": {
   "active": [{"name": "cycle1-curator-y7hgc9yb", "role": "curator", "cycle": 1,
               "started_at": "2026-11-15T18:46:45Z", "running_secs": 25,
@@ -272,22 +272,18 @@ The report is bounded, so it stays small (`status.get` keeps under MCP's 16 KB p
               "handle": "process:20940:...", "pid": 20940}],   pid: a process launcher's
   "inactive": [{"name": "cycle1-planner-48y3tkot", "role": "planner", "cycle": 1,
                 "status": "done", "started_at": "2026-11-15T18:33:00Z",
-                "ended_at": "2026-11-15T18:37:00Z", "ran_secs": 240}],   waiting to be curated or closed
-  "active_total": 1, "inactive_total": 3},
- "escalations": [{"id": "...", "severity": "high", "title": "Which parser?",   open ones, blocking first
-                  "assignee_role": "planner", "created_at": "2026-11-15T18:35:00Z",
-                  "open_secs": 730}],
- "escalations_total": 1,
- "backlog_open": 0,                 open backlog items
- "answered": [{"id": "...", "type": "escalation", "title": "...", "assigner_role": "curator",
-               "answered_at": "..."}],   answered, waiting for their assigner to resolve them
- "answered_total": 1,
+                "ended_at": "2026-11-15T18:37:00Z", "ran_secs": 240}]},   waiting to be curated or closed
+ "escalations": [{"id": "...", "severity": "blocking",   open, to the operator:
+                  "title": "Pick a licence",             blocking first, then oldest
+                  "created_at": "2026-11-15T18:35:00Z", "open_secs": 730}],
+ "other_escalations": 2,            open, to other roles: how many
+ "backlog_open": 0,                 open backlog items: how many
+ "answered": [{"id": "...", "type": "escalation", "title": "...",   raised by the operator,
+               "answered_at": "..."}],                              answered: newest first
  "audits": {"count": 0, "last_at": null},
  "repos": [{"name": "loop", "branch": "main", "commit": "47b55b0",   each repo's main branch;
             "committed_at": "2026-11-15T18:47:10Z",                 commit, committed_at and
-            "subject": "Kickoff: goals, plan and settings"}],       subject null: no commits
- "repos_total": 2,
- "truncated": false                 true: a list or a text was cut
+            "subject": "Kickoff: goals, plan and settings"}]        subject null: no commits
 }
 ```
 
