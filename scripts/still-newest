@@ -12,17 +12,18 @@
 tag=${1:?usage: scripts/still-newest <tag>}
 out=${GITHUB_OUTPUT:-/dev/stdout}
 here=$(cd "$(dirname "$0")" && pwd -P)
-top=$(git rev-parse --show-toplevel) || exit 1
-copy=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/still-newest.XXXXXX") || exit 1
-trap 'rm -rf "$copy"' EXIT
 fail() {
     echo "::warning::still-newest: $1; not tagging latest"
     echo latest=false >> "$out"
     exit 0
 }
+top=$(git rev-parse --show-toplevel) || fail "not in a git checkout"
+copy=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/still-newest.XXXXXX") || fail "no temporary directory"
+trap 'rm -rf "$copy"' EXIT
 cp -R "$top/.git" "$copy/git" || fail "can't copy .git"
 if [ -n "$GITHUB_TOKEN" ]; then
     auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
+    [ -n "$GITHUB_ACTIONS" ] && echo "::add-mask::$auth"  # hidden in the log, should anything print it
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
         GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
         git --git-dir="$copy/git" fetch -q --tags origin "+refs/heads/main:refs/remotes/origin/main" \

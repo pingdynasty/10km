@@ -220,7 +220,7 @@ class TestReleaseCheck(unittest.TestCase):
         self.assertRegex(text, rf"(?m)^## \[(Unreleased\] \({__version__}\)|{__version__}\])")
 
 
-CREDENTIALS = 'grep -qiE "extraheader|credential\\.|ghs_|ghp_|://[^/]*@"'
+CREDENTIALS = 'grep -qiE "extraheader|credential\\.|gh[pousr]_|github_pat_|://[^/]*@"'
 WORKFLOW = os.path.join(testenv.CODE, ".github", "workflows", "image.yml")
 
 

@@ -69,8 +69,8 @@ jobs:
       - name: No git credentials in the build context
         # .git ships in the image (and in the arm64 build the push makes)
         run: |
-          if git config --local --includes --list --show-origin \
-              | grep -qiE "extraheader|credential\.|ghs_|ghp_|://[^/]*@"; then
+          cfg=$(git config --local --includes --list --show-origin) || exit 1
+          if printf '%s\n' "$cfg" | grep -qiE "extraheader|credential\.|gh[pousr]_|github_pat_|://[^/]*@"; then
             echo "the build context's .git has git credentials" >&2; exit 1
           fi
       - uses: docker/setup-qemu-action@v3
@@ -95,8 +95,8 @@ jobs:
             set -e
             /opt/10km/tests/smoke.sh
             cd /opt/10km && python3 -m unittest tests/test_scenarios.py
-            if git -C /opt/10km config --includes --list --show-origin \
-                | grep -qiE "extraheader|credential\.|ghs_|ghp_|://[^/]*@"; then
+            cfg=$(git -C /opt/10km config --includes --list --show-origin) || exit 1
+            if printf "%s\n" "$cfg" | grep -qiE "extraheader|credential\.|gh[pousr]_|github_pat_|://[^/]*@"; then
               echo "smoke: /opt/10km has git credentials in its config" >&2; exit 1
             fi
             if [ "$VERSION_CHECK" = yes ]; then
@@ -179,8 +179,8 @@ jobs:
         # .git ships in the image (and in the arm64 build the push makes)
         if: steps.release.outputs.tag != ''
         run: |
-          if git config --local --includes --list --show-origin \
-              | grep -qiE "extraheader|credential\.|ghs_|ghp_|://[^/]*@"; then
+          cfg=$(git config --local --includes --list --show-origin) || exit 1
+          if printf '%s\n' "$cfg" | grep -qiE "extraheader|credential\.|gh[pousr]_|github_pat_|://[^/]*@"; then
             echo "the build context's .git has git credentials" >&2; exit 1
           fi
       - uses: docker/setup-qemu-action@v3
@@ -208,8 +208,8 @@ jobs:
             set -e
             /opt/10km/tests/smoke.sh
             cd /opt/10km && python3 -m unittest tests/test_scenarios.py
-            if git -C /opt/10km config --includes --list --show-origin \
-                | grep -qiE "extraheader|credential\.|ghs_|ghp_|://[^/]*@"; then
+            cfg=$(git -C /opt/10km config --includes --list --show-origin) || exit 1
+            if printf "%s\n" "$cfg" | grep -qiE "extraheader|credential\.|gh[pousr]_|github_pat_|://[^/]*@"; then
               echo "smoke: /opt/10km has git credentials in its config" >&2; exit 1
             fi
             if [ "$VERSION_CHECK" = yes ]; then
