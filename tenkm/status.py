@@ -148,7 +148,8 @@ def collect(cfg, now=None):
         answered = m.list("issue", '{"status": "answered"}')
         audits = m.list("audit")
     escalations = [i for i in issues if i["type"] == "escalation"]
-    mine = sorted((i for i in escalations if i.get("assignee_role") == "operator"),
+    mine = sorted((i for i in escalations  # no assignee: nobody else will answer it
+                   if (i.get("assignee_role") or "operator") == "operator"),
                   key=lambda i: (i["severity"] != "blocking", i["created_at"]))
     return {
         "format": FORMAT,

@@ -35,7 +35,7 @@ MAX_SPANS = 3000              # largest sessions.timeline limit (mtv 0.1's fixed
 MAX_TAIL = 2_000_000          # largest sessions.log tail_bytes (mtv 0.1's fixed tail)
 HOUR_DEFAULT = 7 * 86400      # M53: metrics.buckets by=hour defaults to the last 7 days
 STATUS_TIMEOUT = 120          # M56: status.report's time-out, as writes'
-STATUS_JSON_CAP = 4 * 1024 * 1024  # M114: status.get's stdout; the report itself is capped (R394)
+STATUS_JSON_CAP = 4 * 1024 * 1024  # M114: status.get's stdout, far above any report (R394)
 REPO_CACHE_SECS = 30
 GIT_TIMEOUT = 30              # sessions.worktrees' and sessions.get's git calls, each
 MAX_COMMITS = 1000            # largest sessions.worktrees max_commits
