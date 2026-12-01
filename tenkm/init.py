@@ -106,7 +106,7 @@ def recorded_db(cfg):
 def has_run_message(cfg):
     recorded = recorded_db(cfg)
     where = (f"; its database was created at {recorded}"
-             if recorded and os.path.abspath(recorded) != os.path.abspath(cfg.db) else "")
+             if recorded and os.path.realpath(recorded) != os.path.realpath(cfg.db) else "")
     return f"No database at {cfg.db}, but this loop has run before{where}: check MSM_DB"
 
 
@@ -114,7 +114,6 @@ def record_db(cfg):
     """Record the database's path in the state dir, so a loop that was initialised
     (by `10km create` or kickoff) but never started is known to have a database even
     when MSM_DB is forgotten (R342)."""
-    os.makedirs(cfg.state_dir, exist_ok=True)
     path, want = os.path.join(cfg.state_dir, DB_MARKER), os.path.abspath(cfg.db) + "\n"
     try:
         with open(path, encoding="utf-8") as f:
@@ -123,9 +122,18 @@ def record_db(cfg):
     except OSError:
         pass
     tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(want)
-    os.replace(tmp, path)
+    try:
+        os.makedirs(cfg.state_dir, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(want)
+        os.replace(tmp, path)
+    except OSError as e:  # EACCES, ENOSPC...: an error to report, not a traceback
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise msm.MSMError(msm.EPERM, f"can't record the database's path in {path}: "
+                                      f"{e.strerror or e}") from None
 
 
 def run(cfg):

@@ -43,7 +43,7 @@ MAP = {
              LC + "test_start_starts_a_loop_that_never_started",
              "tests/test_loop.py:TestOwnPython.test_start_in_a_session_is_refused"],
     "R342": [LC + "test_start_initialises_a_loop_that_never_ran",
-             LC + "test_a_forgotten_msm_db_is_refused_on_a_loop_never_started",
+             LC + "test_a_forgotten_msm_db_is_refused_on_a_loop_never_started", LC + "test_the_database_record",
              LC + "test_start_refuses_a_missing_database_of_a_loop_that_ran",
              "tests/test_loop.py:TestDoctorFix."
              "test_never_creates_the_database_of_a_loop_that_has_run"],

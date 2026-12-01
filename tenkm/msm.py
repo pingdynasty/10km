@@ -737,11 +737,15 @@ def reading(path=None):
     try:
         db.execute("PRAGMA query_only = ON")
         db.execute("BEGIN DEFERRED")
-        check_version(db)
         try:
+            check_version(db)
             yield MSM(db, os.environ.get("LOOP_SESSION"))
         finally:
-            db.execute("ROLLBACK")
+            if db.in_transaction:  # never mask the error that ended it
+                try:
+                    db.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
     finally:
         db.close()
 

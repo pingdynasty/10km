@@ -195,7 +195,9 @@ def collect(cfg, now=None):
         "backlog_open": sum(1 for i in issues if i["type"] == "backlog"),
         "answered": [{"id": i["id"], "type": i["type"], "title": i["title"],
                       "assigner_role": i.get("assigner_role") or None,
-                      "answered_at": timefmt.iso(i.get("answered_at"))} for i in answered],
+                      "answered_at": timefmt.iso(i.get("answered_at"))}
+                     for i in sorted(answered, key=lambda i: i.get("answered_at") or "",
+                                     reverse=True)],  # the newest first: those kept
         "audits": {"count": len(audits),
                    "last_at": timefmt.iso(audits[-1]["created_at"]) if audits else None},
         "repos": _repos(cfg),

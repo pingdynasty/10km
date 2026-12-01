@@ -303,6 +303,32 @@ class TestLoopControl(ScriptCase):
         self.assertIn(f"its database was created at {os.path.abspath(self.loop.db)}", p.stderr)
         self.assertIsNone(self.runner())
 
+    def test_the_database_record(self):  # R342
+        """init records the database; a failure to write the record is an error, with no
+        temporary file left; a path through a symlink is the same database."""
+        from tenkm import config, init, msm
+        from unittest import mock
+        env = dict(LOOP_ROOT=self.loop.root, MSM_DB=self.loop.db)
+        with mock.patch.dict(os.environ, env):
+            cfg = config.load(self.loop.root)
+            marker = os.path.join(cfg.state_dir, init.DB_MARKER)
+            os.remove(marker)
+            with mock.patch.object(init.os, "replace", side_effect=OSError(28, "No space left on device")):
+                with self.assertRaises(msm.MSMError) as cm:
+                    init.run(cfg)
+            self.assertIn(f"can't record the database's path in {marker}: No space left", cm.exception.message)
+            self.assertEqual([n for n in os.listdir(cfg.state_dir) if n.endswith(".tmp")], [])
+            self.assertFalse(os.path.exists(marker))
+            init.run(cfg)
+            self.assertEqual(init.recorded_db(cfg), os.path.abspath(self.loop.db))
+            link = os.path.join(self.tmp, "state-link")
+            os.symlink(os.path.dirname(self.loop.db), link)
+            os.remove(self.loop.db)
+            with mock.patch.dict(os.environ, MSM_DB=os.path.join(link, "loop.db")):
+                message = init.has_run_message(config.load(self.loop.root))
+            self.assertNotIn("its database was created at", message)
+            self.assertIn("check MSM_DB", message)
+
     def test_start_refuses_a_missing_database_of_a_loop_that_ran(self):  # R342
         self.dispatch()  # a heartbeat
         os.remove(self.loop.db)

@@ -267,6 +267,26 @@ class TestCollect(LoopCase):
         size = len(json.dumps(result, separators=(",", ":")).encode())
         self.assertLess(size, 16 * 1024, size)
 
+    def test_answered_newest_first(self):  # R394: a capped list keeps the newest
+        self.build()
+        with self.m() as m:
+            m.db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, severity, "
+                         "status, created_at, answered_at) VALUES ('e-new', 'escalation', 'Later', "
+                         "'curator', 'operator', 'low', 'answered', '2026-11-15T17:00:00Z', "
+                         "'2026-11-15T18:40:00Z')")
+        ids = [i["id"] for i in status.collect(self.cfg, now=NOW)["answered"]]
+        self.assertEqual(ids, ["e-new", "e-done"])
+
+    def test_reading_never_masks_the_error_that_ended_it(self):  # R394
+        self.build()
+        with self.assertRaises(KeyError):
+            with msm.reading(self.cfg.db) as m:
+                m.db.execute("ROLLBACK")   # the transaction is gone: no second ROLLBACK
+                raise KeyError("the real error")
+        with self.assertRaises(ValueError):
+            with msm.reading(self.cfg.db):
+                raise ValueError("the real error")
+
     def test_without_a_database(self):  # R399
         os.remove(self.cfg.db)
         env = dict(os.environ, LOOP_ROOT=self.root)
