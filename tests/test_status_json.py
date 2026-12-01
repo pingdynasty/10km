@@ -212,7 +212,7 @@ class TestCollect(LoopCase):
         self.assertIn("OVERDUE (DISPATCH_INTERVAL 90.5s)",
                       status.report(cfg, now="2026-11-15T18:51:03Z"))
 
-    def test_long_non_ascii_text_is_cut_and_under_the_payload_budget(self):  # R394 M57 M114
+    def test_long_non_ascii_text_is_cut_and_its_size_reasonable(self):  # R394 M57 M114
         """A busy loop: many tasks, sessions, repos and operator escalations, with long
         titles of accents and emoji (6 and 12 bytes each in escaped JSON), and every
         other free text long: all cut; status.get through `10km mcp`, against the 16 KB
@@ -278,7 +278,7 @@ class TestCollect(LoopCase):
         self.assertLess(size, 4 * 16 * 1024, size)
 
     def test_operator_escalations_and_answers(self):  # R394
-        """The four open escalations to the operator (or to nobody) of highest severity,
+        """The four open escalations to the operator of highest severity,
         the most recent first, and the rest counted by severity; the same for the
         answered issues the operator raised, by their answer; other roles' escalations
         as a count, their answered issues not at all."""
@@ -297,16 +297,17 @@ class TestCollect(LoopCase):
                 m.db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, severity, "
                              "status, created_at, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
         data = status.collect(self.cfg, now=NOW)
-        # Open to the operator: e-block (Nov 14), e-old (high, Nov 13), e-0..e-4, e-nobody.
+        # Open to the operator: e-block (Nov 14), e-old (high, Nov 13), e-0..e-4; e-nobody,
+        # with no assignee, is counted with other roles' (as R313 counts only the operator's).
         self.assertEqual([i["id"] for i in data["escalations"]], ["e-0", "e-block", "e-4", "e-2"])   # blocking, most recent first
-        self.assertEqual(data["escalations_more"], {"blocking": 0, "high": 2, "low": 2})
-        self.assertEqual(data["other_escalations"], 1)
+        self.assertEqual(data["escalations_more"], {"blocking": 0, "high": 2, "low": 1})
+        self.assertEqual(data["other_escalations"], 2)
         # Answered, raised by the operator: e-done (low, 18:30), e-new (low, 18:40), a-0..a-4.
         self.assertEqual([i["id"] for i in data["answered"]], ["a-0", "a-4", "a-2", "a-1"])
         self.assertEqual(data["answered_more"], {"blocking": 0, "high": 0, "low": 3})
         text = status.text(data, CET)
-        self.assertIn("\nOpen escalations to the operator: 8\n", text)
-        self.assertIn("\n  and 4 more: 2 high, 2 low\n", text)
+        self.assertIn("\nOpen escalations to the operator: 7\n", text)
+        self.assertIn("\n  and 3 more: 2 high, 1 low\n", text)
         self.assertIn("\nAnswered, for the operator to resolve: 7\n", text)
         self.assertIn("\n  and 3 more: 3 low\n", text)
         self.assertIn("\n  [blocking escalation] Answer 0  answered ", text)
