@@ -5,7 +5,7 @@ The notable changes in each release of 10km. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). How to make a release:
 [docs/contributing.md](docs/contributing.md#releases).
 
-## [Unreleased] (0.2.0)
+## [0.2.0] - 2026-12-01
 
 ### Added
 
