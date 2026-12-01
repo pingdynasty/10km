@@ -171,17 +171,23 @@ class Pass:
         return streak
 
     def trial(self, role, after):
-        """R401: the active session of role started after `after` (the streak's newest
-        death) that may still die quickly, the hold's one trial launch; or None."""
+        """R401: the hold's trial launch: the active session of role started after
+        `after` (the streak's newest death) that may still die quickly; or None when
+        there is none, or when one of them has outlived LAUNCH_FAIL_WINDOW, which
+        ends the trial (the role launches as usual)."""
         window = self.cfg.int("LAUNCH_FAIL_WINDOW", 900)
         with msm.transaction(self.cfg.db) as m:
             rows = m.db.execute("SELECT name, started_at FROM sessions WHERE role = ? "
                                 "AND status = 'active'", (role,)).fetchall()
+        young = None
         for s in rows:
             started = parse_time(s["started_at"])
-            if started > after and (self.now - started).total_seconds() <= window:
-                return s["name"]
-        return None
+            if started <= after:
+                continue
+            if (self.now - started).total_seconds() > window:
+                return None
+            young = young or s["name"]
+        return young
 
     def held(self, role):
         """R401: True while role's launches are held after LAUNCH_FAIL_LIMIT quick

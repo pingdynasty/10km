@@ -593,21 +593,38 @@ class TestLaunchBackoff(LoopCase):
         return [s["name"] for s in self.sessions(role) if s["status"] == "active"]
 
     def test_after_the_hold_one_trial_launch_at_a_time(self):  # R401
-        self.cfg = self.reload(LOOP_AGENT="sleep 300")
+        """With a fake launcher whose agents are always alive, so what each pass
+        launches depends only on the sessions and the pass's `now`, not on real
+        processes, the host's load or the wall clock."""
+        launched = []
+
+        class Launcher:  # the launcher interface (tenkm.launchers), nothing started
+            @staticmethod
+            def launch(cfg, session, role, env, log_path):
+                launched.append(session["name"])
+                return f"fake:{session['name']}"
+
+            alive = staticmethod(lambda cfg, handle: True)
+            stop = staticmethod(lambda cfg, handle: True)
+
         self.execute_phase()
         self.seed("worker", self.quick(3))  # long ago: the hold is over
         out = StringIO()
-        with redirect_stdout(out):
+        with mock.patch("tenkm.launchers.get", return_value=Launcher), \
+                redirect_stdout(out):
             dispatch.Pass(self.cfg).run()
-            [trial] = self.active("worker")  # one, not four
-            later = datetime.now(timezone.utc) + timedelta(seconds=600)
-            dispatch.Pass(self.cfg, now=later).run()  # the trial may still die quickly
-            self.assertEqual(self.active("worker"), [trial])
-        self.assertIn(f"launch worker held: 3 quick deaths, trial {trial} running",
-                      out.getvalue())
-        with redirect_stdout(StringIO()):  # it outlived the window: the rest launch
-            dispatch.Pass(self.cfg, now=later + timedelta(seconds=301)).run()
-        self.assertEqual(len(self.active("worker")), 4)
+            self.assertEqual(len(launched), 1)  # one trial, not four
+            [trial] = launched
+            with self.m() as m:
+                started = dispatch.parse_time(m.get_row("session", trial)["started_at"])
+            dispatch.Pass(self.cfg, now=started + timedelta(seconds=600)).run()
+            self.assertEqual(launched, [trial])  # it may still die quickly: held
+            self.assertIn(f"launch worker held: 3 quick deaths, trial {trial} running",
+                          out.getvalue())
+            # It outlived the window (900 s): the other three tasks' Workers launch.
+            dispatch.Pass(self.cfg, now=started + timedelta(seconds=901)).run()
+        self.assertEqual(len(launched), 4, out.getvalue())
+        self.assertEqual(sorted(self.active("worker")), sorted(launched))
 
     def test_agents_stopped_by_the_operator_are_no_quick_deaths(self):  # R401 R336
         from tenkm import control
