@@ -148,6 +148,10 @@ MAP = {
     "R30": [S + "TestDispatchScript.test_workers_up_to_max_then_as_slots_free",
             "tests/test_requirements_msm.py:TestLoopRecord.test_cycle_create_refuses_more_tasks_than_the_limit"],
     "R329": S + "TestDispatchScript.test_agent_limit_caps_every_role_curator_first",
+    "R400": ["tests/test_requirements_dispatch.py:TestLaunchBackoff."
+             "test_the_settings_are_set_and_shown_as_10km_settings",
+             "tests/test_requirements_dispatch.py:TestLaunchBackoff."
+             "test_the_hold_is_per_role_and_can_be_disabled"],
     "R31": [L + "TestAuditorDue.test_daily_time_in_timezone",
             L + "TestAuditorDue.test_cycle_limit"],
     "R32": ("prompts/curator.md", "`empty_cycles` at `$IDLE_CYCLE_LIMIT`"),

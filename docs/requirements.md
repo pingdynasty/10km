@@ -70,6 +70,7 @@ root/central/project-repo2/
 - **R29** Session time-outs
 - **R30** Max tasks per cycle (default 0, no limit)
 - **R329** Max concurrent agents (0: no limit)
+- **R400** Launch backoff: the quick deaths that hold a role's launches (0: no backoff), how quick, and the first and longest hold (R401)
 - **R31** Auditor daily time, timezone and cycle limit
 - **R32** Idle cycle limit
 - **R33** Backlog size
@@ -313,13 +314,14 @@ Then, by phase:
 **R155** The Dispatcher times out sessions that have run longer than the configured limit. **R156** Operator sessions are never timed out.
 **R157** It asks the launcher to stop the agent (process launcher: SIGTERM, a short grace period, then SIGKILL, each only while the process group is verifiably the agent's: its leader has the handle's pid and start time, or, once the leader has exited, a member started no earlier; a handle whose pid isn't above 1 is never signalled) and sets the session status to expired. **R158** If the launcher cannot confirm the agent stopped, the Dispatcher also creates a non-blocking operator escalation naming the session.
 **R159** The Dispatcher may also expire sessions whose launcher reports them not running, after a start grace period. **R160** Sessions not launched by the Dispatcher have no handle.
+**R401** When the latest `LAUNCH_FAIL_LIMIT` sessions of a role (default 3; 0: no backoff) all expired within `LAUNCH_FAIL_WINDOW` seconds of their start (default 900), the Dispatcher holds that role's launches: it launches the role again only `LAUNCH_BACKOFF` seconds (default 180) after the newest of them ended, doubled for each quick death past the limit, at most `LAUNCH_BACKOFF_MAX` seconds (default 1800). Other roles launch as usual. A session of the role that is done, or that lived longer than the window, ends the streak. While it holds a role, the Dispatcher logs so each pass, and notifies the operator (critical) once per streak.
 **R361** The status report shows each active session's start time and how long it has been running, against its role's time-out (an operator session has none, R156), and each inactive session's start time, how long it ran, and its status.
 
 Notes:
 **R161** Expired Planners and Curators need no special rule. **R162** The phase hasn't moved, so the next dispatcher run relaunches them. **R163** The next Planner's `cycle create` replaces an open cycle.
 **R164** A Curator that crashes before Publish leaves main unchanged, and the next Curator redoes the pass. **R165** One that crashes after Publish has already merged its work, so redoing the pass changes nothing. **R166** Sessions left by a crash after Publish are closed by the next Prepare.
 **R167** The Curator doesn't wait for active operator and Auditor sessions to finish before launching.
-**R168** A failing Planner or Curator is relaunched until it succeeds.
+**R168** A failing Planner or Curator is relaunched until it succeeds, after a wait while it keeps dying soon after launch (R401).
 
 ### Resume
 **R169** Only the operator can resume a stopped loop: 

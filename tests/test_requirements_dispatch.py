@@ -10,6 +10,9 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
+from io import StringIO
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -428,6 +431,127 @@ class TestLoopControl(ScriptCase):
         self.assertIn("OVERDUE", self.loop.ok("10km", "status"))
         self.loop.msm("loop", "stop", "operator")
         self.assertNotIn("OVERDUE", self.loop.ok("10km", "status"))  # stopped: not due
+
+
+class TestLaunchBackoff(LoopCase):
+    """R401: quick deaths in a row hold a role's launches, with a doubling wait and
+    one notice per streak. Sessions are seeded as rows and each pass gets a fixed
+    `now`, so nothing waits on the clock and no agent is launched."""
+
+    T0 = datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc)
+    QUICK, LONG = 200, 3 * 3600  # seconds a session lived
+
+    def seed(self, role, lives, after=None):
+        """Ended sessions of role, oldest first, from (status, seconds lived), each
+        started 10 minutes after the one before, the first at T0 (or 10 minutes
+        after `after`). Returns when the newest ended."""
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        first = self.T0 if after is None else after + timedelta(minutes=10)
+        with self.m() as m:
+            n = m.one("SELECT COUNT(*) FROM sessions WHERE role = ?", role)[0]
+            for i, (status, lived) in enumerate(lives):
+                start = first + timedelta(minutes=10 * i)
+                end = start + timedelta(seconds=lived)
+                m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at) "
+                             "VALUES (?, ?, ?, ?, ?)", (f"{role}-seed{n + i}", role, status,
+                                                         start.strftime(fmt), end.strftime(fmt)))
+        return end
+
+    def quick(self, n):
+        return [("expired", self.QUICK)] * n
+
+    def held(self, role, now, cfg=None):
+        return dispatch.Pass(cfg or self.cfg, now=now).held(role)
+
+    def notifications(self):
+        return testenv.read(os.path.join(self.cfg.central, "loop", "NOTIFICATIONS.md")) \
+            if os.path.exists(os.path.join(self.cfg.central, "loop", "NOTIFICATIONS.md")) else ""
+
+    def test_quick_deaths_hold_the_role_logged_and_notified_once(self):  # R401
+        self.start_loop()
+        end = self.seed("curator", self.quick(3))
+        p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=60))
+        out = StringIO()
+        with redirect_stdout(out):
+            self.assertFalse(p.launch("curator"))
+        self.assertIn("launch curator held: 3 quick deaths, retry after "
+                      f"{end + timedelta(seconds=180):%Y-%m-%dT%H:%M:%SZ}", out.getvalue())
+        self.assertEqual(len(self.sessions("curator")), 3)  # none launched
+        [(title, body, priority, key)] = p.notices
+        self.assertEqual((title, priority), ("curator launches held: 3 quick deaths", "critical"))
+        self.assertIn("curator-seed2", body)
+        p.flush()
+        with redirect_stdout(StringIO()):
+            again = dispatch.Pass(self.cfg, now=end + timedelta(seconds=120))
+            self.assertTrue(again.held("curator"))
+            again.flush()
+        self.assertEqual(self.notifications().count("curator launches held"), 1)
+        self.assertFalse(self.held("curator", end + timedelta(seconds=180)))  # the wait is over
+
+    def test_the_hold_doubles_up_to_the_cap(self):  # R401
+        with redirect_stdout(StringIO()):
+            end = self.seed("curator", self.quick(5))  # 180 * 2^2 = 720 s
+            self.assertTrue(self.held("curator", end + timedelta(seconds=719)))
+            self.assertFalse(self.held("curator", end + timedelta(seconds=720)))
+            end = self.seed("planner", self.quick(9))  # 180 * 2^6 is over the 1800 s cap
+            self.assertTrue(self.held("planner", end + timedelta(seconds=1799)))
+            self.assertFalse(self.held("planner", end + timedelta(seconds=1800)))
+            cfg = self.reload(LAUNCH_BACKOFF="10", LAUNCH_BACKOFF_MAX="15")
+            self.assertTrue(self.held("planner", end + timedelta(seconds=14), cfg))
+            self.assertFalse(self.held("planner", end + timedelta(seconds=15), cfg))
+
+    def test_a_done_or_long_lived_session_ends_the_streak(self):  # R401
+        for role, lives in (("curator", self.quick(3) + [("done", self.QUICK)]),
+                            ("planner", self.quick(3) + [("expired", self.LONG)]),
+                            ("auditor", [("expired", self.LONG)] + self.quick(2))):
+            end = self.seed(role, lives)
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=10))
+            self.assertFalse(p.held(role), role)
+            self.assertEqual(p.notices, [], role)
+        end = self.seed("worker", self.quick(3))  # the window is a setting
+        cfg = self.reload(LAUNCH_FAIL_WINDOW="100")
+        self.assertFalse(self.held("worker", end + timedelta(seconds=10), cfg))
+
+    def test_the_end_of_a_streak_allows_a_new_notice(self):  # R401
+        end = self.seed("curator", self.quick(3))
+        with redirect_stdout(StringIO()):
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=10))
+            self.assertTrue(p.held("curator"))
+            p.flush()
+            end = self.seed("curator", [("done", self.LONG)], after=end)
+            self.assertFalse(self.held("curator", end))  # forgets the notice
+            end = self.seed("curator", self.quick(3), after=end)
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=10))
+            self.assertTrue(p.held("curator"))
+            p.flush()
+        self.assertEqual(self.notifications().count("curator launches held"), 2)
+
+    def test_the_settings_are_set_and_shown_as_10km_settings(self):  # R400
+        from tenkm import config, configcmd
+        self.assertEqual({k: v for k, v in config.shown_settings(self.cfg).items()
+                          if k.startswith("LAUNCH_")},
+                         {"LAUNCH_FAIL_LIMIT": "3", "LAUNCH_FAIL_WINDOW": "900",
+                          "LAUNCH_BACKOFF": "180", "LAUNCH_BACKOFF_MAX": "1800"})
+        with redirect_stdout(StringIO()):
+            self.assertEqual(configcmd.main(self.cfg, ["set", "launch.backoff.max", "600"]), 0)
+        cfg = config.load()
+        self.assertEqual((cfg["LAUNCH_BACKOFF_MAX"], cfg.source("LAUNCH_BACKOFF_MAX")),
+                         ("600", "config.json"))
+        end = self.seed("worker", self.quick(8))
+        with redirect_stdout(StringIO()):
+            self.assertTrue(self.held("worker", end + timedelta(seconds=599), cfg))
+        self.assertFalse(self.held("worker", end + timedelta(seconds=600), cfg))
+
+    def test_the_hold_is_per_role_and_can_be_disabled(self):  # R401
+        end = self.seed("curator", self.quick(4))
+        now = end + timedelta(seconds=10)
+        with redirect_stdout(StringIO()):
+            self.assertTrue(self.held("curator", now))
+        self.assertFalse(self.held("worker", now))
+        self.assertFalse(self.held("curator", now, self.reload(LAUNCH_FAIL_LIMIT="0")))
+        with redirect_stdout(StringIO()):
+            self.assertTrue(self.held("curator", now, self.reload(LAUNCH_FAIL_LIMIT="4")))
+        self.assertFalse(self.held("curator", now, self.reload(LAUNCH_FAIL_LIMIT="5")))
 
 
 if __name__ == "__main__":

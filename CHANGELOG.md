@@ -5,6 +5,19 @@ The notable changes in each release of 10km. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). How to make a release:
 [docs/contributing.md](docs/contributing.md#releases).
 
+## [Unreleased] (0.3.0)
+
+### Added
+
+- Launch backoff: when the latest `LAUNCH_FAIL_LIMIT` (3) sessions of a role all
+  expired within `LAUNCH_FAIL_WINDOW` (900) seconds of their start, as an agent that
+  can't start does (lapsed credentials, a broken agent command), the Dispatcher holds
+  that role's launches for `LAUNCH_BACKOFF` (180) seconds after the newest, doubling
+  with each further quick death up to `LAUNCH_BACKOFF_MAX` (1800), logs each held
+  pass and notifies the operator (critical) once per streak, instead of relaunching
+  it every pass. The four are 10km settings (`10km config set`); `LAUNCH_FAIL_LIMIT=0`
+  turns it off (R400, R401).
+
 ## [0.2.0] - 2026-12-01
 
 ### Added
