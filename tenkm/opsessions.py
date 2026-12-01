@@ -71,7 +71,7 @@ def operator_env(cfg, session=None, message="", one_shot=False, base=None):
                PYTHONPATH=os.pathsep.join(p for p in (loop, env.get("PYTHONPATH")) if p))
     if session:
         env.update(LOOP_SESSION=session, SESSION=session,
-                   SCRATCH_DIR=sessions.scratch_dir(os.path.join(cfg.root, session)))
+                   SCRATCH_DIR=sessions.ensure_scratch(os.path.join(cfg.root, session)))
     if message:
         env["FIRST_MESSAGE"] = message
     if one_shot:

@@ -17,6 +17,19 @@ def scratch_dir(directory):
     return os.path.join(directory, SCRATCH)
 
 
+def ensure_scratch(directory):
+    """scratch_dir(directory), made if the session directory exists (a session from
+    before 10km made one, or whose scratch was removed); never raises, so a launch
+    goes on without it."""
+    scratch = scratch_dir(directory)
+    if os.path.isdir(directory):
+        try:
+            os.makedirs(scratch, exist_ok=True)
+        except OSError:
+            pass
+    return scratch
+
+
 class SessionError(Exception):
     def __init__(self, code, message):
         super().__init__(message)

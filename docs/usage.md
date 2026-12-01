@@ -103,8 +103,8 @@ sessions') gets an environment built at its launch, each step overriding the las
    `*_AGENT`), and `AGENT_PATH` (step 2). Operator and kickoff sessions don't get
    these: they read and change settings with `10km config`;
 5. the session's variables: `LOOP_SESSION`, `SESSION`, `SCRATCH_DIR` (the
-   `scratch` directory in the session's directory, made with the session, for its
-   scratch files; `gate` gives its gates the same), `LOOP_ROOT`, `MSM_DB`,
+   `scratch` directory in the session's directory, made with the session (and at
+   the agent's launch if it is missing), for its scratch files; `gate` gives its gates the same), `LOOP_ROOT`, `MSM_DB`,
    `MSM_LOG`, `USAGE_LOG`, `PROMPT_FILE`, `FIRST_MESSAGE`, `ONE_SHOT`, as the role
    needs (kickoff has no session; for `launch-test`'s agent, `LOOP_ROOT`, the state
    paths and `SCRATCH_DIR` are in its temporary directory).

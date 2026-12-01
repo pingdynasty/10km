@@ -31,7 +31,6 @@ def run(cfg, role="worker", timeout=600, poll=0.5):
     test_cfg = Config(cfg)
     test_cfg[f"{role.upper()}_AGENT"] = gate.recording(command, rc_path)
     env = dispatch.Pass(cfg).agent_env(name, prompt_file, PROMPT, directory)
-    os.makedirs(env["SCRATCH_DIR"])
     del env["LOOP_SESSION"]
     # Its session's variables point into the temporary directory, never at the loop.
     env.update(LAUNCH_TEST="1", LOOP_ROOT=directory,

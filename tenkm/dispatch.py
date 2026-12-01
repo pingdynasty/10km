@@ -292,7 +292,7 @@ class Pass:
         for k in config.SESSION_VARS:
             env.pop(k, None)
         env.update(SESSION=name, LOOP_SESSION=name, PROMPT_FILE=prompt_file,
-                   FIRST_MESSAGE=first_message, SCRATCH_DIR=sessions.scratch_dir(
+                   FIRST_MESSAGE=first_message, SCRATCH_DIR=sessions.ensure_scratch(
                        directory or os.path.dirname(prompt_file)),
                    LOOP_ROOT=self.cfg.root, MSM_DB=self.cfg.db,
                    MSM_LOG=self.cfg.action_log, USAGE_LOG=self.cfg.usage_log,
