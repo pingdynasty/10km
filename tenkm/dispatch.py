@@ -224,7 +224,7 @@ class Pass:
             return False
         first_message = (f"You are the 10km {role} session {name}. Your worktrees are in "
                          f"{directory}. Read your instructions in {prompt_file} and follow them.")
-        env = self.agent_env(name, prompt_file, first_message)
+        env = self.agent_env(name, prompt_file, first_message, directory)
         # If this pass dies after launching but before recording the real handle,
         # the pending handle makes the time-out report the session, not expire it.
         with msm.transaction(self.cfg.db) as m:
@@ -252,12 +252,13 @@ class Pass:
                     parts.append(f.read())
         return "\n".join(parts)
 
-    def agent_env(self, name, prompt_file, first_message):
+    def agent_env(self, name, prompt_file, first_message, directory=None):
         """An agent's environment (R384): the caller's, with PATH and loop.env's
         variables (config.launch_env), then the settings its prompt reads
         (config.shown_settings, as `10km config show` prints them), then the
-        session's variables. If loop.env can't be sourced, the agent gets none of
-        it, so its gates fail closed (R392); that is logged."""
+        session's variables, SCRATCH_DIR the scratch directory in its session
+        directory (default: the prompt file's). If loop.env can't be sourced, the agent gets none of it, so its
+        gates fail closed (R392); that is logged."""
         base = {k: v for k, v in os.environ.items() if not k.startswith(("LOOP_SESSION", "TENKM_"))}
         code = os.path.join(self.cfg.central, "loop")  # the loop's own 10km, as for operators
         env, error = config.launch_env(self.cfg, base)
@@ -268,7 +269,9 @@ class Pass:
         for k in config.SESSION_VARS:
             env.pop(k, None)
         env.update(SESSION=name, LOOP_SESSION=name, PROMPT_FILE=prompt_file,
-                   FIRST_MESSAGE=first_message, LOOP_ROOT=self.cfg.root, MSM_DB=self.cfg.db,
+                   FIRST_MESSAGE=first_message, SCRATCH_DIR=sessions.scratch_dir(
+                       directory or os.path.dirname(prompt_file)),
+                   LOOP_ROOT=self.cfg.root, MSM_DB=self.cfg.db,
                    MSM_LOG=self.cfg.action_log, USAGE_LOG=self.cfg.usage_log,
                    PYTHONPATH=os.pathsep.join(p for p in (code, env.get("PYTHONPATH")) if p))
         return env

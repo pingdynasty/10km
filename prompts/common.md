@@ -23,7 +23,8 @@ own worktrees; never commit in `$LOOP_ROOT/central/`.
 - Never `pkill -f`: other agents run the same commands.
 - Run one long command per tool call, in the foreground.
 - Read diffs file by file, never whole.
-- Background processes and scratch files end with your session.
+- Scratch files go in `$SCRATCH_DIR`, your session's scratch directory. They and
+  background processes end with your session.
 - Commits get a `Loop-Session:` trailer from the commit hook automatically; don't add one.
 - Never push the loop repo. Its remotes, `origin` and `local`, are 10km's (where
   this loop came from): fetch from them, never push. Updating from them is the

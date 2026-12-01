@@ -26,6 +26,12 @@ The notable changes in each release of 10km. The format follows
 
 ### Fixed
 
+- Every agent 10km launches in a session (the Dispatcher's, `launch-test`'s and
+  operator sessions') gets `SCRATCH_DIR`, its session's `scratch` directory, which
+  is now made with the session; until now only gates got it, so a prompt that
+  used `$SCRATCH_DIR` outside a gate found it unset (R18, R384). The common prompt
+  says to put scratch files there.
+
 - An agent command starting with variable assignments (`X=1 claude ...`) or `env`
   (`env X=1 kiro-cli ...`) was taken for a harness named after its first word: its
   runs were recorded under a harness `X=1` (`unknown` in `10km mcp`), and read with

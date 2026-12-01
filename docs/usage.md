@@ -102,10 +102,12 @@ sessions') gets an environment built at its launch, each step overriding the las
    commands, which may hold secrets (`NOTIFY_CMD`, `LAUNCHER` and the agent commands,
    `*_AGENT`), and `AGENT_PATH` (step 2). Operator and kickoff sessions don't get
    these: they read and change settings with `10km config`;
-5. the session's variables: `LOOP_SESSION`, `SESSION`, `LOOP_ROOT`, `MSM_DB`,
+5. the session's variables: `LOOP_SESSION`, `SESSION`, `SCRATCH_DIR` (the
+   `scratch` directory in the session's directory, made with the session, for its
+   scratch files; `gate` gives its gates the same), `LOOP_ROOT`, `MSM_DB`,
    `MSM_LOG`, `USAGE_LOG`, `PROMPT_FILE`, `FIRST_MESSAGE`, `ONE_SHOT`, as the role
-   needs (for `launch-test`'s agent, `LOOP_ROOT` and the state paths are in its
-   temporary directory).
+   needs (kickoff has no session; for `launch-test`'s agent, `LOOP_ROOT`, the state
+   paths and `SCRATCH_DIR` are in its temporary directory).
 
 Nothing is put in front of `PATH` after that: agents find the loop's `msm`, `10km`,
 `gate` and `curate-*` through `AGENT_PATH` (which `10km create` starts with the loop's

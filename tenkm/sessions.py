@@ -9,6 +9,12 @@ from .locks import lock
 
 EAGAIN = 4  # the session's branch name is already taken
 EGIT = 5    # git or worktree creation failed
+SCRATCH = "scratch"  # in the session directory: SCRATCH_DIR (R18, R384)
+
+
+def scratch_dir(directory):
+    """A session's scratch directory, given its session directory."""
+    return os.path.join(directory, SCRATCH)
 
 
 class SessionError(Exception):
@@ -53,7 +59,7 @@ def create(cfg, role, username=None, setup=None, kind=None):
         created = []
         try:
             try:
-                os.makedirs(directory, exist_ok=True)
+                os.makedirs(scratch_dir(directory), exist_ok=True)  # R18
                 if not setup.keys() >= set(cfg.repos()):  # first call, or a repo added
                     setup.update(repo_setup(cfg))
                 for repo in cfg.repos():

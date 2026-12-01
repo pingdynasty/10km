@@ -50,7 +50,8 @@ ASSIGNMENT = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$')
 LOOP_ENV_TIMEOUT = 10  # seconds sourcing loop.env may take before it is a config error
 SHELL_VARS = ("_", "SHLVL", "PWD", "OLDPWD")  # bash's own, not loop.env's
 # A session's variables: what 10km sets in an agent's environment last, at its
-# launch (SCRATCH_DIR: gate, in a gate run's); loop.env doesn't override them.
+# launch (SCRATCH_DIR: its session's scratch directory; gate sets it too, for a gate
+# run); loop.env doesn't override them.
 SESSION_VARS = ("LOOP_ROOT", "LOOP_SESSION", "SESSION", "MSM_DB", "MSM_LOG", "USAGE_LOG",
                 "PROMPT_FILE", "FIRST_MESSAGE", "ONE_SHOT", "SCRATCH_DIR")
 ROLES = ("planner", "worker", "curator", "auditor")

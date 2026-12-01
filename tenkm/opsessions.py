@@ -55,7 +55,8 @@ class OpError(Exception):
 def operator_env(cfg, session=None, message="", one_shot=False, base=None):
     """The environment OPERATOR_AGENT runs in (R384): the caller's, with PATH and
     loop.env's variables as for every agent (config.launch_env), then the session's
-    variables, FIRST_MESSAGE and ONE_SHOT=1 as asked (R127). Not the settings
+    variables (with a session, SCRATCH_DIR its scratch directory), FIRST_MESSAGE and
+    ONE_SHOT=1 as asked (R127). Not the settings
     `10km config show` prints, as the Dispatcher's agents get: the operator's agent
     reads and changes settings with `10km config`. If loop.env can't be sourced, it
     says so on stderr, and the agent is launched without it (R392)."""
@@ -69,7 +70,8 @@ def operator_env(cfg, session=None, message="", one_shot=False, base=None):
                USAGE_LOG=cfg.usage_log,
                PYTHONPATH=os.pathsep.join(p for p in (loop, env.get("PYTHONPATH")) if p))
     if session:
-        env.update(LOOP_SESSION=session, SESSION=session)
+        env.update(LOOP_SESSION=session, SESSION=session,
+                   SCRATCH_DIR=sessions.scratch_dir(os.path.join(cfg.root, session)))
     if message:
         env["FIRST_MESSAGE"] = message
     if one_shot:

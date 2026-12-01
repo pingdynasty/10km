@@ -203,6 +203,7 @@ class TestSessionScript(ScriptCase):
             self.assertEqual(self.loop.git(wt, "symbolic-ref", "--short", "HEAD"), name)
             self.assertEqual(self.loop.git(wt, "rev-parse", "HEAD"),
                              self.loop.git(self.loop.repo(repo), "rev-parse", "main"))
+        self.assertTrue(os.path.isdir(os.path.join(s["working_directory"], "scratch")))  # R18
 
     @testenv.slow
     def test_names_follow_role_cycle_and_counters(self):
@@ -580,7 +581,8 @@ class TestDispatchScript(ScriptCase):
         env = read_env(os.path.join(directory, "env.txt"))
         prompt = os.path.join(directory, "prompt.txt")
         for key, value in (("SESSION", name), ("LOOP_SESSION", name), ("PROMPT_FILE", prompt),
-                           ("LOOP_ROOT", self.loop.root), ("MSM_DB", self.loop.db)):
+                           ("LOOP_ROOT", self.loop.root), ("MSM_DB", self.loop.db),
+                           ("SCRATCH_DIR", os.path.join(directory, "scratch"))):
             self.assertEqual(env[key], value)
         self.assertIn(name, env["FIRST_MESSAGE"])
         self.assertIn(prompt, env["FIRST_MESSAGE"])
