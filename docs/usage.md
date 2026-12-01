@@ -216,9 +216,9 @@ Cycle 1 (open, planned 19:35, 12m ago):
 Active sessions: 1
   cycle1-curator-y7hgc9yb  started 19:47  running for 25s of 1h  pid 20940
 Waiting to be curated or closed: 3
-  cycle1-planner-48y3tkot  started 19:33  ran 4m   done 10m ago
-  cycle1-worker1-uru425rs  started 19:36  ran 8m   done 3m ago
-  cycle1-worker2-bhuva5n5  started 19:36  ran 10m  done 1m ago
+  cycle1-planner-48y3tkot  started 19:33  ran 4m   done
+  cycle1-worker1-uru425rs  started 19:36  ran 8m   done
+  cycle1-worker2-bhuva5n5  started 19:36  ran 10m  done
 
 Open escalations: 1
   [high] Which parser?  -> planner  raised 19:35, open for 12m

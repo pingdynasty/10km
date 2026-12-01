@@ -12,7 +12,7 @@ Active sessions: 2
   c1-w1-aaaa   started 19:00  running for 47m of 1h30m  pid 999999999
   op-run-cccc  started 19:40  running for 7m            no handle
 Waiting to be curated or closed: 1
-  op-alice-bbbb  started Nov 14 22:00  ran 1h5m  done 20h42m ago
+  op-alice-bbbb  started Nov 14 22:00  ran 1h5m  done
 
 Open escalations: 2
   [blocking] Pick a licence  -> operator  raised Nov 13 19:00, open for 2d0h

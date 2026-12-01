@@ -296,7 +296,7 @@ def text(data, tz=None):
         lines.append(f"Waiting to be curated or closed: {sessions['inactive_total']}")
         lines += table([(s["name"], f"started {clock(s['started_at'])}",
                          f"ran {_duration(s['ran_secs'])}",
-                         f"{s['status']} {timefmt.ago(s['ended_at'], now)}") for s in inactive])
+                         s["status"]) for s in inactive])
         lines += more(inactive, sessions["inactive_total"])
     lines.append(f"\nOpen escalations: {data['escalations_total']}")
     for i in data["escalations"]:
