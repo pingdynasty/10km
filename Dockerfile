@@ -33,9 +33,10 @@ RUN userdel --remove node \
 COPY --chown=monkey:monkey . /opt/10km
 
 USER monkey
-# A release build checks out its tag (a detached HEAD, origin/main fetched): give the
-# checkout a local main, so a loop `10km create` clones from it has local/main to merge
-# from, and `10km version` its main commit (docs/requirements.md R396).
+# A loop `10km create` clones from here needs a local main: its local/main, to merge
+# from, and `10km version`'s commit (docs/requirements.md R396). The image workflow
+# sets it (for a release, to the release); a build from a checkout without one takes
+# origin/main.
 RUN cd /opt/10km && (git show-ref --verify --quiet refs/heads/main || git branch main origin/main || true)
 # TENKM_CONTAINER: run-loop is this container's main process, so `10km mcp`'s
 # loop.start refuses to start another (docs/requirements-mcp.md M65).

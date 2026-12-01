@@ -34,8 +34,10 @@ The notable changes in each release of 10km. The format follows
   `git describe` of its checkout (M12); the commit is in `status.get`'s `version`.
 - The image's `latest` tag is the newest release: a release tag publishes `X.Y.Z`,
   and `latest` when it is the highest release; builds of `main` publish `main` (no
-  longer `latest`) (R398). The weekly run rebuilds `main` and the newest release
-  (`X.Y.Z` and `latest`) on newer base packages, without the build cache.
+  longer `latest`) (R398). The newest release is the highest `vX.Y.Z` tag on `main`
+  that passes `scripts/check-release`. The weekly run rebuilds `main` and the newest
+  release (`X.Y.Z` and `latest`, smoke-tested) on newer base packages, without the
+  build cache. A release image's local `main` is the release.
 
 ### Fixed
 

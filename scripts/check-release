@@ -19,36 +19,51 @@ def fail(message):
     return 1
 
 
+TAG = re.compile(r"v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))")  # semver: no leading zeros
+
+
+def problem(tag, read):
+    """Why `tag` isn't a release of the code `read` reads (read(path) -> text, or
+    OSError), or None. scripts/newest-release calls it with a reader of the tag's
+    files."""
+    m = TAG.fullmatch(tag)
+    if not m:
+        return (f"{tag} is not a release tag: release tags are vX.Y.Z, numbers "
+                "without leading zeros")
+    want = m.group(1)
+    try:
+        found = re.search(r'(?m)^__version__ = "([^"]*)"', read("tenkm/__init__.py"))
+    except OSError as e:
+        return f"can't read tenkm/__init__.py: {e}"
+    if not found:
+        return "no __version__ in tenkm/__init__.py"
+    if found.group(1) != want:
+        return (f"tag {tag} but __version__ is {found.group(1)}: bump __version__ "
+                f"to {want} and tag that commit")
+    try:
+        changelog = read("CHANGELOG.md")
+    except OSError as e:
+        return f"can't read CHANGELOG.md: {e}"
+    if not re.search(rf"(?m)^## \[{re.escape(want)}\]", changelog):
+        return f"CHANGELOG.md has no section `## [{want}] - <date>` for {tag}"
+    return None
+
+
 def main(argv):
     if not 1 <= len(argv) <= 2:
         print(USAGE, file=sys.stderr)
         return 2
     tag = argv[0]
     root = argv[1] if len(argv) == 2 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    n = r"(?:0|[1-9]\d*)"  # semver: no leading zeros
-    m = re.fullmatch(rf"v({n}\.{n}\.{n})", tag)
-    if not m:
-        return fail(f"{tag} is not a release tag: release tags are vX.Y.Z, numbers "
-                    "without leading zeros")
-    want = m.group(1)
-    try:
-        with open(os.path.join(root, "tenkm", "__init__.py"), encoding="utf-8") as f:
-            found = re.search(r'(?m)^__version__ = "([^"]*)"', f.read())
-    except OSError as e:
-        return fail(f"can't read tenkm/__init__.py: {e}")
-    if not found:
-        return fail("no __version__ in tenkm/__init__.py")
-    if found.group(1) != want:
-        return fail(f"tag {tag} but __version__ is {found.group(1)}: bump __version__ "
-                    f"to {want} and tag that commit")
-    try:
-        with open(os.path.join(root, "CHANGELOG.md"), encoding="utf-8") as f:
-            changelog = f.read()
-    except OSError as e:
-        return fail(f"can't read CHANGELOG.md: {e}")
-    if not re.search(rf"(?m)^## \[{re.escape(want)}\]", changelog):
-        return fail(f"CHANGELOG.md has no section `## [{want}] - <date>` for {tag}")
-    print(f"check-release: {tag} matches __version__ {want} and CHANGELOG.md")
+
+    def read(path):
+        with open(os.path.join(root, path), encoding="utf-8") as f:
+            return f.read()
+
+    why = problem(tag, read)
+    if why:
+        return fail(why)
+    print(f"check-release: {tag} matches __version__ {TAG.fullmatch(tag).group(1)} and CHANGELOG.md")
     return 0
 
 

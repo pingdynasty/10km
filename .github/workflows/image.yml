@@ -5,12 +5,15 @@ name: image
 # container installs the one AGENT names on start (docker/install-agent.sh).
 #
 # Tags (docs/requirements.md R398, docs/contributing.md "Releases"): a release tag
-# vX.Y.Z publishes `X.Y.Z` and `sha-<commit>`, and `latest` if it is the highest
-# vX.Y.Z tag, once scripts/check-release has found the tag, __version__ and
-# CHANGELOG.md agree and the tagged commit is on main; each build of main (pushes,
-# the weekly rebuild, a manual run) publishes `main` and `sha-<commit>`, never
-# `latest`. The weekly run also rebuilds the highest release tag, after the same
-# checks, and re-pushes `X.Y.Z` and `latest` (rebuild-release).
+# vX.Y.Z publishes `X.Y.Z` and `sha-<commit>`, and `latest` if it is the newest
+# release (scripts/newest-release), once scripts/check-release has found the tag,
+# __version__ and CHANGELOG.md agree and the tagged commit is on main; each build of
+# main (pushes, the weekly rebuild, a manual run) publishes `main` and `sha-<commit>`,
+# never `latest`. The weekly run also rebuilds the newest release, after the same
+# checks and the smoke test (not the test workflow), and re-pushes `X.Y.Z` and, if it
+# is still the newest, `latest` (rebuild-release). What is pushed is built from the
+# smoke-tested build's cache: the image that passed the smoke test.
+
 
 on:
   push:
@@ -56,11 +59,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0  # the image keeps 10km's history, for loops to merge
+      - name: A release's main is the release
+        # A tag build is a detached HEAD: its local main (the loop's local/main, and
+        # `10km version`'s commit) is the release, not main's tip.
+        if: github.ref_type == 'tag'
+        run: git branch -f main HEAD
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - name: Is this the newest release?
         id: newest
-        # `latest` only for the highest vX.Y.Z tag: a patch to an older release, or a
+        # `latest` only for the newest release: a patch to an older release, or a
         # manual run on an older tag, must not move it back.
         run: |
           top=$(scripts/newest-release)
@@ -87,13 +95,17 @@ jobs:
           no-cache: ${{ github.event_name == 'schedule' }}  # the weekly run: newer packages
           pull: true
       - name: Smoke test
-        run: docker run --rm 10km:smoke sh -c '/opt/10km/tests/smoke.sh && cd /opt/10km && python3 -m unittest tests/test_scenarios.py'
+        run: >-
+          docker run --rm 10km:smoke sh -c '/opt/10km/tests/smoke.sh
+          && cd /opt/10km && python3 -m unittest tests/test_scenarios.py
+          && ! /opt/10km/bin/10km version | grep -F "(unknown)"'
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push
+        # From the smoke build's cache: the image that passed the smoke test.
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -102,14 +114,13 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          no-cache: ${{ github.event_name == 'schedule' }}
-          pull: true
 
   # The weekly run also rebuilds the newest release: the same code, on newer Debian and
-  # pi, re-pushed as X.Y.Z and latest, after the same checks as a release.
+  # pi, re-pushed as X.Y.Z (and latest), after the same checks as a release and the
+  # smoke test. It doesn't wait for main's build: a broken main mustn't hold it up.
   rebuild-release:
     if: github.event_name == 'schedule'
-    needs: image
+    needs: release
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -121,6 +132,7 @@ jobs:
       - name: Check out the newest release and check it
         id: release
         run: |
+          cp scripts/newest-release scripts/check-release "$RUNNER_TEMP/"  # main's, for later
           tag=$(scripts/newest-release)
           if [ -z "$tag" ]; then echo "no release to rebuild"; exit 0; fi
           git checkout -q "refs/tags/$tag"
@@ -128,6 +140,7 @@ jobs:
             echo "check-release: $tag is not on main" >&2; exit 1; }
           # check-release came with v0.2.0; v0.1.0 predates __version__.
           if [ -x scripts/check-release ]; then python3 scripts/check-release "$tag"; fi
+          git branch -f main HEAD  # the release's main is the release
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
@@ -141,11 +154,35 @@ jobs:
           context: .
           load: true
           tags: 10km:smoke
-          no-cache: true
+          no-cache: true  # newer packages
           pull: true
+          cache-to: type=gha,mode=max,scope=release
       - name: Smoke test
         if: steps.release.outputs.tag != ''
-        run: docker run --rm 10km:smoke sh -c '/opt/10km/tests/smoke.sh && cd /opt/10km && python3 -m unittest tests/test_scenarios.py'
+        run: >-
+          docker run --rm 10km:smoke sh -c '/opt/10km/tests/smoke.sh
+          && cd /opt/10km && python3 -m unittest tests/test_scenarios.py
+          && ! /opt/10km/bin/10km version | grep -F "(unknown)"'
+      - name: Still the newest release?
+        # A release tagged while this ran takes latest; this one keeps only X.Y.Z.
+        id: newest
+        if: steps.release.outputs.tag != ''
+        run: |
+          git fetch -q --tags origin "+refs/heads/main:refs/remotes/origin/main"
+          top=$("$RUNNER_TEMP/newest-release")
+          echo "latest=$([ "$top" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+      - id: meta
+        if: steps.release.outputs.tag != ''
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=${{ steps.release.outputs.version }}
+            type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}
       - uses: docker/login-action@v3
         if: steps.release.outputs.tag != ''
         with:
@@ -153,14 +190,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push
+        # From the smoke build's cache: the image that passed the smoke test.
         if: steps.release.outputs.tag != ''
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          no-cache: true
-          pull: true
-          tags: |
-            ${{ env.IMAGE }}:${{ steps.release.outputs.version }}
-            ${{ env.IMAGE }}:latest
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=release
