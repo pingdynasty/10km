@@ -11,6 +11,7 @@ is recorded once. An operator session's kind is on its session record (R360).
 import json
 import math
 import os
+import re
 import stat
 import shlex
 from datetime import datetime, timezone
@@ -22,13 +23,54 @@ RESULT = ("duration_ms", "num_turns", "total_cost_usd")  # top-level in the resu
 TOKENS = ("input_tokens", "output_tokens", "cache_read_input_tokens",
           "cache_creation_input_tokens")
 FIGURES = RESULT + TOKENS + ("credits",)
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# env's options that take an argument as the next word (GNU and BSD; -S apart).
+ENV_ARGS = ("-u", "--unset", "-C", "--chdir", "-P")
+
+
 def harness_name(command):
-    """The harness of an agent command: the basename of its first word."""
+    """The harness of an agent command (R403): the basename of the program it runs,
+    its first word after any leading NAME=value assignments, or after `env` with its
+    options and assignments (`X=1 claude ...` and `env -u Y X=1 claude ...` are
+    claude). env's -S string is read as the command it holds."""
     try:
         words = shlex.split(command or "")
     except ValueError:
         words = (command or "").split()
-    return os.path.basename(words[0]) if words else ""
+    while words:
+        if ASSIGNMENT.match(words[0]):
+            words = words[1:]
+        elif os.path.basename(words[0]) == "env":
+            words = _after_env_options(words[1:])
+        else:
+            return os.path.basename(words[0])
+    return ""
+
+
+def _after_env_options(words):
+    """The words after env's options; -S's string split into words in their place."""
+    while words and words[0].startswith("-") and words[0] != "-":
+        word = words.pop(0)
+        if word == "--":
+            break
+        if word in ("-S", "--split-string"):
+            text = words.pop(0) if words else ""
+        elif word.startswith("--split-string="):
+            text = word.partition("=")[2]
+        elif word.startswith("-S"):
+            text = word[2:]
+        else:
+            text = None
+        if text is not None:
+            try:
+                return shlex.split(text) + words
+            except ValueError:
+                return text.split() + words
+        if word in ENV_ARGS and words:
+            words.pop(0)
+    if words and words[0] == "-":  # an old form of -i
+        words = words[1:]
+    return words
 
 
 def is_number(value):

@@ -24,6 +24,14 @@ The notable changes in each release of 10km. The format follows
   environment sets it (R402). For build outputs that outlive Curator sessions, so a
   validation run doesn't rebuild from nothing.
 
+### Fixed
+
+- An agent command starting with variable assignments (`X=1 claude ...`) or `env`
+  (`env X=1 kiro-cli ...`) was taken for a harness named after its first word: its
+  runs were recorded under a harness `X=1` (`unknown` in `10km mcp`), and read with
+  Claude Code's parser, so a kiro-cli run's credits weren't recorded and didn't
+  count towards the budget. The harness is now the program the command runs (R403).
+
 ## [0.2.0] - 2026-12-01
 
 ### Added
