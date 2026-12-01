@@ -18,7 +18,8 @@ MAP = {
              "tests/test_requirements_loop.py:TestStatus.test_report_times_are_local_and_elapsed"],
     "R398": [V + "TestReleaseCheck.test_tag_version_and_changelog_agree", V + "TestReleaseCheck.test_refusals",
              V + "TestReleaseCheck.test_this_checkout_has_a_changelog_entry_for_its_version",
-             V + "TestWorkflow.test_image_workflow_checks_releases"],
+             V + "TestWorkflow.test_image_workflow_checks_releases",
+             V + "TestWorkflow.test_latest_only_for_the_highest_release_tag"],
 }
 
 PENDING = set()

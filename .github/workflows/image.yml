@@ -5,10 +5,11 @@ name: image
 # container installs the one AGENT names on start (docker/install-agent.sh).
 #
 # Tags (docs/requirements.md R398, docs/contributing.md "Releases"): a release tag
-# vX.Y.Z publishes `X.Y.Z`, `latest` and `sha-<commit>`, once scripts/check-release
-# has found the tag, __version__ and CHANGELOG.md agree and the tagged commit is on
-# main; each build of main (pushes, the weekly rebuild, a manual run) publishes
-# `main` and `sha-<commit>`, never `latest`.
+# vX.Y.Z publishes `X.Y.Z` and `sha-<commit>`, and `latest` if it is the highest
+# vX.Y.Z tag, once scripts/check-release has found the tag, __version__ and
+# CHANGELOG.md agree and the tagged commit is on main; each build of main (pushes,
+# the weekly rebuild, a manual run) publishes `main` and `sha-<commit>`, never
+# `latest`. The weekly rebuild is main's only: release images aren't rebuilt.
 
 on:
   push:
@@ -56,6 +57,13 @@ jobs:
           fetch-depth: 0  # the image keeps 10km's history, for loops to merge
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
+      - name: Is this the newest release?
+        id: newest
+        # `latest` only for the highest vX.Y.Z tag: a patch to an older release, or a
+        # manual run on an older tag, must not move it back.
+        run: |
+          top=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          echo "latest=$([ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" = "$top" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@v5
         with:
@@ -65,7 +73,7 @@ jobs:
           tags: |
             type=raw,value=main,enable={{is_default_branch}}
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
+            type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}
             type=sha
       - name: Build for the smoke test
         uses: docker/build-push-action@v6

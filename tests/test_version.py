@@ -237,9 +237,32 @@ class TestWorkflow(unittest.TestCase):
         self.assertIn('tags: ["v*"]', text)
         self.assertIn("latest=false", text)  # only the explicit rule below sets latest
         self.assertIn("type=raw,value=main,enable={{is_default_branch}}", text)
-        self.assertIn("type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}", text)
+        self.assertIn("type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}", text)
         self.assertIn("type=semver,pattern={{version}}", text)
         self.assertNotIn("value=latest,enable={{is_default_branch}}", text)
+
+    def test_latest_only_for_the_highest_release_tag(self):  # R398
+        """The workflow's `newest` step, run on tags: true only for the highest vX.Y.Z."""
+        with open(os.path.join(testenv.CODE, ".github", "workflows", "image.yml")) as f:
+            text = f.read()
+        step = text[text.index("id: newest"):]
+        script = step[step.index("run: |") + len("run: |"):step.index("- id: meta")]
+        script = "\n".join(line.strip() for line in script.splitlines() if line.strip())
+        tmp = tempfile.mkdtemp(prefix="10km-newest-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        env = dict(os.environ, **GIT_ENV)
+        subprocess.run(["git", "init", "-q", tmp], check=True, env=env)
+        subprocess.run(["git", "-C", tmp, "commit", "-q", "--allow-empty", "-m", "x"], check=True, env=env)
+        for tag in ("v0.1.0", "v0.2.0", "v0.10.0", "v0.9.3", "v1.0.0-rc1", "loop-tag"):
+            subprocess.run(["git", "-C", tmp, "tag", tag], check=True, env=env)
+        out = os.path.join(tmp, "out")
+        for ref_type, name, want in (("tag", "v0.10.0", "true"), ("tag", "v0.9.3", "false"),
+                                     ("tag", "v0.2.0", "false"), ("branch", "main", "false")):
+            with self.subTest(name=name):
+                open(out, "w").close()
+                subprocess.run(["bash", "-c", script], cwd=tmp, check=True, env=dict(
+                    env, GITHUB_REF_TYPE=ref_type, GITHUB_REF_NAME=name, GITHUB_OUTPUT=out))
+                self.assertEqual(testenv.read(out), f"latest={want}\n")
 
 
 class TestImage(GitCase):

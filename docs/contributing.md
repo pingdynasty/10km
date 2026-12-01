@@ -139,9 +139,15 @@ To release `X.Y.Z`:
    vX.Y.Z` and checks the tagged commit is on `main`; it fails, and publishes
    nothing, unless the tag is `vX.Y.Z`, `__version__` is `X.Y.Z`, `CHANGELOG.md` has
    `## [X.Y.Z]` and the commit is on `main`. Then it runs the tests and the smoke
-   test, and publishes `ghcr.io/<owner>/10km:X.Y.Z`, `:latest` and `:sha-<commit>`.
+   test, and publishes `ghcr.io/<owner>/10km:X.Y.Z` and `:sha-<commit>`, and
+   `:latest` if `vX.Y.Z` is the highest `vX.Y.Z` tag: a patch to an older release,
+   or a manual run of the workflow on an older tag, doesn't move `latest` back.
    Builds of `main` publish `:main` and `:sha-<commit>`, never `:latest`. Run
    `scripts/check-release vX.Y.Z` yourself before tagging.
+
+The weekly scheduled run rebuilds `:main` only, for Debian and pi updates; a release
+image is built once, when it is tagged, and gets those updates only with the next
+release (or a manual run of the workflow on its tag, which republishes `:X.Y.Z`).
 4. Start the next version: on `main`, set `__version__` to the next version (a
    minor bump, say) and add an empty `## [Unreleased] (X.Y.Z)` section to
    `CHANGELOG.md`.

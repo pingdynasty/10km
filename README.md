@@ -53,8 +53,9 @@ like. To see the central worktrees on the host, add
 
 `ghcr.io/pingdynasty/10km` (`:latest`) is the newest release, also published as its
 version, such as `ghcr.io/pingdynasty/10km:0.2.0`; `:main` is the newest build of
-`main`. The
-changes in each release are in [CHANGELOG.md](CHANGELOG.md).
+`main`, rebuilt weekly for Debian and pi updates. Release images are built once, when
+they are released, and get those updates only with a new release. The changes in each
+release are in [CHANGELOG.md](CHANGELOG.md).
 
 To run your fork, build its image with `docker build -t 10km .` and run `10km`
 instead.
