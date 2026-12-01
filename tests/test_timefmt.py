@@ -27,6 +27,15 @@ class TestParse(unittest.TestCase):
 
 
 class TestFormat(unittest.TestCase):
+    def test_iso_and_seconds(self):  # R394
+        self.assertEqual(timefmt.iso("2026-11-15T19:47:36.500+01:00"), "2026-11-15T18:47:36Z")
+        self.assertEqual(timefmt.iso("2026-11-15T18:47:36"), "2026-11-15T18:47:36Z")
+        self.assertIsNone(timefmt.iso("yesterday"))
+        self.assertEqual(timefmt.seconds("2026-11-15T18:40:00Z", NOW), 430)
+        self.assertEqual(timefmt.seconds("2026-11-15T19:00:00Z", NOW), 0)   # never negative
+        self.assertIsNone(timefmt.seconds(None, NOW))
+        self.assertIsNone(timefmt.seconds("2026-11-15T18:40:00Z", "bad"))
+
     def test_clock_today_other_day_other_year(self):
         self.assertEqual(timefmt.clock("2026-11-15T18:35:00Z", NOW, CET), "19:35")
         self.assertEqual(timefmt.clock("2026-11-14T22:05:00Z", NOW, CET), "Nov 14 23:05")

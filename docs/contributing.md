@@ -17,7 +17,8 @@ requirements are in [requirements.md](requirements.md); how a loop is used is in
   `tenkm/loop.env.template`: the `loop.env` `10km create` gives a loop (its gates,
   empty, and project setup, which reach every agent's environment at launch). The operator's settings are `10km config`'s (docs/usage.md,
   "Settings").
-- `docs/`: requirements, usage, this file.
+- `docs/`: requirements, usage, this file. `CHANGELOG.md`: the changes in each release
+  (see Releases).
 - `tests/`: unit and script tests, the conformance map, and an end-to-end smoke
   test with a fake agent.
 
@@ -116,6 +117,59 @@ run the smoke test when changing scripts, the Dispatcher or the Curator flow.
   after changing that block run `python3 -m tenkm.schema` (a test checks it).
 - A loop's gates are plain commands in its `loop.env`, e.g.
   `WORKER_GATES="10km: python3 tests/run.py -j 4"`.
+
+## Releases
+
+10km's version is `__version__` in `tenkm/__init__.py`, `X.Y.Z` in [semantic
+versioning](https://semver.org/): a new major for changes loops must adapt to
+(settings, the database schema, prompts' contracts, the JSON of `10km status --json`
+or of the MCP tools changing incompatibly), a minor for new features, a patch for fixes.
+Between releases it is the next release's version, and `CHANGELOG.md` collects the
+changes under `## [Unreleased] (X.Y.Z)`. `10km version` prints it with the newest commit of
+10km's `main` the running code includes (requirements R396).
+
+To release `X.Y.Z`:
+
+1. On a branch, set `__version__ = "X.Y.Z"` (if it isn't already), and in
+   `CHANGELOG.md` rename `## [Unreleased] (X.Y.Z)` to `## [X.Y.Z] - YYYY-MM-DD`,
+   checking it lists what changed. Merge it into `main` after the tests pass.
+2. Tag that commit on `main` and push the tag:
+   `git tag -a vX.Y.Z -m "10km X.Y.Z" && git push origin vX.Y.Z`.
+3. The image workflow (`.github/workflows/image.yml`) runs `scripts/check-release
+   vX.Y.Z` and checks the tagged commit is on `main`; it fails, and publishes
+   nothing, unless the tag is `vX.Y.Z`, `__version__` is `X.Y.Z`, `CHANGELOG.md` has
+   `## [X.Y.Z]` and the commit is on `main`. Then it runs the tests and the smoke
+   test, and publishes `ghcr.io/<owner>/10km:X.Y.Z` and `:sha-<commit>`, and
+   `:latest` if it is the newest release (`scripts/newest-release`: the highest
+   `vX.Y.Z` tag on `main` that passes `check-release`, so a stray tag is skipped),
+   checked against the remote right before pushing (`scripts/still-newest`, on a copy
+   of `.git`): a patch to an older release, a manual run of the workflow on an older
+   tag, or a release tagged while it ran, doesn't move `latest` back. The image's local `main` is the release, so loops
+   created from it merge from, and `10km version` shows, the release. What is pushed
+   is built from the smoke-tested build's cache. Builds of `main` publish `:main` and
+   `:sha-<commit>`, never `:latest`. Run `scripts/check-release vX.Y.Z` yourself
+   before tagging.
+4. Start the next version: on `main`, set `__version__` to the next version (a
+   minor bump, say) and add an empty `## [Unreleased] (X.Y.Z)` section to
+   `CHANGELOG.md`.
+
+The weekly scheduled run rebuilds, without the build cache, both `main` (`:main` and
+`:sha-<commit>`) and, in a job that doesn't wait for main's build, the newest release:
+it checks it out, makes the same checks as for a release (on `main`; `__version__` and
+`CHANGELOG.md` agree, from v0.2.0), smoke-tests it (the smoke test and scenarios in
+the image, not the full test workflow, which ran when it was released) and re-pushes
+`:X.Y.Z`, and `:latest` if it is still the newest release when it pushes: the same
+code on newer Debian and pi packages, so those tags' digests change weekly. Older
+releases aren't rebuilt; a manual run of the workflow on an older tag republishes its
+`:X.Y.Z` but never `:latest`. The image smoke tests also check that `10km version` in
+the image works and isn't `(unknown)` (from v0.2.0), and that the image's
+`/opt/10km/.git/config` holds no git credentials: the workflow checks out without
+persisting its token (`persist-credentials: false`), since `.git` ships in the image.
+
+A tag that fails the check publishes nothing: delete it (`git push origin :vX.Y.Z`,
+`git tag -d vX.Y.Z`), fix `main`, and tag again. Loops get a release by merging 10km's
+`main` (or the tag) into their branch in an operator session; `10km version` then
+shows the 10km commit they include.
 
 ## Commits and branches
 

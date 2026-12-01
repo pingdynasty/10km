@@ -278,10 +278,56 @@ class TestLoopControl(ScriptCase):
 
     def test_start_initialises_a_loop_that_never_ran(self):  # R342
         os.remove(self.loop.db)
+        os.remove(os.path.join(self.loop.root, ".10km", "database"))  # never initialised
         p = self.loop.run("10km", "start")
         self.assertExit(p, 0)
         self.assertIn("Initialised the loop", p.stdout)
         self.assertEqual(self.loop.msm("loop", "get")["phase"], "plan")
+
+    def test_a_forgotten_msm_db_is_refused_on_a_loop_never_started(self):  # R342
+        """Initialised (as by `10km create`) with its database elsewhere, never started:
+        without MSM_DB, start, init, kickoff and doctor --fix make no new database."""
+        marker = os.path.join(self.loop.root, ".10km", "database")
+        self.assertEqual(testenv.read(marker), os.path.abspath(self.loop.db) + "\n")
+        default = os.path.join(self.loop.root, ".10km", "loop.db")
+        env = {k: v for k, v in self.loop.env.items() if k != "MSM_DB"}
+        for args in (("start",), ("init",), ("kickoff", "--", "x"), ("doctor", "--fix")):
+            with self.subTest(args=args):
+                p = subprocess.run([os.path.join(BIN, "10km"), *args], env=env, capture_output=True,
+                                   text=True, stdin=subprocess.DEVNULL, timeout=testenv.DEADLINE)
+                self.assertNotEqual(p.returncode, 0, p.stdout)
+                self.assertIn("check MSM_DB", p.stdout + p.stderr)
+                self.assertFalse(os.path.exists(default))
+        p = subprocess.run([os.path.join(BIN, "10km"), "start"], env=env, capture_output=True,
+                           text=True, stdin=subprocess.DEVNULL, timeout=testenv.DEADLINE)
+        self.assertIn(f"its database was created at {os.path.abspath(self.loop.db)}", p.stderr)
+        self.assertIsNone(self.runner())
+
+    def test_the_database_record(self):  # R342
+        """init records the database; a failure to write the record is an error, with no
+        temporary file left; a path through a symlink is the same database."""
+        from tenkm import config, init, msm
+        from unittest import mock
+        env = dict(LOOP_ROOT=self.loop.root, MSM_DB=self.loop.db)
+        with mock.patch.dict(os.environ, env):
+            cfg = config.load(self.loop.root)
+            marker = os.path.join(cfg.state_dir, init.DB_MARKER)
+            os.remove(marker)
+            with mock.patch.object(init.os, "replace", side_effect=OSError(28, "No space left on device")):
+                with self.assertRaises(msm.MSMError) as cm:
+                    init.run(cfg)
+            self.assertIn(f"can't record the database's path in {marker}: No space left", cm.exception.message)
+            self.assertEqual([n for n in os.listdir(cfg.state_dir) if n.endswith(".tmp")], [])
+            self.assertFalse(os.path.exists(marker))
+            init.run(cfg)
+            self.assertEqual(init.recorded_db(cfg), os.path.abspath(self.loop.db))
+            link = os.path.join(self.tmp, "state-link")
+            os.symlink(os.path.dirname(self.loop.db), link)
+            os.remove(self.loop.db)
+            with mock.patch.dict(os.environ, MSM_DB=os.path.join(link, "loop.db")):
+                message = init.has_run_message(config.load(self.loop.root))
+            self.assertNotIn("its database was created at", message)
+            self.assertIn("check MSM_DB", message)
 
     def test_start_refuses_a_missing_database_of_a_loop_that_ran(self):  # R342
         self.dispatch()  # a heartbeat

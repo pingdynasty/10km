@@ -20,6 +20,8 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R8** Notification: Send the operator a message
 **R9** Escalation: Ask the operator or another agent role for assistance or a decision
 **R10** Status: Get a project status report
+**R394** `10km status --json` prints the status report as one JSON object, whose schema is in docs/usage.md; its `format` number changes only when a field is renamed, removed or changes meaning. It lists only the open escalations to the operator and the answered issues the operator raised, at most four of each, the rest counted by severity; long texts are cut with `...`.
+**R399** Without a database, `10km status` exits non-zero with the reason on stderr.
 
 ## Git Repositories and File System
 **R11** There is one loop repo, and one or more project repos configured at kickoff.
@@ -79,7 +81,7 @@ root/central/project-repo2/
 **R371** `set` and `unset` change `config.json`: `set KEY VALUE` gives the setting its value there, `unset KEY` removes it, returning it to its default. msm reads one setting, the tasks per cycle (R326), as 10km's commands read settings (R14), from the loop `LOOP_ROOT` names (else its own checkout's); when `config.json` can't be read, it warns on stderr and uses the default.
 **R372** `set` and `unset` are the operator's: with `LOOP_SESSION` set to a session that isn't an active or done operator session (R87), they refuse with exit status 1. `set` refuses, with exit status 1 and a message saying why: the loop's own settings (R14), saying to change `loop.env`; the state paths (`MSM_DB`, `MSM_LOG`, `USAGE_LOG`), which aren't settings and keep their defaults unless the environment sets them; unknown keys; and a `BUDGET_TOTAL` other than empty or a number above 0.
 **R373** `set` and `unset` write `config.json` atomically, under a lock: a temporary file in the same directory, renamed over it, mode 0600. A `config.json` that can't be read or isn't an object of setting names to strings doesn't stop the loop: its settings are ignored, the error is reported as a configuration error, and `set` and `unset` refuse to replace it. Settings in it that `set` doesn't accept are ignored and reported; `unset` removes them.
-**R391** `10km doctor` warns, without failing, when `AGENT_PATH` isn't set, when the `PATH` agents get doesn't find the loop's own `msm` and `10km` (in its `central/loop/bin`), when `loop.env` sets a 10km setting or a session variable (which then only reach agents' environment), and when it doesn't set a tier's gates (which then fail closed, R392); it fails when `config.json` can't be read or `loop.env` can't be sourced. `10km doctor --fix`, refused from an agent's session as `set` is, first fixes what it safely can and lists each fix: it sets a missing `AGENT_PATH` as `10km create` does (R341), from the `PATH` it was started with, removes from `config.json` the settings `set` doesn't accept, and records missing branch settings and hooks, creating the database only for a loop that has never run: of a loop that has run, it reports the missing database instead. Then it checks as `10km doctor` does.
+**R391** `10km doctor` warns, without failing, when `AGENT_PATH` isn't set, when the `PATH` agents get doesn't find the loop's own `msm` and `10km` (in its `central/loop/bin`), when `loop.env` sets a 10km setting or a session variable (which then only reach agents' environment), and when it doesn't set a tier's gates (which then fail closed, R392); it fails when `config.json` can't be read or `loop.env` can't be sourced. `10km doctor --fix`, refused from an agent's session as `set` is, first fixes what it safely can and lists each fix: it sets a missing `AGENT_PATH` as `10km create` does (R341), from the `PATH` it was started with, removes from `config.json` the settings `set` doesn't accept, and records missing branch settings and hooks, creating the database only for a loop that has never been initialised or run (R342): otherwise it reports the missing database. Then it checks as `10km doctor` does.
 **R392** When `loop.env` can't be sourced at an agent's launch (it fails, or takes over 10 seconds), that is a configuration error, reported as other configuration errors are (the Dispatcher's log; stderr for the operator's commands); the agent is launched without what it would set, and so without gates (R384). `gate` reads a tier's gates from its environment only: when they are unset there, whatever the cause, it fails closed, exiting 2 with a message saying so and running no gate; set but empty, the tier has no gates and passes.
 
 ## State Machine
@@ -311,7 +313,7 @@ Then, by phase:
 **R155** The Dispatcher times out sessions that have run longer than the configured limit. **R156** Operator sessions are never timed out.
 **R157** It asks the launcher to stop the agent (process launcher: SIGTERM, a short grace period, then SIGKILL, each only while the process group is verifiably the agent's: its leader has the handle's pid and start time, or, once the leader has exited, a member started no earlier; a handle whose pid isn't above 1 is never signalled) and sets the session status to expired. **R158** If the launcher cannot confirm the agent stopped, the Dispatcher also creates a non-blocking operator escalation naming the session.
 **R159** The Dispatcher may also expire sessions whose launcher reports them not running, after a start grace period. **R160** Sessions not launched by the Dispatcher have no handle.
-**R361** The status report shows each active session's start time and how long it has run, against its role's time-out (an operator session has none, R156), and each inactive session's end, how long it ran, and how long ago it ended.
+**R361** The status report shows each active session's start time and how long it has been running, against its role's time-out (an operator session has none, R156), and each inactive session's start time, how long it ran, and its status.
 
 Notes:
 **R161** Expired Planners and Curators need no special rule. **R162** The phase hasn't moved, so the next dispatcher run relaunches them. **R163** The next Planner's `cycle create` replaces an open cycle.
@@ -338,7 +340,7 @@ Notes:
 
 ### Start, Pause, Resume, Stop
 **R331** `10km start`, run from the operator's shell (in a session it refuses, R384), starts `run-loop`, which runs a Dispatcher pass every configured interval, in the background unless one is running, and resumes the loop if it is stopped, or starts it (`loop start`) if it has never started.
-**R342** On a loop that has never run (no database, action log or heartbeat), `10km start` (outside a session, R384) runs init first. If the database is missing but the loop has run, it refuses, saying to check `MSM_DB`; so do `10km init`, kickoff and `10km doctor --fix`, which never create the database of a loop that has run, and `10km doctor` names the same cause.
+**R342** On a loop that has never been initialised or run (no database, action log, heartbeat, or record of its database in its state directory), `10km start` (outside a session, R384) runs init first. If the database is missing but the loop has been initialised or has run, it refuses, saying to check `MSM_DB`; so do `10km init`, kickoff and `10km doctor --fix`, which never create a second database, and `10km doctor` names the same cause.
 **R332** At most one `run-loop` runs per loop; another one exits.
 **R333** `10km pause` stops the loop and leaves `run-loop` running.
 **R334** `10km resume` resumes a stopped loop.
@@ -515,3 +517,7 @@ If the selection includes a Planner session:
 **R298** The default notification is to append to NOTIFICATIONS.md in the central loop worktree. **R299** The file is gitignored, so notifications are immediate and don't depend on a merge.
 **R300** Unless given other instructions, the loop only notifies the operator of blocking escalations and fatal errors.
 **R393** The notification commands (`NOTIFY_CMD`, one per line) run in the environment of whoever notifies: an agent's, the operator's (`10km notify`), the Dispatcher's. A notification with a key is sent once; one that failed is retried by the next call with its key, through only the commands that failed, so a command that succeeded doesn't send it again.
+
+## Versions and Releases
+**R396** 10km has a version, `X.Y.Z`. `10km version` and `10km --version` print it with the newest commit of 10km's main branch that the running code includes, and the status report shows the same.
+**R398** A release is a commit on main tagged `vX.Y.Z` with that version; docs/contributing.md says how to make one.

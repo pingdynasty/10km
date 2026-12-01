@@ -197,6 +197,8 @@ Run the commands from your own shell, with `LOOP_ROOT` and `PATH` set as in [Run
 
 ```sh
 10km status               # phase, cycle, Dispatcher, budget, tasks, sessions, issues, audits, repos
+10km status --json        # the same, as JSON (below)
+10km version              # 10km's version and the 10km commit the loop runs
 ```
 
 For example:
@@ -212,25 +214,81 @@ Cycle 1 (open, planned 19:35, 12m ago):
   done  dispatch-fixes  cycle1-worker2-bhuva5n5
 
 Active sessions: 1
-  cycle1-curator-y7hgc9yb  started 19:47  ran 25s of 1h  pid 20940
+  cycle1-curator-y7hgc9yb  started 19:47  running for 25s of 1h  pid 20940
 Waiting to be curated or closed: 3
-  cycle1-planner-48y3tkot  done 19:37  ran 4m   10m ago
-  cycle1-worker1-uru425rs  done 19:44  ran 8m   3m ago
-  cycle1-worker2-bhuva5n5  done 19:46  ran 10m  1m ago
+  cycle1-planner-48y3tkot  started 19:33  ran 4m   done
+  cycle1-worker1-uru425rs  started 19:36  ran 8m   done
+  cycle1-worker2-bhuva5n5  started 19:36  ran 10m  done
 
-Open escalations: 0
+Open escalations to the operator: 1
+  [blocking] Pick a licence  raised 19:35, open for 12m
+Open escalations to other roles: 2
 Open backlog items: 0
-Answered issues: 0
+Answered, for the operator to resolve: 0
 Audits: 0
 
 Repository  Branch  Commit   When     Message
 loop        main    47b55b0  0s ago   Kickoff: goals, plan and settings
 10km        main    e6075ca  54m ago  Metrics: skip trailer values with control characters
+
+10km 0.2.0 (e6075ca)
 ```
 
-Times are local (`TZ`, else the system zone), with the zone in the first line. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)).
+Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. It lists four of the open escalations to you: the highest severity first (blocking, high, low), then the most recent, with the rest counted by severity (`and 6 more: 2 blocking, 3 high, 1 low`), and counts those to other roles; it lists four of the issues you raised that are answered, for you to act on and resolve (`"status": "resolved"`), the same way by their answer, and counts open backlog items. `msm issue list` has the rest. Free text is cut with `...` to keep the report about a page: stop reasons and cycle headlines at 120 characters, cycle reports at 300, task names at 40, issue titles at 80, commit subjects at 72. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that `central/loop`'s branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`; code on a branch `main` hasn't merged shows only the commit where it left `main`, so unmerged changes aren't visible in it. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one), or when the checkout has no `main` (local or a remote's).
 
 Agents raise escalations as issues for the Planner, Curator, Auditor or you. The loop notifies you only of blocking escalations and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
+
+### Status as JSON
+
+`10km status --json` prints the same report as one JSON object, for programs such as mtv; over MCP it is the read tool `status.get`. Times are ISO 8601 in UTC, to the second (`"2026-11-15T18:47:10Z"`), or null when unknown; durations are whole seconds. Nothing is formatted for reading except `budget.error` and what agents and git wrote (titles, headlines, reports, commit subjects); how long ago something happened is `generated_at` minus its time. Fields are added over time; `format` changes only when one is renamed, removed or changes meaning. It is compact, one line, unless stdout is a terminal, where it is indented.
+
+The JSON has the same content and cuts as the text report. Without a database, `10km status` prints nothing on stdout and exits non-zero, saying so on stderr.
+
+```
+{
+ "format": 1,                       the shape's version
+ "project": "proj",                 PROJECT_NAME, else the first project repo
+ "generated_at": "2026-11-15T18:47:10Z",
+ "version": {"tenkm": "0.2.0", "commit": "e6075ca"},   as `10km version`; commit null: unknown
+ "loop": {"stopped": false, "reason": null, "phase": "curate", "cycle": 1, "empty_cycles": 0},
+ "dispatcher": {
+  "last_pass": {"finished_at": "2026-11-15T18:46:30Z", "result": "ok"},   null: none recorded
+  "run_loop": {"running": true, "pid": 4120},                             pid null: not known yet
+  "overdue": false,                 passes overdue on a loop that isn't stopped
+  "interval_secs": 60},             DISPATCH_INTERVAL
+ "budget": {                        null without BUDGET_TOTAL
+  "valid": true, "error": null,     valid false: BUDGET_TOTAL isn't a number above 0, error says why
+  "source": "config.json", "total": 120, "spent": 108, "unit": "credits",   or "dollars"
+  "percent": 90, "dollars_not_counted": false},   true: credits count, some runs reported dollars
+ "cycle": {                         the current cycle, null before the first
+  "id": 1, "status": "open", "planned_at": "2026-11-15T18:35:00Z",
+  "headline": "PH1: ...", "report": null,
+  "tasks": [{"id": "1-1-...", "shortname": "msm-fixes", "status": "done",
+             "session": "cycle1-worker1-uru425rs"}]},
+ "sessions": {
+  "active": [{"name": "cycle1-curator-y7hgc9yb", "role": "curator", "cycle": 1,
+              "started_at": "2026-11-15T18:46:45Z", "running_secs": 25,
+              "timeout_secs": 3600,          null for an operator session (none)
+              "handle": "process:20940:...", "pid": 20940}],   pid: a process launcher's
+  "inactive": [{"name": "cycle1-planner-48y3tkot", "role": "planner", "cycle": 1,
+                "status": "done", "started_at": "2026-11-15T18:33:00Z",
+                "ended_at": "2026-11-15T18:37:00Z", "ran_secs": 240}]},   waiting to be curated or closed
+ "escalations": [{"id": "...", "severity": "blocking",   open, to the operator:
+                  "title": "Pick a licence",             at most 4: highest severity,
+                  "created_at": "2026-11-15T18:35:00Z",  then most recent, first
+                  "open_secs": 730}],
+ "escalations_more": {"blocking": 0, "high": 0, "low": 0},   the rest, by severity
+ "other_escalations": 2,            open, to other roles or none: how many
+ "backlog_open": 0,                 open backlog items: how many
+ "answered": [{"id": "...", "type": "escalation", "severity": "low",   raised by the operator,
+               "title": "...", "answered_at": "..."}],   answered: at most 4, as escalations
+ "answered_more": {"blocking": 0, "high": 0, "low": 0},     the rest, by severity
+ "audits": {"count": 0, "last_at": null},
+ "repos": [{"name": "loop", "branch": "main", "commit": "47b55b0",   each repo's main branch;
+            "committed_at": "2026-11-15T18:47:10Z",                 commit, committed_at and
+            "subject": "Kickoff: goals, plan and settings"}]        subject null: no commits
+}
+```
 
 ### 1. With msm: state only
 
@@ -270,7 +328,7 @@ Without `--now`, running agents finish their work: msm accepts their changes (a 
 
 `run-loop` is optional: anything that runs `10km dispatch` every `DISPATCH_INTERVAL` seconds will do, such as cron (`* * * * * LOOP_ROOT=<root> <root>/central/loop/bin/dispatch >> <root>/.10km/dispatch.log 2>&1`), a systemd timer or launchd. Then use `pause` and `resume`, and start or stop the scheduler yourself. `10km status` shows the last Dispatcher pass, and flags it OVERDUE when passes stop coming while the loop runs.
 
-`10km start` initialises a loop that has never run, and starts one that has never started (`msm loop start`, phase plan); `10km resume` is `msm loop resume`, and `10km pause` is `msm loop stop` with a reason. A stopped loop keeps its state and worktrees. Agents can't restart it: msm refuses loop changes from agent sessions while the loop is stopped. `10km resume` is refused while a blocking escalation assigned to you is open; answer it first.
+`10km start` initialises a loop that has never been initialised or run, and starts one that has never started (`msm loop start`, phase plan); `10km resume` is `msm loop resume`, and `10km pause` is `msm loop stop` with a reason. A stopped loop keeps its state and worktrees. Agents can't restart it: msm refuses loop changes from agent sessions while the loop is stopped. `10km resume` is refused while a blocking escalation assigned to you is open; answer it first.
 
 ### 2. In an operator session: files and repos
 
@@ -362,9 +420,12 @@ sourced, fails. It looks up the gates `loop.env` sets. `doctor --fix` (yours: re
 checks: it sets a missing `AGENT_PATH` as `10km create` does (the loop's
 `central/loop/bin`, then the `PATH` you run it with), removes from `config.json` what
 `set` doesn't accept, and records missing branch settings and hooks, as `10km init`
-does. It creates a missing database only for a loop that has never run; for one that
-has, it says so (`check MSM_DB`) and leaves it to you, since a new, empty database
-would split the loop's state. `10km init`, kickoff and `10km start` refuse the same way, and `10km
+does. It creates a missing database only for a loop that has never been initialised
+or run; for one that has, it says so (`check MSM_DB`) and leaves it to you, since a
+new, empty database would split the loop's state. `10km init` (which `10km create`
+runs) records the database's path in `.10km/database`, so a loop created with its
+database elsewhere (`MSM_DB`) and not started yet is caught too, and the message names
+where its database was created. To start over with a fresh, empty database on purpose (the loop's cycles, sessions, issues and audits are lost), stop the loop (`10km stop --now`), then remove the database and what says the loop has one: `loop.db` and its `loop.db-wal` and `loop.db-shm` (or the files at `MSM_DB`), `actions.log` (or `MSM_LOG`), `dispatch.json` and `database`, all in `<root>/.10km/` by default; `10km init` then creates a new database. `10km init`, kickoff and `10km start` refuse the same way, and `10km
 doctor` reports it as `missing, but this loop has run before: check MSM_DB`. It lists each fix (`fix  ...`, or
 `fix  nothing to fix`); the rest (a broken `config.json`, settings in `loop.env`, a
 missing agent) is yours to fix.
@@ -399,7 +460,9 @@ only.
 
 **Protocol.** MCP revision 2026-07-28 and no other: newline-delimited JSON-RPC 2.0,
 stateless (no `initialize` or `ping`), with the methods `server/discover`,
-`tools/list` and `tools/call`. Every request carries
+`tools/list` and `tools/call`. Every result's `_meta` has
+`io.modelcontextprotocol/serverInfo`, `{"name": "10km", "version": "0.2.0"}`: the 10km
+version. Every request carries
 `io.modelcontextprotocol/protocolVersion` and
 `io.modelcontextprotocol/clientCapabilities` in its `_meta` (without them: -32602);
 `io.modelcontextprotocol/clientInfo` is optional, and its name is the `<client>` in
@@ -455,6 +518,7 @@ context, and clients may pass larger limits):
 | `docs.get` | `name=GOALS\|PLAN\|LEARNINGS` | `{name, text}` from `central/loop` |
 | `repos.status` | | `{repos}`: each central repo's branch, last commit, uncommitted files, ahead/behind |
 | `status.report` | | `10km status`'s `{code, stdout, stderr, secs}` |
+| `status.get` | | the status report as data: `10km status --json`'s object (see [Status as JSON](#status-as-json)), with the 10km version and commit in `version` |
 
 `q` is a case-insensitive substring match. An unknown id, or bad arguments (an
 argument a tool doesn't take included), give a result with `isError: true` and the

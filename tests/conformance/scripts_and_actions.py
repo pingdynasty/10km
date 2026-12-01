@@ -4,6 +4,7 @@ SECTION = "Scripts and Actions"
 S = "tests/test_scripts.py:"
 L = "tests/test_loop.py:"
 RL = "tests/test_requirements_loop.py:"
+J = "tests/test_status_json.py:"
 
 MAP = {
     "R5": ("prompts/kickoff.md", "You set up a new loop with the operator, once, before it starts."),
@@ -21,7 +22,16 @@ MAP = {
             RL + "TestStatus.test_empty_cycles_plural",
             "tests/test_timefmt.py:TestFormat.test_clock_today_other_day_other_year",
             "tests/test_timefmt.py:TestFormat.test_elapsed",
-            "tests/test_timefmt.py:TestParse.test_iso_utc_and_git_offset_are_the_same_instant"],
+            "tests/test_timefmt.py:TestParse.test_iso_utc_and_git_offset_are_the_same_instant",
+            RL + "TestStatus.test_report_shows_loop_cycle_sessions_and_issues"],
+    "R394": [J + "TestCollect.test_golden_json", J + "TestCollect.test_command_prints_the_same_data",
+             J + "TestCollect.test_reads_without_a_write_lock", J + "TestCollect.test_operator_escalations_and_answers",
+             J + "TestCollect.test_reading_never_masks_the_error_that_ended_it", J + "TestCut.test_free_text_is_cut_with_dots",
+             J + "TestCollect.test_long_non_ascii_text_is_cut_and_its_size_reasonable",
+             J + "TestText.test_golden_conforms_to_the_mcp_schema",
+             "tests/test_timefmt.py:TestFormat.test_iso_and_seconds",
+             "tests/test_loopdata.py:TestStatusReport.test_real_10km_status_json"],
+    "R399": J + "TestCollect.test_without_a_database",
 }
 
 PENDING = set()

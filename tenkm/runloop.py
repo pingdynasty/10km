@@ -55,12 +55,20 @@ def run_pass(cfg):
     return subprocess.call(config.command(dispatch_command(cfg)), env=env)
 
 
-def interval():
-    """DISPATCH_INTERVAL, read again before each wait so a change applies."""
+def dispatch_interval(cfg):
+    """DISPATCH_INTERVAL in seconds, as run-loop waits it: a number (fractions too),
+    at least 0; 60 when unset or unreadable. The status report's overdue check uses
+    the same value."""
     try:
-        return max(float(config.load().get("DISPATCH_INTERVAL") or 60), 0.0)
+        value = float(cfg.get("DISPATCH_INTERVAL") or 60)
     except ValueError:
         return 60.0
+    return max(value, 0.0) if value == value and value != float("inf") else 60.0
+
+
+def interval():
+    """DISPATCH_INTERVAL, read again before each wait so a change applies."""
+    return dispatch_interval(config.load())
 
 
 def main(argv=None):

@@ -33,6 +33,11 @@ RUN userdel --remove node \
 COPY --chown=monkey:monkey . /opt/10km
 
 USER monkey
+# A loop `10km create` clones from here needs a local main: its local/main, to merge
+# from, and `10km version`'s commit (docs/requirements.md R396). The image workflow
+# sets it (for a release, to the release); a build from a checkout without one takes
+# origin/main.
+RUN cd /opt/10km && (git show-ref --verify --quiet refs/heads/main || git branch main origin/main || true)
 # TENKM_CONTAINER: run-loop is this container's main process, so `10km mcp`'s
 # loop.start refuses to start another (docs/requirements-mcp.md M65).
 ENV LOOP_ROOT=/home/monkey/loop \

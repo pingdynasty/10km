@@ -24,7 +24,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M9** It is stateless: no `initialize`, `notifications/initialized` or `ping`. It answers each request from that request alone, never from earlier requests on the connection.
 **M10** Every request must carry `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` in its `_meta`. A request missing either is rejected with -32602 (invalid params). `io.modelcontextprotocol/clientInfo` is optional.
 **M11** A request for any other protocol version is rejected with -32022 (`UnsupportedProtocolVersionError`), whose `data` lists the `supported` versions (`["2026-07-28"]`) and the `requested` one.
-**M12** Every result has `resultType: "complete"`, and `io.modelcontextprotocol/serverInfo` in its `_meta`: `{"name": "10km", "version": <the 10km version>}`.
+**M12** Every result has `resultType: "complete"`, and `io.modelcontextprotocol/serverInfo` in its `_meta`: `{"name": "10km", "version": <the 10km version (requirements.md R396)>}`.
 **M13** It serves the methods `server/discover`, `tools/list` and `tools/call`. Any other method gets -32601 (method not found).
 **M14** `server/discover` returns the supported versions (`2026-07-28` only), the capabilities (tools only), and `instructions`: one line naming the loop and its root. Like `tools/list`, it carries `ttlMs` and `cacheScope: "private"`, which MCP requires of a discover result.
 **M15** `tools/list` returns every available tool, always in the same order, with `ttlMs` and `cacheScope: "private"`. The list depends only on how the server was started (`--read-only`), never on earlier requests.
@@ -40,7 +40,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 
 ## Concurrency
 **M25** Requests may be pipelined. Replies may come out of order and carry their request's `id`.
-**M26** Each `tools/call` runs independently, so a slow call (`repos.status`, `status.report`, a write) never delays `loop.changes`, `server/discover` or other reads.
+**M26** Each `tools/call` runs independently, so a slow call (`repos.status`, `status.report`, `status.get`, a write) never delays `loop.changes`, `server/discover` or other reads.
 **M27** Write tools run one at a time, in the order they arrive.
 
 ## Identity and Permissions
@@ -79,9 +79,10 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M54** `docs.get(name=GOALS|PLAN|LEARNINGS)`: that document from the central loop worktree, empty when it doesn't exist.
 **M55** `repos.status()`: each repo's state, as mtv 0.1.
 **M56** `status.report()`: the output of `10km status`, as `{code, stdout, stderr, secs}`, with the 120-second time-out of writes.
+**M114** `status.get()`: the object `10km status --json` prints (requirements.md R394), with `status.report`'s time-out. A failure is `isError: true` with the reason. It is exempt from M57's 16 KB.
 
 ## Payload Budget
-**M57** Each read tool, called with its default parameters, returns under 16 KB on the largest fixture loop.
+**M57** Each read tool but `status.get`, called with its default parameters, returns under 16 KB on the largest fixture loop. `status.get`, which grows with the loop, is exempt.
 
 ## Write Tools
 **M58** `issues.answer(id, resolution, operator?)` runs `msm issue update <id>` setting status `answered` and the resolution.

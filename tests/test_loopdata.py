@@ -299,9 +299,10 @@ class TestGolden(Base):
     def test_golden_tools_cover_spec_reads(self):
         for kind in ('basic', 'full'):
             stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, kind))}
-            # status.report, sessions.search, sessions.worktrees and sessions.terminal_read
-            # have no mtv 0.1 source; tested below and in tests/test_terminal.py.
-            self.assertEqual(stems | {'status.report', 'sessions.search', 'sessions.worktrees',
+            # status.report, status.get, sessions.search, sessions.worktrees and
+            # sessions.terminal_read have no mtv 0.1 source; tested below, in
+            # tests/test_status_json.py and in tests/test_terminal.py.
+            self.assertEqual(stems | {'status.report', 'status.get', 'sessions.search', 'sessions.worktrees',
                                       'sessions.terminal_read'},
                              set(loopdata.ORDER), kind)
 
@@ -334,7 +335,7 @@ class TestToolDefinitions(Base):
             'loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
             'audits.list', 'audits.get', 'sessions.get', 'sessions.search', 'sessions.worktrees', 'sessions.log',
             'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status',
-            'status.report'])
+            'status.report', 'status.get'])
         for t in tools:
             self.assertEqual(set(t), {'name', 'description', 'inputSchema', 'outputSchema', 'handler', 'write'})
             self.assertIs(t['write'], False)
@@ -464,7 +465,9 @@ class TestPayloadBudget(Base):
                         out = t['handler'](args.get(name, {}))
                     except ToolError:
                         continue
-                    self.assertLess(len(json.dumps(out).encode()), BUDGET)
+                    # M57, M114: status.get is exempt from the budget; reasonable, though
+                    limit = 4 * BUDGET if name == 'status.get' else BUDGET
+                    self.assertLess(len(json.dumps(out).encode()), limit)
 
 
 class SessionsBase(Base):
@@ -863,6 +866,47 @@ class TestStatusReport(Base):
         self.assertIsInstance(out['secs'], float)
         self.assertEqual(validate(out, loopdata.OUT['status.report']), [])
 
+    def test_status_get_runs_10km_status_json(self):
+        """M114: the object `10km status --json` prints, for the loop's root."""
+        root, _ = self.loop('basic')
+        stub = self.stub('import json, os, sys\n'
+                         'print(json.dumps({"argv": sys.argv[1:], "root": os.environ["LOOP_ROOT"]}))\n')
+        self.assertEqual(self.call(LoopData(root, tenkm=stub), 'status.get'),
+                         {'argv': ['status', '--json'], 'root': root})
+
+    def test_status_get_output_truncated(self):
+        """M114: output over status.get's cap is a tool error that says so."""
+        root, _ = self.loop('basic')
+        stub = self.stub('import sys\nsys.stdout.write("{" + " " * 300 + "}")\n')
+        with mock.patch.object(loopdata, 'STATUS_JSON_CAP', 100), self.assertRaises(ToolError) as cm:
+            self.call(LoopData(root, tenkm=stub), 'status.get')
+        self.assertIn('output truncated', str(cm.exception))
+        with mock.patch.object(loopdata, 'STATUS_JSON_CAP', 1000):   # under it: whole
+            self.assertEqual(self.call(LoopData(root, tenkm=stub), 'status.get'), {})
+
+    def test_status_get_errors(self):
+        """M114: a non-zero exit, output that isn't a JSON object, or a time-out is a tool error."""
+        root, _ = self.loop('basic')
+        for body, words in (('import sys\nprint("{}")\nprint("bad", file=sys.stderr)\nsys.exit(3)\n',
+                             'exited 3: bad'),
+                            ('print("Loop: running")\n', 'no JSON object'),
+                            ('print("[1, 2]")\n', 'no JSON object')):
+            with self.subTest(body=body), self.assertRaises(ToolError) as cm:
+                self.call(LoopData(root, tenkm=self.stub(body)), 'status.get')
+            self.assertIn(words, str(cm.exception))
+        with self.assertRaises(ToolError) as cm:
+            LoopData(root, tenkm=self.stub('import time\ntime.sleep(60)\n'), status_timeout=0.5).status_get()
+        self.assertIn('timed out', str(cm.exception))
+
+    def test_real_10km_status_json(self):
+        """M114, R394: this checkout's `10km status --json` on each fixture conforms to the outputSchema."""
+        for kind in FIXTURES:
+            with self.subTest(fixture=kind):
+                root, data = self.loop(kind)
+                out = self.call(data, 'status.get')
+                self.assertEqual(validate(out, loopdata.OUT['status.get']), [])
+                self.assertEqual(out['format'], 1)
+
     def test_timeout(self):
         """M56: killed after the time-out (120 s by default)."""
         self.assertEqual(loopdata.STATUS_TIMEOUT, 120)
@@ -1201,6 +1245,11 @@ class TestDataRules(Base):
         data = LoopData(root)
         for t in read_tools(data):
             if t['name'] == 'status.report':
+                continue
+            if t['name'] == 'status.get':   # M114: says so without running 10km status
+                with self.assertRaises(ToolError) as cm:
+                    t['handler']({})
+                self.assertIn('No loop database', str(cm.exception))
                 continue
             args = {'cycles.get': {'id': 1}, 'audits.get': {'id': 1}, 'tasks.get': {'id': 'x'},
                     'issues.get': {'id': 'x'}, 'sessions.get': {'name': 'x'}, 'sessions.log': {'name': 'x'},

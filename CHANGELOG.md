@@ -1,0 +1,69 @@
+# Changelog
+
+The notable changes in each release of 10km. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). How to make a release:
+[docs/contributing.md](docs/contributing.md#releases).
+
+## [Unreleased] (0.2.0)
+
+### Added
+
+- `10km version` and `10km --version`: the 10km version and the newest commit of
+  10km's `main` the loop includes, such as `10km 0.2.0 (a1b2c3d)`, or
+  `10km 0.2.0 (unknown)` when git can't read the checkout (R396).
+- `10km status --json`: the status report as a JSON object, with ISO 8601 UTC times
+  and durations in seconds, documented in docs/usage.md (R394). It is compact
+  unless stdout is a terminal.
+- `10km mcp`: the read tool `status.get`, the object `10km status --json` prints
+  (M114).
+- The status report ends with the version line (R396).
+- `__version__` in `tenkm/__init__.py`, `CHANGELOG.md`, and `scripts/check-release`,
+  which the image workflow runs on a `v*` tag so that a release is published only
+  when the tag, `__version__` and this file agree (R398).
+
+### Changed
+
+- `10km status` shows sessions by their start and duration: `started 19:47  running
+  for 25s of 1h` for active ones, `started 19:37  ran 4m  done` for those
+  waiting to be curated (R361); open escalations as `raised 19:35, open for 12m`
+  rather than `since 19:35, 12m ago`. It lists only the open escalations to the
+  operator (counting those to other roles) and the answered issues the operator
+  raised, four of each by severity then most recent, the rest counted by severity,
+  and cuts long free text with `...` (R394).
+- `10km mcp`'s `serverInfo.version` is the 10km version (`0.2.0`), no longer
+  `git describe` of its checkout (M12); the commit is in `status.get`'s `version`.
+- The image's `latest` tag is the newest release: a release tag publishes `X.Y.Z`,
+  and `latest` when it is the highest release; builds of `main` publish `main` (no
+  longer `latest`) (R398). The newest release is the highest `vX.Y.Z` tag on `main`
+  that passes `scripts/check-release`. The weekly run rebuilds `main` and the newest
+  release (`X.Y.Z` and `latest`, smoke-tested) on newer base packages, without the
+  build cache. A release image's local `main` is the release.
+
+### Fixed
+
+- The image no longer contains a GitHub Actions job token: `actions/checkout`
+  wrote it into `.git/config`, which the image ships. Images published before this
+  (v0.1.0 and builds of `main`) contain one, expired when its job ended.
+- `10km status` on a loop without a database says so (`no database at ...`) and
+  exits non-zero, instead of a traceback (R399).
+- A loop created with its database elsewhere (`MSM_DB`) but never started was taken
+  for one that never ran when `MSM_DB` was forgotten, so `10km start` created a
+  second, empty database. `10km init` now records the database's path in
+  `.10km/database`, and start, init, kickoff and `doctor --fix` refuse, saying to
+  check `MSM_DB` and where the database was created (R342).
+
+## [0.1.0] - 2026-11-30
+
+The first release: 10km as it was on `main` at commit e197e8e, before it had a
+version in its code.
+
+- The loop: Planner, Workers, Curator and Auditor sessions, dispatched by
+  `run-loop` or any scheduler, with the `msm` state machine and its database.
+- Operator sessions from a shell or an MCP client: one-shot, interactive on a
+  terminal, stop and cancel.
+- `10km mcp`: the loop over MCP (revision 2026-07-28), read tools for mtv and agents,
+  and write tools for the operator.
+- Settings with one home each (`10km config`, `loop.env`), a budget, gates,
+  notifications, metrics and `10km doctor`.
+- The container image `ghcr.io/<owner>/10km`.

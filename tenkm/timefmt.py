@@ -69,3 +69,17 @@ def ago(t, ref=None):
     """`since` with " ago": "3m ago"."""
     text = since(t, ref)
     return text if text == "?" else f"{text} ago"
+
+
+def iso(t):
+    """`t` in ISO 8601 UTC to the second, "2026-11-15T18:47:10Z"; None if
+    unreadable (`10km status --json`, R394)."""
+    t = parse(t)
+    return None if t is None else t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def seconds(t, ref=None):
+    """Whole seconds from `t` to `ref` (default: now), at least 0; None if either
+    is unreadable."""
+    t, ref = parse(t), (now() if ref is None else parse(ref))
+    return None if t is None or ref is None else max(0, int((ref - t).total_seconds()))

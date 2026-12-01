@@ -206,7 +206,8 @@ class TestPayloadBudget(ReadCase):
             for (tool, args), message in zip(calls, self.call_all(c, calls)):
                 with self.subTest(fixture=kind, tool=tool):
                     size = len(json.dumps(message["result"], separators=(",", ":")).encode())
-                    self.assertLess(size, BUDGET, f"{kind}: {tool} {args}: {size} bytes")
+                    limit = 4 * BUDGET if tool == "status.get" else BUDGET  # M57 exempts it
+                    self.assertLess(size, limit, f"{kind}: {tool} {args}: {size} bytes")
 
 
 class TestSdkConformance(unittest.TestCase):
