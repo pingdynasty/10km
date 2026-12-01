@@ -220,6 +220,7 @@ class TestReleaseCheck(unittest.TestCase):
         self.assertRegex(text, rf"(?m)^## \[(Unreleased\] \({__version__}\)|{__version__}\])")
 
 
+CREDENTIALS = 'grep -qiE "extraheader|credential\\.|ghs_|ghp_|://[^/]*@"'
 WORKFLOW = os.path.join(testenv.CODE, ".github", "workflows", "image.yml")
 
 
@@ -337,23 +338,27 @@ class TestWorkflow(unittest.TestCase):
                 self.assertIn(check, text)
                 self.assertIn('v=$(/opt/10km/bin/10km version) && [ -n "$v" ] ||', text)
                 self.assertIn('case "$v" in *"(unknown)"*)', text)
-                self.assertIn('grep -qiE "extraheader|authorization|x-access-token" /opt/10km/.git/config',
-                              text)
+                self.assertIn("git -C /opt/10km config --includes --list --show-origin", text)
+                self.assertEqual(text.count(CREDENTIALS), 2, text)   # the image, and the build context
+                self.assertIn("git config --local --includes --list --show-origin", text)
         self.assertIn('echo "version_check=$([ -f tenkm/version.py ] && echo yes || echo no)"',
                       job(workflow(), "rebuild-release"))
 
     def test_no_token_in_the_checkouts(self):  # R398: .git ships in the image
-        """Every checkout is without persisted credentials (actions/checkout would write
-        the job's token into .git/config, which COPY puts in the image); the one fetch
-        that needs it gets it on its command line only, on a copy of .git."""
-        text = workflow()
-        self.assertEqual(text.count("uses: actions/checkout@v4"), text.count("persist-credentials: false"))
+        """Every checkout of every workflow is without persisted credentials
+        (actions/checkout would write the job's token into .git/config, which COPY puts
+        in the image); the one fetch that needs it gets it through git's GIT_CONFIG_*
+        environment, not argv or a config file, on a copy of .git."""
+        folder = os.path.dirname(WORKFLOW)
+        for name in sorted(os.listdir(folder)):
+            with self.subTest(workflow=name), open(os.path.join(folder, name)) as f:
+                text = f.read()
+                self.assertEqual(text.count("uses: actions/checkout@"), text.count("persist-credentials: false"))
         with open(os.path.join(testenv.CODE, "scripts", "still-newest")) as f:
             script = f.read()
-        self.assertIn('git --git-dir="$copy/git" "$@" fetch', script)
+        self.assertIn("GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader", script)
         code = [line for line in script.splitlines() if not line.lstrip().startswith("#")]
-        self.assertFalse([line for line in code if "git config" in line or "extraheader" in line
-                          and "-c " not in line])
+        self.assertFalse([line for line in code if "git config" in line or " -c " in line])
 
     def test_newest_release_skips_stray_tags(self):  # R398
         """scripts/newest-release: the highest vX.Y.Z (semver order) on origin/main that
@@ -413,7 +418,7 @@ class TestWorkflow(unittest.TestCase):
         r.git("push", "-q", "origin", "main:refs/heads/main", "v0.2.0")
         still = os.path.join(r.path, "scripts", "still-newest")
         p, out = r.run(f"{still} v0.2.0")
-        self.assertEqual((p.stdout, p.returncode), ("latest=true\n", 0), p.stderr)
+        self.assertEqual((out, p.returncode), ("latest=true\n", 0), p.stderr)
         r.git("switch", "-q", "-c", "later")       # v0.3.0, released by someone else
         r.release("0.3.0")
         r.git("push", "-q", "origin", "later:refs/heads/main", "v0.3.0")
@@ -423,9 +428,13 @@ class TestWorkflow(unittest.TestCase):
         r.git("update-ref", "refs/remotes/origin/main", tag)
         before = (r.git("for-each-ref"), r.git("config", "--list", "--local"))
         p, out = r.run(f"{still} v0.2.0", GITHUB_TOKEN="t0ken")
-        self.assertEqual((p.stdout, p.returncode), ("latest=false\n", 0), p.stderr)
+        self.assertEqual((out, p.returncode), ("latest=false\n", 0), p.stderr)
         self.assertEqual((r.git("for-each-ref"), r.git("config", "--list", "--local")), before)
         self.assertNotIn("t0ken", testenv.read(os.path.join(r.path, ".git", "config")))
+        r.git("remote", "set-url", "origin", os.path.join(r.path, "no-such-remote"))
+        p, out = r.run(f"{still} v0.2.0")   # a failed fetch: no latest, and the push goes on
+        self.assertEqual((out, p.returncode), ("latest=false\n", 0), p.stderr)
+        self.assertIn("::warning::still-newest: fetching the remote's tags and main failed", p.stdout)
 
     def test_the_weekly_run_rebuilds_the_newest_release(self):  # R398
         """rebuild-release, on the schedule, not waiting for main's build: checks out the
@@ -460,7 +469,16 @@ class TestWorkflow(unittest.TestCase):
                                                   "version_check=no\n"), p.stderr)   # no tenkm/version.py
         self.assertEqual(r.git("rev-parse", "refs/heads/main"), tag)   # the release's main
 
-        self.assertIn('"$RUNNER_TEMP/scripts/still-newest" "$TAG"', rebuild)
+        # Then the still-newest step, for real, with the scripts the first step copied.
+        origin = tempfile.mkdtemp(prefix="10km-wf-origin-")
+        self.addCleanup(shutil.rmtree, origin, ignore_errors=True)
+        r.git("init", "-q", "--bare", origin)
+        r.git("remote", "add", "origin", origin)
+        r.git("push", "-q", "origin", "refs/remotes/origin/main:refs/heads/main", "v0.2.0")
+        still = re.search(r"id: newest\n.*?\n        run: '([^\n]*)'\n", rebuild, re.S).group(1)
+        self.assertEqual(still, '"$RUNNER_TEMP/scripts/still-newest" "$TAG"')
+        p, out = r.run(still, TAG="v0.2.0")
+        self.assertEqual((p.returncode, out), (0, "latest=true\n"), p.stderr + p.stdout)
         self.assertIn("org.opencontainers.image.revision=${{ steps.release.outputs.sha }}", rebuild)
         self.assertIn("org.opencontainers.image.version=${{ steps.release.outputs.version }}", rebuild)
 

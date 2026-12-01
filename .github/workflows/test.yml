@@ -19,6 +19,8 @@ jobs:
         python-version: ["3.9", "3.14"]   # M105: the oldest supported and the newest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # the tests need no token
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}

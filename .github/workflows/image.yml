@@ -66,6 +66,13 @@ jobs:
         # `10km version`'s commit) is the release, not main's tip.
         if: github.ref_type == 'tag'
         run: git branch -f main HEAD
+      - name: No git credentials in the build context
+        # .git ships in the image (and in the arm64 build the push makes)
+        run: |
+          if git config --local --includes --list --show-origin \
+              | grep -qiE "extraheader|credential\.|ghs_|ghp_|://[^/]*@"; then
+            echo "the build context's .git has git credentials" >&2; exit 1
+          fi
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - name: Build for the smoke test
@@ -88,8 +95,9 @@ jobs:
             set -e
             /opt/10km/tests/smoke.sh
             cd /opt/10km && python3 -m unittest tests/test_scenarios.py
-            if grep -qiE "extraheader|authorization|x-access-token" /opt/10km/.git/config; then
-              echo "smoke: /opt/10km/.git/config holds git credentials" >&2; exit 1
+            if git -C /opt/10km config --includes --list --show-origin \
+                | grep -qiE "extraheader|credential\.|ghs_|ghp_|://[^/]*@"; then
+              echo "smoke: /opt/10km has git credentials in its config" >&2; exit 1
             fi
             if [ "$VERSION_CHECK" = yes ]; then
               v=$(/opt/10km/bin/10km version) && [ -n "$v" ] || { echo "smoke: 10km version failed" >&2; exit 1; }
@@ -103,7 +111,7 @@ jobs:
         # older release, a manual run on an older tag, or a newer release tagged while
         # this ran, must not move it back.
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then scripts/still-newest "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then scripts/still-newest "$GITHUB_REF_NAME"
           else echo latest=false >> "$GITHUB_OUTPUT"; fi
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -167,6 +175,14 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           # `10km version` came with v0.2.0 too.
           echo "version_check=$([ -f tenkm/version.py ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+      - name: No git credentials in the build context
+        # .git ships in the image (and in the arm64 build the push makes)
+        if: steps.release.outputs.tag != ''
+        run: |
+          if git config --local --includes --list --show-origin \
+              | grep -qiE "extraheader|credential\.|ghs_|ghp_|://[^/]*@"; then
+            echo "the build context's .git has git credentials" >&2; exit 1
+          fi
       - uses: docker/setup-qemu-action@v3
         if: steps.release.outputs.tag != ''
       - uses: docker/setup-buildx-action@v3
@@ -192,8 +208,9 @@ jobs:
             set -e
             /opt/10km/tests/smoke.sh
             cd /opt/10km && python3 -m unittest tests/test_scenarios.py
-            if grep -qiE "extraheader|authorization|x-access-token" /opt/10km/.git/config; then
-              echo "smoke: /opt/10km/.git/config holds git credentials" >&2; exit 1
+            if git -C /opt/10km config --includes --list --show-origin \
+                | grep -qiE "extraheader|credential\.|ghs_|ghp_|://[^/]*@"; then
+              echo "smoke: /opt/10km has git credentials in its config" >&2; exit 1
             fi
             if [ "$VERSION_CHECK" = yes ]; then
               v=$(/opt/10km/bin/10km version) && [ -n "$v" ] || { echo "smoke: 10km version failed" >&2; exit 1; }
@@ -205,7 +222,7 @@ jobs:
         # copy of .git: the build context stays as tested.
         id: newest
         if: steps.release.outputs.tag != ''
-        run: '"$RUNNER_TEMP/scripts/still-newest" "$TAG" >> "$GITHUB_OUTPUT"'
+        run: '"$RUNNER_TEMP/scripts/still-newest" "$TAG"'
         env:
           TAG: ${{ steps.release.outputs.tag }}
           GITHUB_TOKEN: ${{ github.token }}

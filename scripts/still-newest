@@ -1,25 +1,35 @@
 #!/bin/sh
 # Usage: scripts/still-newest <tag>
 #
-# Prints latest=true if <tag> is the newest release (scripts/newest-release) on the
-# remote now, else latest=false: for the image workflow, right before it pushes
-# `latest`, so a release tagged while it ran keeps `latest`. It fetches the remote's
-# tags and main into a copy of .git in a temporary directory, leaving the checkout
-# (the image's build context) untouched. GITHUB_TOKEN, if set, is passed to that one
-# fetch only, never written to a git config.
-set -e
+# Writes latest=true if <tag> is the newest release (scripts/newest-release) on the
+# remote now, else latest=false, to $GITHUB_OUTPUT (stdout without it): for the image
+# workflow, right before it pushes `latest`, so a release tagged while it ran keeps
+# `latest`. It fetches the remote's tags and main into a copy of .git in a temporary
+# directory, leaving the checkout (the image's build context) untouched. GITHUB_TOKEN,
+# if set, reaches that one fetch through git's GIT_CONFIG_* environment: never argv,
+# never a config file. If the fetch or the check fails (network, a clobbered tag), it
+# warns (::warning::) and writes latest=false: the push goes on, without `latest`.
 tag=${1:?usage: scripts/still-newest <tag>}
+out=${GITHUB_OUTPUT:-/dev/stdout}
 here=$(cd "$(dirname "$0")" && pwd -P)
-top=$(git rev-parse --show-toplevel)
-copy=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/still-newest.XXXXXX")
+top=$(git rev-parse --show-toplevel) || exit 1
+copy=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/still-newest.XXXXXX") || exit 1
 trap 'rm -rf "$copy"' EXIT
-cp -R "$top/.git" "$copy/git"
+fail() {
+    echo "::warning::still-newest: $1; not tagging latest"
+    echo latest=false >> "$out"
+    exit 0
+}
+cp -R "$top/.git" "$copy/git" || fail "can't copy .git"
 if [ -n "$GITHUB_TOKEN" ]; then
     auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
-    set -- -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth"
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+        GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+        git --git-dir="$copy/git" fetch -q --tags origin "+refs/heads/main:refs/remotes/origin/main" \
+        || fail "fetching the remote's tags and main failed"
 else
-    set --
+    git --git-dir="$copy/git" fetch -q --tags origin "+refs/heads/main:refs/remotes/origin/main" \
+        || fail "fetching the remote's tags and main failed"
 fi
-git --git-dir="$copy/git" "$@" fetch -q --tags origin "+refs/heads/main:refs/remotes/origin/main"
-newest=$("$here/newest-release" "$copy/git" origin/main)
-if [ "$newest" = "$tag" ]; then echo latest=true; else echo latest=false; fi
+newest=$("$here/newest-release" "$copy/git" origin/main) || fail "newest-release failed"
+if [ "$newest" = "$tag" ]; then echo latest=true >> "$out"; else echo latest=false >> "$out"; fi
