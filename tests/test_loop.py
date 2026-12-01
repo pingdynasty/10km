@@ -646,6 +646,26 @@ class TestNotify(LoopCase):
 
 
 class TestSessions(LoopCase):
+    def test_every_agent_gets_its_sessions_scratch_directory(self):  # R18 R384
+        s = sessions.create(self.cfg, "operator", "alice")
+        name, directory = s["name"], s["working_directory"]
+        scratch = os.path.join(directory, "scratch")
+        self.assertTrue(os.path.isdir(scratch))
+        write(config.loop_env_path(self.root), 'SCRATCH_DIR=/from/loop.env\n')
+        with mock.patch.dict(os.environ, SCRATCH_DIR="/from/the/caller"):
+            agent = dispatch.Pass(self.cfg).agent_env(name, os.path.join(directory, "p"), "hi",
+                                                      directory)
+            operator = opsessions.operator_env(self.cfg, name)
+            kickoff = opsessions.operator_env(self.cfg)
+        self.assertEqual((agent["SCRATCH_DIR"], operator["SCRATCH_DIR"]), (scratch, scratch))
+        self.assertNotIn("SCRATCH_DIR", kickoff)  # no session, no scratch directory
+        os.rmdir(scratch)  # a session from before 10km made one: made at the launch
+        dispatch.Pass(self.cfg).agent_env(name, os.path.join(directory, "p"), "hi", directory)
+        self.assertTrue(os.path.isdir(scratch))
+        os.rmdir(scratch)
+        opsessions.operator_env(self.cfg, name)
+        self.assertTrue(os.path.isdir(scratch))
+
     @testenv.slow
     def test_creates_branch_and_worktree_in_every_repo(self):
         s = sessions.create(self.cfg, "operator", "mars")

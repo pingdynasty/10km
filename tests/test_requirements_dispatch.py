@@ -10,6 +10,9 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
+from io import StringIO
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -18,7 +21,7 @@ from testenv import BIN, SUFFIX, wait_for  # noqa: E402
 from test_curate_scripts import CurateScriptCase  # noqa: E402
 from test_loop import LoopCase  # noqa: E402
 from test_scripts import ScriptCase  # noqa: E402
-from tenkm import dispatch, sessions  # noqa: E402
+from tenkm import dispatch, msm, sessions  # noqa: E402
 
 
 @testenv.slow
@@ -428,6 +431,220 @@ class TestLoopControl(ScriptCase):
         self.assertIn("OVERDUE", self.loop.ok("10km", "status"))
         self.loop.msm("loop", "stop", "operator")
         self.assertNotIn("OVERDUE", self.loop.ok("10km", "status"))  # stopped: not due
+
+
+class TestLaunchBackoff(LoopCase):
+    """R401: quick deaths in a row hold a role's launches, with a doubling wait and
+    one notice per streak. Sessions are seeded as rows and each pass gets a fixed
+    `now`, so nothing waits on the clock and no agent is launched."""
+
+    T0 = datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc)
+    QUICK, LONG = 200, 3 * 3600  # seconds a session lived
+
+    def seed(self, role, lives, after=None):
+        """Ended sessions of role, oldest first, from (status, seconds lived), each
+        started 10 minutes after the one before, the first at T0 (or 10 minutes
+        after `after`). Returns when the newest ended."""
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        first = self.T0 if after is None else after + timedelta(minutes=10)
+        with self.m() as m:
+            n = m.one("SELECT COUNT(*) FROM sessions WHERE role = ?", role)[0]
+            for i, (status, lived) in enumerate(lives):
+                start = first + timedelta(minutes=10 * i)
+                end = start + timedelta(seconds=lived)
+                m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at) "
+                             "VALUES (?, ?, ?, ?, ?)", (f"{role}-seed{n + i}", role, status,
+                                                         start.strftime(fmt), end.strftime(fmt)))
+        return end
+
+    def quick(self, n):
+        return [("expired", self.QUICK)] * n
+
+    def held(self, role, now, cfg=None):
+        return dispatch.Pass(cfg or self.cfg, now=now).held(role)
+
+    def notifications(self):
+        return testenv.read(os.path.join(self.cfg.central, "loop", "NOTIFICATIONS.md")) \
+            if os.path.exists(os.path.join(self.cfg.central, "loop", "NOTIFICATIONS.md")) else ""
+
+    def test_quick_deaths_hold_the_role_logged_and_notified_once(self):  # R401
+        self.start_loop()
+        end = self.seed("curator", self.quick(3))
+        p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=60))
+        out = StringIO()
+        with redirect_stdout(out):
+            self.assertFalse(p.launch("curator"))
+        self.assertIn("launch curator held: 3 quick deaths, retry after "
+                      f"{end + timedelta(seconds=180):%Y-%m-%dT%H:%M:%SZ}", out.getvalue())
+        self.assertEqual(len(self.sessions("curator")), 3)  # none launched
+        [(title, body, priority, key)] = p.notices
+        self.assertEqual((title, priority), ("curator launches held: 3 quick deaths", "critical"))
+        self.assertIn("curator-seed2", body)
+        p.flush()
+        with redirect_stdout(StringIO()):
+            again = dispatch.Pass(self.cfg, now=end + timedelta(seconds=120))
+            self.assertTrue(again.held("curator"))
+            again.flush()
+        self.assertEqual(self.notifications().count("curator launches held"), 1)
+        self.assertFalse(self.held("curator", end + timedelta(seconds=180)))  # the wait is over
+        self.assertEqual(key, "launch-held-curator-curator-seed0")  # the streak's first
+
+    def test_the_hold_doubles_up_to_the_cap(self):  # R401
+        with redirect_stdout(StringIO()):
+            end = self.seed("curator", self.quick(5))  # 180 * 2^2 = 720 s
+            self.assertTrue(self.held("curator", end + timedelta(seconds=719)))
+            self.assertFalse(self.held("curator", end + timedelta(seconds=720)))
+            end = self.seed("planner", self.quick(9))  # 180 * 2^6 is over the 1800 s cap
+            self.assertTrue(self.held("planner", end + timedelta(seconds=1799)))
+            self.assertFalse(self.held("planner", end + timedelta(seconds=1800)))
+            cfg = self.reload(LAUNCH_BACKOFF="10", LAUNCH_BACKOFF_MAX="15")
+            self.assertTrue(self.held("planner", end + timedelta(seconds=14), cfg))
+            self.assertFalse(self.held("planner", end + timedelta(seconds=15), cfg))
+
+    def test_a_done_or_long_lived_session_ends_the_streak(self):  # R401
+        for role, lives in (("curator", self.quick(3) + [("done", self.QUICK)]),
+                            ("planner", self.quick(3) + [("expired", self.LONG)]),
+                            ("auditor", [("expired", self.LONG)] + self.quick(2))):
+            end = self.seed(role, lives)
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=10))
+            self.assertFalse(p.held(role), role)
+            self.assertEqual(p.notices, [], role)
+        end = self.seed("worker", self.quick(3))  # the window is a setting
+        cfg = self.reload(LAUNCH_FAIL_WINDOW="100")
+        self.assertFalse(self.held("worker", end + timedelta(seconds=10), cfg))
+
+    def test_the_end_of_a_streak_allows_a_new_notice(self):  # R401
+        end = self.seed("curator", self.quick(3))
+        with redirect_stdout(StringIO()):
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=10))
+            self.assertTrue(p.held("curator"))
+            p.flush()
+            end = self.seed("curator", [("done", self.LONG)], after=end)
+            self.assertFalse(self.held("curator", end))  # forgets the notice
+            end = self.seed("curator", self.quick(3), after=end)
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=10))
+            self.assertTrue(p.held("curator"))
+            p.flush()
+        self.assertEqual(self.notifications().count("curator launches held"), 2)
+
+    def test_the_settings_are_set_and_shown_as_10km_settings(self):  # R400
+        from tenkm import config, configcmd
+        self.assertEqual({k: v for k, v in config.shown_settings(self.cfg).items()
+                          if k.startswith("LAUNCH_")},
+                         {"LAUNCH_FAIL_LIMIT": "3", "LAUNCH_FAIL_WINDOW": "900",
+                          "LAUNCH_BACKOFF": "180", "LAUNCH_BACKOFF_MAX": "1800"})
+        with redirect_stdout(StringIO()):
+            self.assertEqual(configcmd.main(self.cfg, ["set", "launch.backoff.max", "600"]), 0)
+        cfg = config.load()
+        self.assertEqual((cfg["LAUNCH_BACKOFF_MAX"], cfg.source("LAUNCH_BACKOFF_MAX")),
+                         ("600", "config.json"))
+        end = self.seed("worker", self.quick(8))
+        with redirect_stdout(StringIO()):
+            self.assertTrue(self.held("worker", end + timedelta(seconds=599), cfg))
+        self.assertFalse(self.held("worker", end + timedelta(seconds=600), cfg))
+
+    def test_the_hold_is_per_role_and_can_be_disabled(self):  # R401
+        end = self.seed("curator", self.quick(4))
+        now = end + timedelta(seconds=10)
+        with redirect_stdout(StringIO()):
+            self.assertTrue(self.held("curator", now))
+        self.assertFalse(self.held("worker", now))
+        self.assertFalse(self.held("curator", now, self.reload(LAUNCH_FAIL_LIMIT="0")))
+        with redirect_stdout(StringIO()):
+            self.assertTrue(self.held("curator", now, self.reload(LAUNCH_FAIL_LIMIT="4")))
+        self.assertFalse(self.held("curator", now, self.reload(LAUNCH_FAIL_LIMIT="5")))
+
+    def test_rows_started_together_are_ordered_by_insertion(self):  # R401
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        start = self.T0.strftime(fmt)
+        end = (self.T0 + timedelta(seconds=self.QUICK)).strftime(fmt)
+        with self.m() as m:
+            for i, status in enumerate(["expired"] * 3 + ["done"]):  # the done one is newest
+                m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at) "
+                             "VALUES (?, 'worker', ?, ?, ?)", (f"w{i}", status, start, end))
+        self.assertEqual(dispatch.Pass(self.cfg).quick_deaths("worker"), [])
+
+    def test_a_new_streak_notifies_again(self):  # R401
+        end = self.seed("curator", self.quick(3))
+        with redirect_stdout(StringIO()):
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=10))
+            self.assertTrue(p.held("curator"))
+            p.flush()
+            dispatch.reset_launches(self.cfg, now=end)  # ends the streak, nothing forgotten
+            end = self.seed("curator", self.quick(3), after=end)
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=10))
+            self.assertTrue(p.held("curator"))
+            self.assertEqual(len(dispatch.Pass(self.cfg).quick_deaths("curator")), 3)
+            p.flush()
+        self.assertEqual(self.notifications().count("curator launches held"), 2)
+
+    def execute_phase(self, tasks=4):
+        """A started loop in the execute phase, with `tasks` waiting tasks."""
+        with self.m() as m:
+            m.loop_start()
+            planner = m.session_create("planner")["name"]
+        with msm.transaction(self.cfg.db, caller=planner) as m:
+            m.cycle_create({"planner_session": planner, "headline": "h", "tasks": [
+                {"shortname": f"t{i}", "instructions": "i", "branch": planner}
+                for i in range(tasks)]})
+            m.session_status(planner, "done")
+
+    def active(self, role):
+        return [s["name"] for s in self.sessions(role) if s["status"] == "active"]
+
+    def test_after_the_hold_one_trial_launch_at_a_time(self):  # R401
+        """With a fake launcher whose agents are always alive, so what each pass
+        launches depends only on the sessions and the pass's `now`, not on real
+        processes, the host's load or the wall clock."""
+        launched = []
+
+        class Launcher:  # the launcher interface (tenkm.launchers), nothing started
+            @staticmethod
+            def launch(cfg, session, role, env, log_path):
+                launched.append(session["name"])
+                return f"fake:{session['name']}"
+
+            alive = staticmethod(lambda cfg, handle: True)
+            stop = staticmethod(lambda cfg, handle: True)
+
+        self.execute_phase()
+        self.seed("worker", self.quick(3))  # long ago: the hold is over
+        out = StringIO()
+        with mock.patch("tenkm.launchers.get", return_value=Launcher), \
+                redirect_stdout(out):
+            dispatch.Pass(self.cfg).run()
+            self.assertEqual(len(launched), 1)  # one trial, not four
+            [trial] = launched
+            with self.m() as m:
+                started = dispatch.parse_time(m.get_row("session", trial)["started_at"])
+            dispatch.Pass(self.cfg, now=started + timedelta(seconds=600)).run()
+            self.assertEqual(launched, [trial])  # it may still die quickly: held
+            self.assertIn(f"launch worker held: 3 quick deaths, trial {trial} running",
+                          out.getvalue())
+            # It outlived the window (900 s): the other three tasks' Workers launch.
+            dispatch.Pass(self.cfg, now=started + timedelta(seconds=901)).run()
+        self.assertEqual(len(launched), 4, out.getvalue())
+        self.assertEqual(sorted(self.active("worker")), sorted(launched))
+
+    def test_agents_stopped_by_the_operator_are_no_quick_deaths(self):  # R401 R336
+        from tenkm import control
+        self.cfg = self.reload(LOOP_AGENT="sleep 300")
+        self.execute_phase(tasks=3)
+        with redirect_stdout(StringIO()):
+            dispatch.Pass(self.cfg).run()
+            self.assertEqual(len(self.active("worker")), 3)
+            self.assertEqual(control.pause(self.cfg, now=True), 0)  # they expire at once
+            self.assertEqual(self.active("worker"), [])
+            self.assertEqual(len(self.sessions("worker")), 3)
+            self.assertEqual(control.resume(self.cfg), 0)
+            p = dispatch.Pass(self.cfg)
+            p.run()
+            self.assertFalse(p.held("worker"))
+        self.assertEqual(p.notices, [])
+        self.assertEqual(len(self.active("curator")), 1)  # it curates the stopped work
+        os.remove(os.path.join(self.cfg.state_dir, dispatch.LAUNCH_RESET))
+        with redirect_stdout(StringIO()):  # without the reset they would be quick deaths
+            self.assertTrue(dispatch.Pass(self.cfg).held("worker"))
 
 
 if __name__ == "__main__":

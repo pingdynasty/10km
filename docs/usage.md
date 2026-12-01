@@ -51,7 +51,7 @@ configured with `git config`. Every other setting has one home:
 | File | Holds | Changed by |
 |---|---|---|
 | `defaults.env`, in 10km's code | 10km's defaults, for every 10km setting, as `KEY=value` lines | 10km's updates only |
-| `central/loop/loop.env`, in the loop repo | the loop's own settings: `WORKER_GATES`, `VALIDATION_GATES`, `GATE_WAIT`, and the setup the project needs (variables its gates and agents use, such as a tool's location, and additions to `PATH`), sourced as shell into agents' environment at their launch | agents and you, in a session (or kickoff); applies once a Curator merges it |
+| `central/loop/loop.env`, in the loop repo | the loop's own settings: `WORKER_GATES`, `VALIDATION_GATES`, `GATE_WAIT`, `CURATOR_CACHE`, `CURATOR_CACHE_VAR`, and the setup the project needs (variables its gates and agents use, such as a tool's location, and additions to `PATH`), sourced as shell into agents' environment at their launch | agents and you, in a session (or kickoff); applies once a Curator merges it |
 | `<root>/.10km/config.json` | the 10km settings you set: time-outs, limits, audit schedule, history, `NOTIFY_CMD`, `LAUNCHER`, `BUDGET_TOTAL`, `PROJECT_NAME`, the agent commands, `AGENT_PATH` | you, with `10km config set` or `10km doctor --fix` (agents' sessions are refused) |
 
 A change applies from the next launch of anything: an agent, a Dispatcher pass, a
@@ -90,8 +90,9 @@ sessions') gets an environment built at its launch, each step overriding the las
 
 1. the environment of the command that launches it (for the Dispatcher's agents,
    whatever started `run-loop` or `10km dispatch`), without `WORKER_GATES`,
-   `VALIDATION_GATES` and `GATE_WAIT`: the gates come only from `loop.env`, so an
-   exported gate never reaches an agent;
+   `VALIDATION_GATES`, `GATE_WAIT`, `CURATOR_CACHE` and `CURATOR_CACHE_VAR`: the
+   gates and the Curator cache come only from `loop.env`, so an exported one never
+   reaches an agent;
 2. `PATH` = `AGENT_PATH`, if it is set;
 3. everything `loop.env` sets or changes, sourced with that `PATH`: its gates, its
    project variables, and `PATH` if it adds to it;
@@ -101,10 +102,12 @@ sessions') gets an environment built at its launch, each step overriding the las
    commands, which may hold secrets (`NOTIFY_CMD`, `LAUNCHER` and the agent commands,
    `*_AGENT`), and `AGENT_PATH` (step 2). Operator and kickoff sessions don't get
    these: they read and change settings with `10km config`;
-5. the session's variables: `LOOP_SESSION`, `SESSION`, `LOOP_ROOT`, `MSM_DB`,
+5. the session's variables: `LOOP_SESSION`, `SESSION`, `SCRATCH_DIR` (the
+   `scratch` directory in the session's directory, made with the session (and at
+   the agent's launch if it is missing), for its scratch files; `gate` gives its gates the same), `LOOP_ROOT`, `MSM_DB`,
    `MSM_LOG`, `USAGE_LOG`, `PROMPT_FILE`, `FIRST_MESSAGE`, `ONE_SHOT`, as the role
-   needs (for `launch-test`'s agent, `LOOP_ROOT` and the state paths are in its
-   temporary directory).
+   needs (kickoff has no session; for `launch-test`'s agent, `LOOP_ROOT`, the state
+   paths and `SCRATCH_DIR` are in its temporary directory).
 
 Nothing is put in front of `PATH` after that: agents find the loop's `msm`, `10km`,
 `gate` and `curate-*` through `AGENT_PATH` (which `10km create` starts with the loop's
@@ -140,6 +143,7 @@ out of `loop.env`: it is in the loop repo, and agents read it.
 |---|---|
 | `WORKER_GATES` | (`loop.env`) Commands Workers run (`gate worker`) before done; one per line, or `repo: command`. Empty: no gates; unset: `gate` fails closed. |
 | `VALIDATION_GATES` | (`loop.env`) Commands the Curator runs (`gate validation`); same format. |
+| `CURATOR_CACHE`, `CURATOR_CACHE_VAR` | (`loop.env`) A cache for the Curator's gates that outlives its sessions, such as a build's output directory: the directory (relative to the loop root unless absolute, e.g. `.10km/cache/curator`), and the variable `gate` passes it in, which the project's gate scripts read (`CURATOR_CACHE_VAR=PROJECT_BUILD_CACHE`). `gate` creates it; only a Curator's gates get the variable, other sessions' gates run without it, even when it is in their environment (an agent can still reach the directory itself). Gate runs that get it take turns: each holds `<cache>.lock` while it runs. Keep it out of `central/` and the session directories, which 10km's git and session clean-up touch; under `.10km/` is fine. Put there only what the project rebuilds correctly from any worktree path; test outputs stay in the session's scratch. Either empty or unset: no cache. |
 | `NOTIFY_CMD` | Notification commands, one per line, run with `TENKM_PRIORITY`, `TENKM_TITLE`, `TENKM_BODY` and `TENKM_PROJECT` set, in the environment of whoever notifies (an agent's, yours, the Dispatcher's). A notification with a key (the Dispatcher's) is sent once: a retry goes only through the commands that failed. Empty: append to `NOTIFICATIONS.md` in the central loop worktree. |
 | `LOOP_AGENT` | Agent command for every role, run with `SESSION`, `PROMPT_FILE` and `FIRST_MESSAGE` set. |
 | `PLANNER_AGENT`, `WORKER_AGENT`, `CURATOR_AGENT`, `AUDITOR_AGENT` | Per-role overrides of `LOOP_AGENT`, e.g. to choose a model. |
@@ -147,7 +151,7 @@ out of `loop.env`: it is in the loop repo, and agents read it.
 | `AGENT_PATH` | The `PATH` every agent starts with, whatever shell started `run-loop` or the command: the loop's `central/loop/bin` first, then where the harness and tools are. `10km create` sets it; change it when tools move. Unset: agents get the `PATH` of whatever started them. `10km doctor` warns when it is unset or doesn't find the loop's own `msm` and `10km` first; `10km doctor --fix` sets a missing one as `10km create` does, from the `PATH` you run it with. |
 | `PROJECT_NAME` | The name in notifications (`TENKM_PROJECT`) and `10km status`. Empty: the first project repo. |
 
-[tenkm/presets.py](../tenkm/presets.py) has commands for Claude Code, kiro-cli, codex, pi and Hermes. There is no default: with no command set, launches fail and `10km doctor` says so. Usage figures (`10km metrics`) come only from harnesses that print them: Claude Code with `--output-format json`, kiro-cli with `--output-format stream-json`.
+[tenkm/presets.py](../tenkm/presets.py) has commands for Claude Code, kiro-cli, codex, pi and Hermes. There is no default: with no command set, launches fail and `10km doctor` says so. Usage figures (`10km metrics`) come only from harnesses that print them: Claude Code with `--output-format json`, kiro-cli with `--output-format stream-json`. The harness is the program the command runs, after any leading `NAME=value` assignments and wrappers (`env`, `exec`, `command`, `nohup`, `nice`, `timeout`, `stdbuf`) with their options: `exec timeout 1h env X=1 claude ...` is Claude Code.
 
 ### `10km config`
 
@@ -187,7 +191,11 @@ msm issue update <id> '{"status": "resolved", "resolution": "Budget raised to 20
 
 `10km resume` is refused while the escalation is open. If you resolve it before raising the budget, the next pass raises a new one; if you resume between the two, the next pass stops the loop again, with a new escalation. A `BUDGET_TOTAL` that isn't a number above 0 isn't checked: the Dispatcher notifies you once, and `10km status` says so. `10km status` shows the budget when one is set: `Budget: 108 of 120 credits spent (90%)`.
 
-The other settings, each described in `defaults.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `LAUNCHER`, `HISTORY_LOGS`, `HISTORY_LOG_MAX` and `BUDGET_TOTAL` (`10km config set`); `GATE_WAIT` (how long `gate` waits before exiting 3, default 540; keep it under the agent's tool-call limit; `loop.env`); `MSM_DB`, `MSM_LOG` and `USAGE_LOG` (where the state is, not settings: the environment).
+### Launch backoff
+
+An agent that can't start (lapsed credentials, a broken agent command) dies soon after each launch, and the Dispatcher would relaunch it every pass. Instead, when the latest `LAUNCH_FAIL_LIMIT` (default 3) sessions of a role all expired within `LAUNCH_FAIL_WINDOW` seconds of their launch (default 900), it holds that role's launches: for `LAUNCH_BACKOFF` seconds (default 180) after the newest of them ended, doubling with each further quick death, up to `LAUNCH_BACKOFF_MAX` (default 1800), then launches one session of the role at a time until one outlives the window (a trial, so a burst of Workers can't all die at once). The other roles launch as usual. It notifies you (critical) once per streak, logs `launch <role> held: <n> quick deaths, retry after <time>` in `.10km/run-loop.log` each pass it holds, and launches again when the wait is over; a session of the role that is done, or lived longer than the window, ends the streak, and so do `10km resume` and `pause --now` or `stop --now` (whose expiries are no quick deaths). The window must be longer than `START_GRACE` (an agent that dies is expired only after it) and shorter than the roles' time-outs (else every time-out is a quick death). Fix the cause (check the newest session's `agent.log`) and the next launch after the wait goes ahead; `10km config set launch.fail.limit 0` turns the backoff off.
+
+The other settings, each described in `defaults.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `LAUNCHER`, `HISTORY_LOGS`, `HISTORY_LOG_MAX`, `BUDGET_TOTAL` and the launch backoff's `LAUNCH_FAIL_LIMIT`, `LAUNCH_FAIL_WINDOW`, `LAUNCH_BACKOFF` and `LAUNCH_BACKOFF_MAX` (`10km config set`); `GATE_WAIT` (how long `gate` waits before exiting 3, default 540; keep it under the agent's tool-call limit; `loop.env`); `MSM_DB`, `MSM_LOG` and `USAGE_LOG` (where the state is, not settings: the environment).
 
 ## Interacting with a loop
 

@@ -12,7 +12,8 @@ state paths (MSM_DB, MSM_LOG, USAGE_LOG), and, in 10km's tests, LOOP_DEFAULTS.
 
 `loop.env` in the central loop worktree is not read for settings: it is sourced
 only when an agent is launched, to build its environment (launch_env), and holds
-the loop's gates (WORKER_GATES, VALIDATION_GATES, GATE_WAIT), which `gate` reads
+the loop's gates (WORKER_GATES, VALIDATION_GATES, GATE_WAIT) and Curator cache
+(CURATOR_CACHE, CURATOR_CACHE_VAR), which `gate` reads
 from the agent's environment. A change applies to the next process launched; an
 agent keeps the environment it was launched with.
 
@@ -40,14 +41,17 @@ TEST_DEFAULTS = "LOOP_DEFAULTS"
 # and at an agent's launch set as its session's variables.
 STATE_PATHS = ("MSM_DB", "MSM_LOG", "USAGE_LOG")
 # The loop's own settings: only in loop.env, so in agents' environment; `gate` reads
-# them from there. Not 10km settings: `10km config set` refuses them.
-LOOP_SETTINGS = ("WORKER_GATES", "VALIDATION_GATES", "GATE_WAIT")
+# them from there (the gates, and the Curator cache, R402). Not 10km settings:
+# `10km config set` refuses them.
+LOOP_SETTINGS = ("WORKER_GATES", "VALIDATION_GATES", "GATE_WAIT", "CURATOR_CACHE",
+                 "CURATOR_CACHE_VAR")
 NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 ASSIGNMENT = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$')
 LOOP_ENV_TIMEOUT = 10  # seconds sourcing loop.env may take before it is a config error
 SHELL_VARS = ("_", "SHLVL", "PWD", "OLDPWD")  # bash's own, not loop.env's
 # A session's variables: what 10km sets in an agent's environment last, at its
-# launch (SCRATCH_DIR: gate, in a gate run's); loop.env doesn't override them.
+# launch (SCRATCH_DIR: its session's scratch directory; gate sets it too, for a gate
+# run); loop.env doesn't override them.
 SESSION_VARS = ("LOOP_ROOT", "LOOP_SESSION", "SESSION", "MSM_DB", "MSM_LOG", "USAGE_LOG",
                 "PROMPT_FILE", "FIRST_MESSAGE", "ONE_SHOT", "SCRATCH_DIR")
 ROLES = ("planner", "worker", "curator", "auditor")

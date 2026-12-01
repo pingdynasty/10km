@@ -5,6 +5,49 @@ The notable changes in each release of 10km. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). How to make a release:
 [docs/contributing.md](docs/contributing.md#releases).
 
+## [0.2.1] - 2026-12-01
+
+### Added
+
+- Launch backoff: when the latest `LAUNCH_FAIL_LIMIT` (3) sessions of a role all
+  expired within `LAUNCH_FAIL_WINDOW` (900) seconds of their start, as an agent that
+  can't start does (lapsed credentials, a broken agent command), the Dispatcher holds
+  that role's launches for `LAUNCH_BACKOFF` (180) seconds after the newest, doubling
+  with each further quick death up to `LAUNCH_BACKOFF_MAX` (1800), logs each held
+  pass and notifies the operator (critical) once per streak, instead of relaunching
+  it every pass. After a hold it launches one session of the role at a time until
+  one outlives the window. `10km resume` and `pause --now`/`stop --now` end a
+  streak, so agents the operator stopped are no quick deaths. The four are 10km
+  settings (`10km config set`); `LAUNCH_FAIL_LIMIT=0` turns it off (R400, R401).
+- A cache for the Curator's gates, set in `loop.env`: `CURATOR_CACHE`, a directory
+  (relative to the loop root unless absolute), and `CURATOR_CACHE_VAR`, the variable
+  the gates read it from. `gate` creates it and passes it to a Curator's gates
+  only; other sessions' gates run with that variable unset, even when their
+  environment sets it; runs that get it take turns, holding `<cache>.lock` (R402).
+  For build outputs that outlive Curator sessions, so a validation run doesn't
+  rebuild from nothing.
+
+### Fixed
+
+- Every agent 10km launches in a session (the Dispatcher's, `launch-test`'s and
+  operator sessions') gets `SCRATCH_DIR`, its session's `scratch` directory, which
+  is now made with the session; until now only gates got it, so a prompt that
+  used `$SCRATCH_DIR` outside a gate found it unset (R18, R384). The common prompt
+  says to put scratch files there.
+
+- An agent command starting with variable assignments (`X=1 claude ...`) or `env`
+  (`env X=1 kiro-cli ...`) was taken for a harness named after its first word: its
+  runs were recorded under a harness `X=1` (`unknown` in `10km mcp`), and read with
+  Claude Code's parser, so a kiro-cli run's credits weren't recorded and didn't
+  count towards the budget. The harness is now the program the command runs, after
+  assignments and wrappers (`env`, `exec`, `command`, `nohup`, `nice`, `timeout`,
+  `stdbuf`) with their options (R403).
+- On hosts with procps-ng 3.3.10, every agent looked dead: that `ps` reads
+  `-o pgid=,stat=,lstart=` as one column, so the process launcher found no process
+  in any group. The Dispatcher expired running agents after the start grace, and a
+  gate run waited on by a later `gate` call counted as killed. It now asks `ps` for
+  one field per `-o` (R157).
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

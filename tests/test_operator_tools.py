@@ -218,6 +218,8 @@ class TestLaunchTest(OperatorCase):
         self.assertEqual(env["SESSION"], "launch-test-worker")
         for name in ("MSM_DB", "MSM_LOG", "USAGE_LOG", "LOOP_ROOT"):  # its own, not the loop's
             self.assertTrue(env[name].startswith(os.path.dirname(log)), name)
+        self.assertEqual(env["SCRATCH_DIR"], os.path.join(os.path.dirname(log), "scratch"))
+        self.assertTrue(os.path.isdir(env["SCRATCH_DIR"]))  # R384
         self.assertNotEqual(env["MSM_DB"], self.loop.db)
         self.assertNotEqual(env["USAGE_LOG"], usage)
 

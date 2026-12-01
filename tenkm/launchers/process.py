@@ -52,8 +52,10 @@ def _when(lstart):
 
 def _members(pgid):
     """Start times of the group's running processes (zombies don't count)."""
-    p = subprocess.run(["ps", "-A", "-o", "pgid=,stat=,lstart="], capture_output=True,
-                       text=True, env=PS_ENV)
+    # One -o per field: procps-ng 3.3.10 reads "pgid=,stat=,lstart=" as a single
+    # column (pgid, headed ",stat=,lstart="), so no group would have a member.
+    p = subprocess.run(["ps", "-A", "-o", "pgid=", "-o", "stat=", "-o", "lstart="],
+                       capture_output=True, text=True, env=PS_ENV)
     out = []
     for line in p.stdout.splitlines():
         fields = line.split(None, 2)

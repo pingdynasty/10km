@@ -144,6 +144,62 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(usage.harness_name('codex exec "$FIRST_MESSAGE"'), "codex")
         self.assertEqual(usage.harness_name(""), "")
 
+    def test_harness_name_skips_assignments_and_env(self):  # R403
+        cases = {
+            'BASH_DEFAULT_TIMEOUT_MS=1800000 B=2 claude -n "$SESSION" -p x': "claude",
+            "env X=1 kiro-cli chat": "kiro-cli",
+            "/usr/bin/env -i X=1 /opt/bin/claude -p x": "claude",
+            "env -u HOME --unset=PAGER -C /tmp X=1 codex exec": "codex",
+            "A=1 env B=2 env pi": "pi",
+            'env -S "X=1 claude -p"': "claude",
+            "env --split-string='hermes chat'": "hermes",
+            "env - X=1 codex": "codex",
+            "env -- claude": "claude",
+            "X=1": "", "env": "", "env X=1": "",
+            "./my-env X=1": "my-env",  # only env itself is skipped
+            "X=1 claude": "claude",
+            "env -iu NAME claude": "claude",       # a bundle ending in an option's letter
+            "env -uNAME -i claude": "claude",
+            "env -a name claude": "claude", "env --argv0 name claude": "claude",
+            "env --argv0=name claude": "claude",
+        }
+        for command, harness in cases.items():
+            self.assertEqual(usage.harness_name(command), harness, command)
+
+    def test_harness_name_skips_wrappers(self):  # R403
+        cases = {
+            "exec claude -p x": "claude", "exec -a name claude": "claude",
+            "exec -c claude": "claude", "exec -l claude": "claude", "exec -cla name claude": "claude",
+            "command claude": "claude", "command -p claude": "claude",
+            "nohup claude": "claude", "nohup -- claude": "claude",
+            "nice claude": "claude", "nice -n 5 claude": "claude", "nice -n5 claude": "claude",
+            "nice -n -5 claude": "claude", "nice -10 claude": "claude",
+            "nice --adjustment=3 claude": "claude", "nice --adjustment 3 claude": "claude",
+            "timeout 1h claude": "claude", "timeout -s KILL -k 10 1h claude": "claude",
+            "timeout -sKILL -k10 1h claude": "claude",
+            "timeout --signal=TERM --preserve-status --foreground 30m claude": "claude",
+            "timeout --kill-after 5 30m claude": "claude",
+            "stdbuf -oL -e0 claude": "claude", "stdbuf -o L -i 0 claude": "claude",
+            "stdbuf --output=L --error 0 claude": "claude",
+            "X=1 exec nice -n 5 timeout 1h env Y=2 stdbuf -oL kiro-cli chat": "kiro-cli",
+            "exec": "", "timeout 1h": "", "nice -n 5": "",
+        }
+        for command, harness in cases.items():
+            self.assertEqual(usage.harness_name(command), harness, command)
+
+    def test_a_command_with_assignments_records_claude_usage(self):  # R403
+        self.cfg["WORKER_AGENT"] = ("BASH_DEFAULT_TIMEOUT_MS=1800000 claude --output-format "
+                                    'json -p "$FIRST_MESSAGE"')
+        rec = usage.record(self.cfg, self.session(log=json.dumps(CLAUDE_RESULT)))
+        self.assertEqual(rec["harness"], "claude")
+        self.assertEqual(rec["total_cost_usd"], CLAUDE_RESULT["total_cost_usd"])
+
+    def test_a_command_through_env_records_kiro_credits(self):  # R403
+        self.cfg["WORKER_AGENT"] = ('env X=1 kiro-cli chat --output-format stream-json '
+                                    '"$FIRST_MESSAGE"')
+        rec = usage.record(self.cfg, self.session(log=fixture("kiro-v2-stream.jsonl")))
+        self.assertEqual((rec["harness"], rec["credits"]), ("kiro-cli", 0.9612229740630184))
+
     # --- recording -------------------------------------------------------------
     def test_record_claude_run(self):
         usage.record(self.cfg, self.session(log=json.dumps(CLAUDE_RESULT)))

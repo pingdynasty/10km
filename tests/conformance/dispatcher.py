@@ -111,7 +111,8 @@ MAP = {
              SC + "TestExpiry."
              "test_hanging_and_dead_workers_are_expired_their_work_backlogged"],
     "R156": RD + "TestDispatchRules.test_operator_sessions_never_time_out",
-    "R157": [TIME_OUT, D + "test_agent_ignoring_sigterm_is_killed"],
+    "R157": [TIME_OUT, D + "test_agent_ignoring_sigterm_is_killed",
+             "tests/test_process_ps.py:TestPsFields.test_alive_follows_the_group"],
     "R158": [L + "test_unstoppable_sessions_are_expired_with_an_escalation",
              L + "test_unstopped_escalation_takes_the_next_escalation_number"],
     "R159": [D + "test_agent_that_died_is_expired_after_the_start_grace",
@@ -119,6 +120,16 @@ MAP = {
     "R160": [RD + "TestSessionScriptRules."
              "test_sessions_not_launched_by_the_dispatcher_have_no_handle",
              L + "test_session_without_handle_only_times_out"],
+    "R401": [RD + "TestLaunchBackoff." + t for t in (
+        "test_quick_deaths_hold_the_role_logged_and_notified_once",
+        "test_the_hold_doubles_up_to_the_cap",
+        "test_a_done_or_long_lived_session_ends_the_streak",
+        "test_the_end_of_a_streak_allows_a_new_notice",
+        "test_the_hold_is_per_role_and_can_be_disabled",
+        "test_rows_started_together_are_ordered_by_insertion",
+        "test_a_new_streak_notifies_again",
+        "test_after_the_hold_one_trial_launch_at_a_time",
+        "test_agents_stopped_by_the_operator_are_no_quick_deaths")],
     # Notes
     "R161": [DEAD_PLANNER, TIME_OUT,
              "tests/test_scripts.py:TestSessionScript."
@@ -133,7 +144,7 @@ MAP = {
             "test_removes_old_curators_and_closed_cycle_sessions",
     "R167": [RD + "TestDispatchRules.test_curate_phase_launches_a_curator_without_waiting",
              OFF_PHASE],
-    "R168": DEAD_PLANNER,
+    "R168": [DEAD_PLANNER, RD + "TestLaunchBackoff.test_the_hold_doubles_up_to_the_cap"],
     # Resume
     "R169": [STOP_RESUME, "tests/test_msm.py:MsmTest.test_agents_cannot_restart_a_stopped_loop"],
     "R170": STOP_RESUME,
