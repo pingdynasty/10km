@@ -386,8 +386,9 @@ Notes:
 **R192** It may plan tasks from backlog items:
 - **R193** if the item has a branch, rebase it on the Planner branch and use as the task branch
 - **R194** resolve the item
-**R195** It creates a new cycle with headline and tasks, or empty if there is no work to do.
-**R196** It sets its session to done (sets phase = execute, or curate if there are no tasks).
+**R195** It creates a new cycle with headline and tasks, or empty if there is no work to do, unless R404 applies.
+**R404** If nothing can be planned because the remaining work waits on open operator escalations, or the project is done, it creates no cycle and commits nothing: it creates one blocking operator escalation whose title starts with its reason, `blocked` or `done`, and lists what the loop waits for (escalations, backlog items), notifies the operator, stops the loop with that reason, and sets its session to done. An empty cycle stays allowed when nothing waits on the operator.
+**R196** It sets its session to done (sets phase = execute, or curate if there are no tasks; the phase stays plan if it created no cycle).
 
 ## Worker
 **R197** It is launched with its session name. **R198** It reads its session and its task.
@@ -446,8 +447,8 @@ If any gate fails:
 **R244** It evaluates milestones, goals and deliverables
 **R245** It may update the plan and backlog.
 **R246** It may answer or resolve escalations.
-**R247** If the project is done, or `Loop.empty_cycles` has reached the configured idle limit, create a blocking operator escalation.
-**R248** If there are open blocking operator escalations, notify the operator.
+**R247** If the project is done, or `Loop.empty_cycles` has reached the configured idle limit, create a blocking operator escalation. A Planner raises one too, and stops the loop itself, when the project is done or the remaining work waits on the operator (R404); the idle limit is the backstop for empty cycles.
+**R248** If there are open blocking operator escalations, notify the operator. A Planner notifies the operator of the escalation it raises (R404).
 
 **R249** Step 9: Publish (script `curate-publish`)
 **R250** The script fast-forwards main onto the Curator branch in each project repo, then in the loop repo.

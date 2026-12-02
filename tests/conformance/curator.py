@@ -22,6 +22,8 @@ SELECT = CS + "TestSelect.test_contributions_first_then_the_cycle"
 SM = "tests/test_scenarios_more.py:"
 IDLE = SM + "TestIdleStop.test_idle_limit_of_empty_cycles_stops_the_loop"
 OFF_PHASE = SM + "TestOffPhaseCurator.test_done_auditor_and_operator_work_is_curated_outside_the_curate_phase"
+STOPS = ("tests/test_requirements_roles.py:TestPlannerStops."
+         "test_planner_stops_the_loop_without_a_cycle_until_the_operator_answers")
 TWO_REPOS = SM + "TestTwoProjectRepos.test_worker_commits_in_both_repos_are_merged"
 
 MAP = {
@@ -110,8 +112,9 @@ MAP = {
     "R247": [(P, "create a blocking operator escalation whose title starts with its reason"),
              (P, "`empty_cycles` at `$IDLE_CYCLE_LIMIT`"),
              RC + "TestIdleLimit.test_defaults_set_the_idle_limit_the_prompt_names",
-             IDLE],
-    "R248": (P, "If there are open blocking operator escalations, `notify"),
+             IDLE, ("prompts/planner.md", "stop the loop instead of creating a cycle"), STOPS],
+    "R248": [(P, "If there are open blocking operator escalations, `notify"),
+             ("prompts/planner.md", "`notify \"<title>\" \"<body>\"`; `msm loop stop <reason>`")],
     # Step 9: Publish
     "R249": [STEPS, PUBLISH],
     "R250": [PUBLISH, CS + "TestPublish.test_rerun_after_a_crash_before_closing_the_cycle",

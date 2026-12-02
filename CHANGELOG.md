@@ -5,6 +5,21 @@ The notable changes in each release of 10km. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). How to make a release:
 [docs/contributing.md](docs/contributing.md#releases).
 
+## [Unreleased] (0.2.2)
+
+### Changed
+
+- A Planner that can plan nothing because the remaining work waits on open
+  operator escalations, or because the project is done, now stops the loop itself
+  instead of creating an empty cycle: it raises one blocking operator escalation,
+  `blocked: ...` or `done: ...`, listing what the loop waits for, notifies the
+  operator, runs `msm loop stop blocked` (or `done`) and ends its session, creating
+  no cycle and committing nothing; the phase stays plan, and after the operator
+  answers and resumes, the next Planner plans. Before, the loop ran
+  `IDLE_CYCLE_LIMIT` empty Planner and Curator rounds before the Curator stopped
+  it as idle; that stays the backstop for empty cycles (R404, R195, R196, R247,
+  R248; `prompts/planner.md` step 3).
+
 ## [0.2.1] - 2026-12-01
 
 ### Added

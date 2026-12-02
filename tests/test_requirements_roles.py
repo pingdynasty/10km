@@ -6,6 +6,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
@@ -40,6 +43,80 @@ class TestReplacedCycleCount(MsmCase):
         self.plan("b")
         self.assertEqual(self.loop()["empty_cycles"], 0)
         self.assertEqual([c["id"] for c in self.ok("cycle", "list")], [1, 2, 3, 4])
+
+
+class TestPlannerStops(LoopCase):
+    """R404: a Planner that can plan nothing because the remaining work waits on the
+    operator raises a blocking escalation and stops the loop, creating no cycle."""
+
+    def test_planner_stops_the_loop_without_a_cycle_until_the_operator_answers(self):
+        # R404 R196 R109 R88 R313 R248
+        launched = []
+
+        class Launcher:  # the launcher interface (tenkm.launchers), nothing started
+            @staticmethod
+            def launch(cfg, session, role, env, log_path):
+                launched.append((role, session["name"]))
+                return f"fake:{session['name']}"
+
+            alive = staticmethod(lambda cfg, handle: True)
+            stop = staticmethod(lambda cfg, handle: True)
+
+        def dispatch_pass():
+            with mock.patch("tenkm.launchers.get", return_value=Launcher), \
+                    redirect_stdout(StringIO()):
+                dispatch.Pass(self.cfg).run()
+            return [name for role, name in launched if role == "planner"]
+
+        with self.m() as m:  # an empty cycle planned and curated; one high escalation
+            m.loop_start()
+            planner = m.session_create("planner")["name"]
+        with msm.transaction(self.cfg.db, caller=planner) as m:
+            m.cycle_create({"planner_session": planner, "headline": "h", "tasks": []})
+            m.session_status(planner, "done")
+            waiting = m.create("issue", {"type": "escalation", "title": "ESC1: which API?",
+                                         "assignee_role": "operator", "severity": "high"})
+        with self.m() as m:
+            curator = m.session_create("curator")["name"]
+        with msm.transaction(self.cfg.db, caller=curator) as m:
+            m.cycle_curate({"curator_session": curator, "report": "r", "tasks": []})
+            m.session_status(curator, "done")
+            self.assertEqual(m.loop_get()["phase"], "plan")
+
+        with self.m() as m:
+            planner = m.session_create("planner")["name"]
+        with msm.transaction(self.cfg.db, caller=planner) as m:  # the Planner's step 3
+            esc = m.create("issue", {
+                "type": "escalation", "title": "blocked: waiting on ESC1",
+                "description": f"Waits on {waiting['id']}.", "assignee_role": "operator",
+                "severity": "blocking"})
+            m.loop_stop("blocked")
+            m.session_status(planner, "done")
+        with self.m() as m:
+            loop = m.loop_get()
+            self.assertEqual((loop["phase"], loop["stopped"], loop["reason"]),
+                             ("plan", 1, "blocked"))
+            self.assertEqual(loop["current_cycle"], 1)
+            self.assertEqual([c["id"] for c in m.list("cycle")], [1])  # no new cycle
+            self.assertEqual(m.get_row("session", planner)["status"], "done")
+            issue = m.get_row("issue", esc["id"])
+            self.assertEqual((issue["status"], issue["severity"], issue["assignee_role"],
+                              issue["assigner_role"]),
+                             ("open", "blocking", "operator", "planner"))
+        self.assertEqual(dispatch_pass(), [])  # stopped: nothing is launched
+        self.assertEqual(launched, [])
+        with self.m() as m:
+            with self.assertRaises(msm.MSMError) as e:
+                m.loop_resume()
+            self.assertEqual(e.exception.code, msm.EPERM)
+        with self.m() as m:  # the operator resolves it and resumes
+            m.update("issue", esc["id"], {"status": "resolved", "resolution": "go on"})
+            m.loop_resume()
+        [next_planner] = dispatch_pass()
+        self.assertNotEqual(next_planner, planner)
+        with self.m() as m:
+            self.assertEqual(m.get_row("session", next_planner)["status"], "active")
+            self.assertEqual(m.loop_get()["phase"], "plan")
 
 
 FAKE_CLAUDE = """#!/bin/sh

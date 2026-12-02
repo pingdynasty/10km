@@ -3,6 +3,8 @@ SECTION = "Planner"
 
 P = "prompts/planner.md"
 M = "tests/test_msm.py:MsmTest."
+STOPS = ("tests/test_requirements_roles.py:TestPlannerStops."
+         "test_planner_stops_the_loop_without_a_cycle_until_the_operator_answers")
 
 MAP = {
     "R184": "tests/test_scripts.py:TestDispatchScript."
@@ -21,10 +23,19 @@ MAP = {
                 "session branch, use it as the task's `branch`"),
     "R194": (P, "and resolve the item."),
     "R195": [(P, "Create the cycle, with `\"tasks\": []` if there is nothing to do"),
+             (P, "stop the loop instead of creating a cycle"),
              M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate"],
     "R196": [(P, "Finish with `msm session done <session>`. This sets the phase to execute, or "
                  "to curate if the cycle has no tasks."),
-             M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate"],
+             M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate", STOPS],
+    "R404": [(P, "If nothing can be planned because the remaining work waits on open operator "
+                 "escalations, or the project is done, stop the loop instead of creating a cycle"),
+             (P, "create one blocking operator escalation whose title starts with its reason, "
+                 "`blocked: ...` or `done: ...`, and lists what the loop waits for"),
+             (P, "`notify \"<title>\" \"<body>\"`; `msm loop stop <reason>`"),
+             (P, "Don't create a cycle or commit"),
+             (P, "If nothing waits on the operator, go on, to an empty cycle if need be."),
+             STOPS],
     "R320": (P, "Read answered issues raised by Planners (`msm issue list '{\"status\": \"answered\", \"assigner_role\": \"planner\"}'`)"),
 }
 
