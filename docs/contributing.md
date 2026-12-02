@@ -139,32 +139,29 @@ To release `X.Y.Z`:
    vX.Y.Z` and checks the tagged commit is on `main`; it fails, and publishes
    nothing, unless the tag is `vX.Y.Z`, `__version__` is `X.Y.Z`, `CHANGELOG.md` has
    `## [X.Y.Z]` and the commit is on `main`. Then it runs the tests and the smoke
-   test, and publishes `ghcr.io/<owner>/10km:X.Y.Z` and `:sha-<commit>`, and
-   `:latest` if it is the newest release (`scripts/newest-release`: the highest
-   `vX.Y.Z` tag on `main` that passes `check-release`, so a stray tag is skipped),
-   checked against the remote right before pushing (`scripts/still-newest`, on a copy
-   of `.git`): a patch to an older release, a manual run of the workflow on an older
-   tag, or a release tagged while it ran, doesn't move `latest` back. The image's local `main` is the release, so loops
-   created from it merge from, and `10km version` shows, the release. What is pushed
-   is built from the smoke-tested build's cache. Builds of `main` publish `:main` and
-   `:sha-<commit>`, never `:latest`. Run `scripts/check-release vX.Y.Z` yourself
-   before tagging.
+   test, pushes the image by digest (linux/amd64 from the smoke-tested build's cache,
+   and linux/arm64, not smoke-tested), checks the pushed linux/amd64 image's layers
+   are the smoke-tested image's (failing, with nothing tagged, if not), and only then
+   tags it `ghcr.io/<owner>/10km:X.Y.Z`, `:sha-<commit>` and `:latest`. `:latest` is
+   the release whose run tagged last (normally the tag pushed last), not the highest
+   version: pushing a tag for a patch to an older release moves it there, and so does
+   re-running an older tag's run; a manual run on a tag doesn't. The image's local
+   `main` is the release, so loops created from it merge from, and `10km version`
+   shows, the release. Run `scripts/check-release vX.Y.Z` yourself before tagging.
 4. Start the next version: on `main`, set `__version__` to the next version (a
    minor bump, say) and add an empty `## [Unreleased] (X.Y.Z)` section to
    `CHANGELOG.md`.
 
-The weekly scheduled run rebuilds, without the build cache, both `main` (`:main` and
-`:sha-<commit>`) and, in a job that doesn't wait for main's build, the newest release:
-it checks it out, makes the same checks as for a release (on `main`; `__version__` and
-`CHANGELOG.md` agree, from v0.2.0), smoke-tests it (the smoke test and scenarios in
-the image, not the full test workflow, which ran when it was released) and re-pushes
-`:X.Y.Z`, and `:latest` if it is still the newest release when it pushes: the same
-code on newer Debian and pi packages, so those tags' digests change weekly. Older
-releases aren't rebuilt; a manual run of the workflow on an older tag republishes its
-`:X.Y.Z` but never `:latest`. The image smoke tests also check that `10km version` in
-the image works and isn't `(unknown)` (from v0.2.0), and that the image's
-`/opt/10km/.git/config` holds no git credentials: the workflow checks out without
-persisting its token (`persist-credentials: false`), since `.git` ships in the image.
+Builds of `main` (each push, a manual run) publish `:main` and `:sha-<commit>`, never
+`:latest`; a manual run on another branch publishes nothing. Runs of one ref are one
+at a time, so an older run of `main` can't push `:main` after a newer one; each tag
+has its own, so no tag's run is dropped. Releases aren't rebuilt (unless by a manual
+run on the tag, which pushes `:X.Y.Z` again): a release's image keeps the Debian and
+pi packages it was built with until the next release. The image smoke tests also
+check that `10km version` in the image works and isn't `(unknown)`, and that the
+image's `/opt/10km/.git/config` holds no git credentials: the workflow checks out
+without persisting its token (`persist-credentials: false`), since `.git` ships in
+the image.
 
 A tag that fails the check publishes nothing: delete it (`git push origin :vX.Y.Z`,
 `git tag -d vX.Y.Z`), fix `main`, and tag again. Loops get a release by merging 10km's

@@ -12,7 +12,7 @@ MAP = {
              V + "TestRevision.test_without_git", V + "TestRevision.test_git_refuses_the_checkout",
              V + "TestRevision.test_ignores_the_callers_git_dir", V + "TestImage.test_a_release_build_gets_a_local_main",
              V + "TestWorkflow.test_a_release_builds_main_as_the_release", V + "TestWorkflow.test_the_smoke_test_checks_the_version_and_credentials",
-             V + "TestWorkflow.test_no_token_in_the_checkouts", V + "TestWorkflow.test_still_newest_leaves_the_checkout_alone",
+             V + "TestWorkflow.test_no_token_in_the_checkouts",
              V + "TestCommand.test_version_and_dash_dash_version_need_no_loop",
              V + "TestCommand.test_version_is_semantic",
              "tests/test_status_json.py:TestText.test_golden_text",
@@ -21,8 +21,9 @@ MAP = {
     "R398": [V + "TestReleaseCheck.test_tag_version_and_changelog_agree", V + "TestReleaseCheck.test_refusals",
              V + "TestReleaseCheck.test_this_checkout_has_a_changelog_entry_for_its_version",
              V + "TestWorkflow.test_image_workflow_checks_releases",
-             V + "TestWorkflow.test_latest_only_for_the_newest_release", V + "TestWorkflow.test_newest_release_skips_stray_tags",
-             V + "TestWorkflow.test_the_weekly_run_rebuilds_the_newest_release"],
+             V + "TestWorkflow.test_tags", V + "TestWorkflow.test_the_tested_build_is_pushed_by_digest_then_tagged",
+             V + "TestWorkflow.test_the_pushed_image_is_checked_against_the_tested_one",
+             V + "TestWorkflow.test_the_tags_are_added_to_the_pushed_digest"],
 }
 
 PENDING = set()

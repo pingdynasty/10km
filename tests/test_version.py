@@ -249,238 +249,158 @@ def step(text, name):
     return "\n".join(lines)
 
 
-class Repo:
-    """A temporary git repo for the workflow's scripts, with 10km's scripts/."""
-
-    def __init__(self, case):
-        self.path = tempfile.mkdtemp(prefix="10km-wf-")
-        case.addCleanup(shutil.rmtree, self.path, ignore_errors=True)
-        os.makedirs(self.path + ".tmp")   # RUNNER_TEMP
-        case.addCleanup(shutil.rmtree, self.path + ".tmp", ignore_errors=True)
-        self.env = dict(os.environ, **GIT_ENV)
-        self.n = 0
-        self.git("init", "-q")
-        self.git("symbolic-ref", "HEAD", "refs/heads/main")
-        shutil.copytree(os.path.join(testenv.CODE, "scripts"), os.path.join(self.path, "scripts"))
-
-    def git(self, *args):
-        return subprocess.run(["git", "-C", self.path, *args], check=True, env=self.env,
-                              capture_output=True, text=True).stdout.strip()
-
-    def release(self, version, changelog=None, tag=True):
-        """A commit with __version__ and CHANGELOG.md, tagged v<version>."""
-        os.makedirs(os.path.join(self.path, "tenkm"), exist_ok=True)
-        with open(os.path.join(self.path, "tenkm", "__init__.py"), "w") as f:
-            f.write(f'__version__ = "{version}"\n')
-        with open(os.path.join(self.path, "CHANGELOG.md"), "w") as f:
-            f.write(f"## [{changelog or version}] - 2026-12-01\n")
-        self.n += 1
-        date = f"@{1795000000 + 60 * self.n} +0000"
-        self.git("add", ".")
-        subprocess.run(["git", "-C", self.path, "commit", "-q", "-m", version], check=True,
-                       env=dict(self.env, GIT_COMMITTER_DATE=date, GIT_AUTHOR_DATE=date))
-        if tag:
-            self.git("tag", f"v{version}")
-        return self.git("rev-parse", "HEAD")
-
-    def newest(self):
-        return subprocess.run([os.path.join(testenv.CODE, "scripts", "newest-release"), self.path],
-                              env=self.env, capture_output=True, text=True, check=True).stdout
-
-    def run(self, script, **env):
-        out = self.path + ".out"
-        open(out, "w").close()
-        p = subprocess.run(["bash", "-e", "-c", script], cwd=self.path, capture_output=True, text=True,
-                           env=dict(self.env, GITHUB_OUTPUT=out, RUNNER_TEMP=self.path + ".tmp", **env))
-        return p, testenv.read(out)
-
-
 class TestWorkflow(unittest.TestCase):
     def test_image_workflow_checks_releases(self):  # R398
         """The image workflow checks a tag (version, CHANGELOG, on main) before the tests
-        and publishing, publishes a release as X.Y.Z (and latest if newest), main as
-        `main`; what it pushes comes from the smoke-tested build's cache."""
+        and publishing; only main and tags publish, one run of a ref at a time."""
         text = workflow()
+        self.assertIn('tags: ["v*"]', text)
         release = job(text, "release")
         self.assertIn("if: github.ref_type == 'tag'", release)
         self.assertIn('run: python3 scripts/check-release "$GITHUB_REF_NAME"', release)
         self.assertIn("fetch-depth: 0", release)
         self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" origin/main', release)
-        self.assertIn("\n  test:\n    needs: release\n", text)
+        self.assertIn("\n  test:\n    needs: release\n    uses: ./.github/workflows/test.yml\n", text)
+        with open(os.path.join(os.path.dirname(WORKFLOW), "test.yml")) as f:
+            self.assertIn("\n  workflow_call:", f.read())
         image = job(text, "image")
         self.assertIn("\n  image:\n    needs: test\n", image)
-        self.assertIn('tags: ["v*"]', text)
+        self.assertIn("if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'", image)
+        self.assertIn("concurrency:\n  group: image-${{ github.ref }}\n  cancel-in-progress: false\n", text)
+
+    def test_tags(self):  # R398
+        """X.Y.Z, sha-* and latest for a pushed release tag (a manual run on a tag: no
+        latest), main and sha-* for main; no weekly rebuild, no other job, no fetch (a tag
+        checkout's tag is lightweight: `git fetch --tags` refuses it)."""
+        text = workflow()
+        self.assertNotIn("schedule:", text)
+        self.assertNotIn("\n  rebuild-release:\n", text)
+        self.assertNotIn("git fetch", text)
+        self.assertEqual(re.findall(r"(?m)^  ([\w-]+):$", text[text.index("\njobs:\n"):]),
+                         ["release", "test", "image"])
+        image = job(text, "image")
+        self.assertIn("IMAGE: ghcr.io/${{ github.repository_owner }}/10km", text)
+        self.assertIn("images: ${{ env.IMAGE }}", image)
         self.assertIn("latest=false", image)  # only the explicit rule below sets latest
         self.assertIn("type=raw,value=main,enable={{is_default_branch}}", image)
-        self.assertIn("type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}", image)
         self.assertIn("type=semver,pattern={{version}}", image)
-        self.assertNotIn("value=latest,enable={{is_default_branch}}", image)
-        smoke, push = image.split("- name: Build and push")
+        self.assertIn("type=sha", image)
+        self.assertIn("type=raw,value=latest,enable=${{ github.event_name == 'push' && github.ref_type == 'tag' }}",
+                      image)
+        self.assertEqual(image.count("value=latest"), 1)
+
+    def test_image_name_in_lower_case(self):
+        script = re.search(r"- name: Image name in lower case\n(?:        #[^\n]*\n)*        shell: bash\n"
+                           r"        run: ([^\n]*)\n", job(workflow(), "image")).group(1)
+        tmp = tempfile.mkdtemp(prefix="10km-wf-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        out = os.path.join(tmp, "env")
+        p = self.bash(script, dict(os.environ, IMAGE="ghcr.io/Alice/10km", GITHUB_ENV=out))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(testenv.read(out), "IMAGE=ghcr.io/alice/10km\n")
+
+    def test_the_tested_build_is_pushed_by_digest_then_tagged(self):  # R398
+        """The smoke test runs on a build whose cache the push reuses (no new pull, no
+        no-cache); the push is by digest, with no tags; the layer check, then the tags."""
+        image = job(workflow(), "image")
+        smoke, push = image.split("- name: Build and push by digest")
+        self.assertIn("load: true", smoke)
         self.assertIn("cache-to: type=gha,mode=max", smoke)
-        self.assertIn("no-cache: ${{ github.event_name == 'schedule' }}", smoke)
+        self.assertNotIn("no-cache", smoke)
+        self.assertNotIn("push=true", smoke)
+        self.assertNotIn("push: true", smoke)
         self.assertIn("cache-from: type=gha", push)
         self.assertNotIn("no-cache", push)
         self.assertNotIn("pull: true", push)
+        self.assertIn("outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true",
+                      push)
+        self.assertIn("labels: ${{ steps.meta.outputs.labels }}", push)
+        self.assertNotIn("tags: ${{", push)
+        self.assertLess(push.index("The pushed amd64 image is the tested one"), push.index("Tag the pushed image"))
+        self.assertLess(smoke.index("- name: Smoke test"), smoke.index("docker/login-action"))
 
     def test_a_release_builds_main_as_the_release(self):  # R396
-        image = job(workflow(), "image")
-        self.assertIn("if: github.ref_type == 'tag'\n        run: git branch -f main HEAD", image)
-        self.assertIn("git branch -f main HEAD", job(workflow(), "rebuild-release"))
+        self.assertIn("if: github.ref_type == 'tag'\n        run: git branch -f main HEAD", job(workflow(), "image"))
 
     def test_the_smoke_test_checks_the_version_and_credentials(self):  # R396 R398
-        """Both smoke steps: `10km version` must succeed, print something and know its
-        commit (rebuild-release skips it for a release without it, v0.1.0); no git
-        credentials in the image's .git/config."""
-        for name, check in (("image", 'VERSION_CHECK: "yes"'),
-                            ("rebuild-release", "VERSION_CHECK: ${{ steps.release.outputs.version_check }}")):
-            with self.subTest(job=name):
-                text = job(workflow(), name)
-                self.assertIn(check, text)
-                self.assertIn('v=$(/opt/10km/bin/10km version) && [ -n "$v" ] ||', text)
-                self.assertIn('case "$v" in *"(unknown)"*)', text)
-                self.assertIn("git -C /opt/10km config --includes --list --show-origin", text)
-                self.assertEqual(text.count(CREDENTIALS), 2, text)   # the image, and the build context
-                self.assertIn("git config --local --includes --list --show-origin", text)
-        self.assertIn('echo "version_check=$([ -f tenkm/version.py ] && echo yes || echo no)"',
-                      job(workflow(), "rebuild-release"))
+        """The smoke step: the smoke test and scenarios in the image; `10km version` must
+        succeed, print something and know its commit; no git credentials in the image's
+        .git/config, nor in the build context's."""
+        text = job(workflow(), "image")
+        smoke = step(text, "- name: Smoke test")
+        self.assertIn("/opt/10km/tests/smoke.sh", smoke)
+        self.assertIn("python3 -m unittest tests/test_scenarios.py", smoke)
+        self.assertIn('v=$(/opt/10km/bin/10km version) && [ -n "$v" ] ||', smoke)
+        self.assertIn('case "$v" in *"(unknown)"*)', smoke)
+        self.assertIn("git -C /opt/10km config --includes --list --show-origin", smoke)
+        self.assertEqual(text.count(CREDENTIALS), 2, text)   # the image, and the build context
+        self.assertIn("git config --local --includes --list --show-origin", text)
+
+    def stub_docker(self):
+        """A stand-in `docker` on PATH: `image inspect` prints $TESTED, `buildx imagetools
+        inspect` $PUSHED_LAYERS (linux/amd64's), `buildx imagetools create` appends its
+        argv to $CALLS."""
+        tmp = tempfile.mkdtemp(prefix="10km-wf-docker-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        with open(os.path.join(tmp, "docker"), "w") as f:
+            f.write('#!/bin/sh\ncase "$1 $2 $3" in\n'
+                    '  "image inspect "*) echo "$TESTED";;\n'
+                    '  "buildx imagetools inspect") echo "$PUSHED_LAYERS";;\n'
+                    '  "buildx imagetools create") shift 3; printf "%s\\n" "$@" >> "$CALLS";;\n'
+                    '  *) exit 2;;\nesac\n')
+        os.chmod(os.path.join(tmp, "docker"), 0o755)
+        return dict(os.environ, PATH=tmp + os.pathsep + os.environ.get("PATH", ""), CALLS=os.path.join(tmp, "calls"),
+                    PUSHED="ghcr.io/alice/10km@sha256:" + "c" * 64)
+
+    def bash(self, script, env):
+        """A step's script as GitHub runs a step with `shell: bash`: bash -eo pipefail
+        (its default, without `shell`, is bash -e)."""
+        return subprocess.run(["bash", "-eo", "pipefail", "-c", script], capture_output=True, text=True,
+                              env=env, stdin=subprocess.DEVNULL)
+
+    def test_the_pushed_image_is_checked_against_the_tested_one(self):  # R398
+        """The pushed linux/amd64 image's diff_ids must be 10km:smoke's."""
+        after = job(workflow(), "image").split("- name: Build and push by digest")[1]
+        self.assertIn("PUSHED: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}", after)
+        script = step(after, "- name: The pushed amd64 image is the tested one")
+        for name in ("The pushed amd64 image is the tested one", "Tag the pushed image"):
+            rest = after[after.index(name):]
+            self.assertIn("\n        shell: bash", rest[:rest.index("run: |")])
+        env = self.stub_docker()
+        a, b = '"sha256:' + "a" * 64 + '"', '"sha256:' + "b" * 64 + '"'
+
+        def run(tested, pushed):
+            return self.bash(script, dict(env, TESTED=tested, PUSHED_LAYERS=pushed))
+        self.assertEqual(run(f"[{a},{b}]", f"[{a},{b}]").returncode, 0)
+        for tested, pushed in ((f"[{a},{b}]", f"[{a}]"), (f"[{a},{b}]", f"[{b},{a}]"),
+                               ("", "null")):   # nothing to compare: a failure, said
+            with self.subTest(tested=tested, pushed=pushed):
+                p = run(tested, pushed)
+                self.assertEqual(p.returncode, 1)
+                self.assertIn("other layers than the smoke-tested 10km:smoke", p.stderr)
+
+    def test_the_tags_are_added_to_the_pushed_digest(self):  # R398
+        script = step(job(workflow(), "image"), "- name: Tag the pushed image")
+        env = self.stub_docker()
+        tags = "ghcr.io/alice/10km:0.2.0\nghcr.io/alice/10km:sha-1234567\nghcr.io/alice/10km:latest\n"
+        p = self.bash(script, dict(env, TAGS=tags))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(testenv.read(env["CALLS"]).split("\n"),
+                         ["-t", "ghcr.io/alice/10km:0.2.0", "-t", "ghcr.io/alice/10km:sha-1234567",
+                          "-t", "ghcr.io/alice/10km:latest", env["PUSHED"], ""])
+        p = self.bash(script, dict(env, TAGS=""))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("no tags", p.stderr)
 
     def test_no_token_in_the_checkouts(self):  # R398: .git ships in the image
         """Every checkout of every workflow is without persisted credentials
         (actions/checkout would write the job's token into .git/config, which COPY puts
-        in the image); the one fetch that needs it gets it through git's GIT_CONFIG_*
-        environment, not argv or a config file, on a copy of .git."""
+        in the image)."""
         folder = os.path.dirname(WORKFLOW)
         for name in sorted(os.listdir(folder)):
             with self.subTest(workflow=name), open(os.path.join(folder, name)) as f:
                 text = f.read()
                 self.assertEqual(text.count("uses: actions/checkout@"), text.count("persist-credentials: false"))
-        with open(os.path.join(testenv.CODE, "scripts", "still-newest")) as f:
-            script = f.read()
-        self.assertIn("GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader", script)
-        code = [line for line in script.splitlines() if not line.lstrip().startswith("#")]
-        self.assertFalse([line for line in code if "git config" in line or " -c " in line])
-
-    def test_newest_release_skips_stray_tags(self):  # R398
-        """scripts/newest-release: the highest vX.Y.Z (semver order) on origin/main that
-        passes check-release where it has it; not a pre-release, a leading zero, a tag
-        off main or one whose __version__ or CHANGELOG disagree."""
-        r = Repo(self)
-        self.assertEqual(r.newest(), "")          # no main ref, no tags
-        r.release("0.1.0")
-        r.release("0.2.0")
-        r.release("0.9.3")
-        r.release("0.10.0")
-        for stray in ("v1.0.0-rc1", "v01.0.0", "loop-tag"):
-            r.git("tag", stray)
-        r.release("0.11.0", changelog="0.10.0")   # its CHANGELOG has no 0.11.0 section
-        r.git("tag", "v0.12.0", "v0.10.0")        # __version__ 0.10.0
-        r.git("update-ref", "refs/remotes/origin/main", "HEAD")
-        r.git("switch", "-q", "-c", "side")
-        r.release("0.20.0")                       # not on main
-        r.git("switch", "-q", "main")
-        self.assertEqual(r.newest(), "v0.10.0\n")
-        os.remove(os.path.join(r.path, "scripts", "check-release"))   # a tag without the check
-        r.git("rm", "-q", "--cached", "scripts/check-release")
-        r.release("0.13.0", changelog="none")
-        r.git("update-ref", "refs/remotes/origin/main", "HEAD")
-        shutil.copy(os.path.join(testenv.CODE, "scripts", "check-release"), os.path.join(r.path, "scripts"))
-        self.assertEqual(r.newest(), "v0.13.0\n")   # no check-release in it: not checked
-
-    def test_latest_only_for_the_newest_release(self):  # R398
-        """The image job's `newest` step: latest only on a tag that is the remote's
-        newest release now, checked by scripts/still-newest right before pushing."""
-        r, origin = self.with_origin()
-        for v in ("0.1.0", "0.2.0", "0.9.3", "0.10.0"):
-            r.release(v)
-        r.git("push", "-q", "origin", "main:refs/heads/main", "--tags")
-        script = step(job(workflow(), "image"), "id: newest")
-        for ref_type, name, want in (("tag", "v0.10.0", "true"), ("tag", "v0.9.3", "false"),
-                                     ("tag", "v0.2.0", "false"), ("branch", "main", "false")):
-            with self.subTest(name=name):
-                p, out = r.run(script, GITHUB_REF_TYPE=ref_type, GITHUB_REF_NAME=name)
-                self.assertEqual((p.returncode, out), (0, f"latest={want}\n"), p.stderr)
-
-    def with_origin(self):
-        """A Repo with a bare `origin` remote."""
-        r = Repo(self)
-        origin = tempfile.mkdtemp(prefix="10km-wf-origin-")
-        self.addCleanup(shutil.rmtree, origin, ignore_errors=True)
-        r.git("init", "-q", "--bare", origin)
-        r.git("remote", "add", "origin", origin)
-        return r, origin
-
-    def test_still_newest_leaves_the_checkout_alone(self):  # R398
-        """scripts/still-newest fetches the remote's tags and main into a copy of .git:
-        a release tagged meanwhile is seen, and the checkout (the build context) keeps
-        its refs, tags and config."""
-        r, origin = self.with_origin()
-        tag = r.release("0.2.0")
-        r.git("push", "-q", "origin", "main:refs/heads/main", "v0.2.0")
-        still = os.path.join(r.path, "scripts", "still-newest")
-        p, out = r.run(f"{still} v0.2.0")
-        self.assertEqual((out, p.returncode), ("latest=true\n", 0), p.stderr)
-        r.git("switch", "-q", "-c", "later")       # v0.3.0, released by someone else
-        r.release("0.3.0")
-        r.git("push", "-q", "origin", "later:refs/heads/main", "v0.3.0")
-        r.git("tag", "-d", "v0.3.0")
-        r.git("switch", "-q", "main")
-        r.git("branch", "-D", "later")
-        r.git("update-ref", "refs/remotes/origin/main", tag)
-        before = (r.git("for-each-ref"), r.git("config", "--list", "--local"))
-        p, out = r.run(f"{still} v0.2.0", GITHUB_TOKEN="t0ken")
-        self.assertEqual((out, p.returncode), ("latest=false\n", 0), p.stderr)
-        self.assertEqual((r.git("for-each-ref"), r.git("config", "--list", "--local")), before)
-        self.assertNotIn("t0ken", testenv.read(os.path.join(r.path, ".git", "config")))
-        r.git("remote", "set-url", "origin", os.path.join(r.path, "no-such-remote"))
-        p, out = r.run(f"{still} v0.2.0")   # a failed fetch: no latest, and the push goes on
-        self.assertEqual((out, p.returncode), ("latest=false\n", 0), p.stderr)
-        self.assertIn("::warning::still-newest: fetching the remote's tags and main failed", p.stdout)
-
-    def test_the_weekly_run_rebuilds_the_newest_release(self):  # R398
-        """rebuild-release, on the schedule, not waiting for main's build: checks out the
-        newest release, checks it, sets main to it, smoke-tests a no-cache build, and
-        pushes that build (its cache) as X.Y.Z, with labels, and latest only if it is
-        still the newest when it pushes."""
-        text = workflow()
-        rebuild = job(text, "rebuild-release")
-        self.assertIn("if: github.event_name == 'schedule'", rebuild)
-        self.assertIn("needs: release\n", rebuild)
-        self.assertNotIn("needs: image", rebuild)
-        smoke, push = rebuild.split("- name: Build and push")
-        self.assertIn("no-cache: true", smoke)
-        self.assertIn("cache-to: type=gha,mode=max,scope=release", smoke)
-        self.assertIn("cache-from: type=gha,scope=release", push)
-        self.assertNotIn("no-cache", push)
-        self.assertIn("labels: ${{ steps.meta.outputs.labels }}", push)
-        self.assertIn("persist-credentials: false", rebuild)
-        self.assertIn("type=raw,value=${{ steps.release.outputs.version }}", rebuild)
-        self.assertIn("type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}", rebuild)
-
-        r = Repo(self)
-        check = step(rebuild, "id: release")
-        p, out = r.run(check)
-        self.assertEqual((p.returncode, out), (0, ""), p.stderr)   # no release: nothing to do
-        self.assertIn("::warning::no release to rebuild", p.stdout)
-        tag = r.release("0.2.0")
-        r.release("0.3.0-dev", tag=False)          # main moves on
-        r.git("update-ref", "refs/remotes/origin/main", "HEAD")
-        p, out = r.run(check)
-        self.assertEqual((p.returncode, out), (0, f"tag=v0.2.0\nversion=0.2.0\nsha={tag}\n"
-                                                  "version_check=no\n"), p.stderr)   # no tenkm/version.py
-        self.assertEqual(r.git("rev-parse", "refs/heads/main"), tag)   # the release's main
-
-        # Then the still-newest step, for real, with the scripts the first step copied.
-        origin = tempfile.mkdtemp(prefix="10km-wf-origin-")
-        self.addCleanup(shutil.rmtree, origin, ignore_errors=True)
-        r.git("init", "-q", "--bare", origin)
-        r.git("remote", "add", "origin", origin)
-        r.git("push", "-q", "origin", "refs/remotes/origin/main:refs/heads/main", "v0.2.0")
-        still = re.search(r"id: newest\n.*?\n        run: '([^\n]*)'\n", rebuild, re.S).group(1)
-        self.assertEqual(still, '"$RUNNER_TEMP/scripts/still-newest" "$TAG"')
-        p, out = r.run(still, TAG="v0.2.0")
-        self.assertEqual((p.returncode, out), (0, "latest=true\n"), p.stderr + p.stdout)
-        self.assertIn("org.opencontainers.image.revision=${{ steps.release.outputs.sha }}", rebuild)
-        self.assertIn("org.opencontainers.image.version=${{ steps.release.outputs.version }}", rebuild)
 
 
 class TestImage(GitCase):
