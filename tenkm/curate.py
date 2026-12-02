@@ -119,10 +119,11 @@ def central_on_main(cfg, repo):
 
 # --- Step 1: prepare --------------------------------------------------------
 def prepare(cfg):
-    """R208, R209."""
+    """R208, R209; and done Planner sessions that planned no cycle (R404)."""
     c = Curation(cfg)
     with msm.transaction(cfg.db) as m:
         all_sessions = m.list("session", '{"closed": false}')
+        planners = {r[0] for r in m.db.execute("SELECT planner_session FROM cycles")}
         protected = sessions.protected_branches(m)
         try:
             cur = m.cycle_get()
@@ -135,8 +136,10 @@ def prepare(cfg):
         leftover = s["cycle"] is not None and s["role"] in ("planner", "worker") and (
             cur is None or s["cycle"] < cur["id"]
             or (s["cycle"] == cur["id"] and cur["status"] == "closed"))
+        planned_none = s["role"] == "planner" and s["status"] == "done" \
+            and s["name"] not in planners
         if s["role"] == "curator" or (s["role"] == "planner" and s["status"] == "expired") \
-                or leftover:
+                or leftover or planned_none:
             removed.append(s["name"])
     sessions.close_all(cfg, removed, protected)
     return {"removed": removed}

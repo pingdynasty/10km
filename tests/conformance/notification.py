@@ -11,8 +11,8 @@ MAP = {
              "tests/test_loop.py:TestDispatch.test_empty_database_notifies_and_starts_nothing",
              "tests/test_loop.py:TestDispatch."
              "test_uninitialised_database_notifies_and_starts_nothing",
-             ("prompts/curator.md", "If there are open blocking operator escalations, "
-                                    "`notify \"<title>\" \"<body>\"`"),
+             ("prompts/curator.md", "For each open blocking operator escalation, "
+                                    "`notify --key \"escalation-<id>\" \"<title>\" \"<body>\"`"),
              ("prompts/kickoff.md", "The loop notifies only blocking escalations and fatal "
                                     "errors unless the operator wants more")],
     "R393": ["tests/test_loop.py:TestNotify.test_a_key_resends_only_through_the_commands_that_failed",

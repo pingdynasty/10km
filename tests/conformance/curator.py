@@ -40,7 +40,9 @@ MAP = {
              CS + "TestPrepare.test_rerun_after_a_crash_mid_removal_finishes"],
     "R208": [C + "TestRefusals.test_prepare_removes_leftover_sessions",
              CS + "TestPrepare.test_removes_old_curators_and_closed_cycle_sessions",
-             CS + "TestPrepare.test_keeps_the_open_cycles_sessions"],
+             CS + "TestPrepare.test_keeps_the_open_cycles_sessions",
+             "tests/test_requirements_roles.py:TestPlannerStops."
+             "test_the_next_cycles_curation_sees_only_its_own_planner"],
     "R209": [CS + "TestPrepare.test_removes_old_curators_and_closed_cycle_sessions",
              CS + "TestPrepare.test_keeps_the_open_cycles_sessions"],
     # Step 2: Select
@@ -113,8 +115,9 @@ MAP = {
              (P, "`empty_cycles` at `$IDLE_CYCLE_LIMIT`"),
              RC + "TestIdleLimit.test_defaults_set_the_idle_limit_the_prompt_names",
              IDLE, ("prompts/planner.md", "stop the loop instead of creating a cycle"), STOPS],
-    "R248": [(P, "If there are open blocking operator escalations, `notify"),
-             ("prompts/planner.md", "`notify \"<title>\" \"<body>\"`; `msm loop stop <reason>`")],
+    "R248": [(P, "For each open blocking operator escalation, `notify --key \"escalation-<id>\""),
+             ("prompts/planner.md", "`notify --key \"escalation-<id>\" \"<title>\" \"<body>\"` "
+                                    "with its id")],
     # Step 9: Publish
     "R249": [STEPS, PUBLISH],
     "R250": [PUBLISH, CS + "TestPublish.test_rerun_after_a_crash_before_closing_the_cycle",

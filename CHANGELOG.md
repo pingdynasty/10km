@@ -9,16 +9,23 @@ The notable changes in each release of 10km. The format follows
 
 ### Changed
 
-- A Planner that can plan nothing because the remaining work waits on open
-  operator escalations, or because the project is done, now stops the loop itself
-  instead of creating an empty cycle: it raises one blocking operator escalation,
-  `blocked: ...` or `done: ...`, listing what the loop waits for, notifies the
-  operator, runs `msm loop stop blocked` (or `done`) and ends its session, creating
-  no cycle and committing nothing; the phase stays plan, and after the operator
-  answers and resumes, the next Planner plans. Before, the loop ran
+- A Planner that finds no work can proceed, because the remaining work waits on
+  open operator escalations or the project is done, now stops the loop itself
+  instead of creating an empty cycle: it decides before changing anything, raises
+  one blocking operator escalation, `blocked: ...` or `done: ...`, listing what
+  the loop waits for, notifies the operator, runs `msm loop stop blocked` (or
+  `done`) and ends its session, creating no cycle, editing no files and leaving
+  answered issues for the next Planner. The phase stays plan; after the operator
+  answers and resumes, the next Planner plans. Work that can proceed is still
+  planned while other work waits on the operator. Before, the loop ran
   `IDLE_CYCLE_LIMIT` empty Planner and Curator rounds before the Curator stopped
   it as idle; that stays the backstop for empty cycles (R404, R195, R196, R247,
   R248; `prompts/planner.md` step 3).
+- `curate-prepare` closes done Planner sessions that planned no cycle, so the
+  next cycle's curation selects only its own Planner (R208).
+- The Planner and the Curator notify each blocking operator escalation with
+  `notify --key "escalation-<id>"`, so it is notified once, whoever notifies
+  (R248).
 
 ## [0.2.1] - 2026-12-01
 
