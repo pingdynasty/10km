@@ -51,10 +51,11 @@ like. To see the central worktrees on the host, add
 `-v "$PWD/central:/home/monkey/loop/central"` (on Linux, writable by uid 1000). Use
 `10km pause` rather than `stop`, which ends the container.
 
-`ghcr.io/pingdynasty/10km` (`:latest`) is the release tagged last, also published as
+`ghcr.io/pingdynasty/10km` (`:latest`) is the release whose image was published last
+(normally the tag pushed last, not necessarily the highest version), also published as
 its version, such as `ghcr.io/pingdynasty/10km:0.2.0`; `:main` is the newest build of
-`main`. Releases aren't rebuilt: a release's image keeps the Debian and pi packages it
-was built with. The changes in each
+`main`. Releases aren't rebuilt on a schedule: a release's image keeps the Debian and pi
+packages it was built with. The changes in each
 release are in [CHANGELOG.md](CHANGELOG.md).
 
 To run your fork, build its image with `docker build -t 10km .` and run `10km`

@@ -10,7 +10,8 @@ The notable changes in each release of 10km. The format follows
 ### Fixed
 
 - Image: `:latest` stayed at 0.1.0: the step that decided it couldn't fetch the
-  release's own tag, so no later release got it.
+  release's own tag, so no later release got it. A run on a tag uses that tag's
+  workflow, so this applies from the first release after 0.2.2.
 
 ### Changed
 
