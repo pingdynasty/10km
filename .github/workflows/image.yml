@@ -4,27 +4,33 @@ name: image
 # Claude Code's and kiro-cli's licences don't allow redistributing them. The
 # container installs the one AGENT names on start (docker/install-agent.sh).
 #
-# Tags (docs/requirements.md R398, docs/contributing.md "Releases"): a release tag
-# vX.Y.Z publishes `X.Y.Z` and `sha-<commit>`, and `latest` if it is the newest
-# release (scripts/newest-release), once scripts/check-release has found the tag,
-# __version__ and CHANGELOG.md agree and the tagged commit is on main; each build of
-# main (pushes, the weekly rebuild, a manual run) publishes `main` and `sha-<commit>`,
-# never `latest`. The weekly run also rebuilds the newest release, after the same
-# checks and the smoke test (not the test workflow), and re-pushes `X.Y.Z` and, if it
-# is still the newest, `latest` (rebuild-release). What is pushed is built from the
-# smoke-tested build's cache: the image that passed the smoke test.
-
+# Tags (docs/requirements.md R398, docs/contributing.md "Releases"): a pushed release
+# tag vX.Y.Z publishes `X.Y.Z`, `sha-<commit>` and `latest`, once scripts/check-release
+# has found the tag, __version__ and CHANGELOG.md agree and the tagged commit is on
+# main: `latest` is the release whose run tagged last (normally the tag pushed last; a
+# re-run of an older tag's run moves it back), newest or not. Each build of main (a
+# push, a manual run) publishes `main` and `sha-<commit>`; a manual run on another
+# branch publishes nothing, and one on a tag doesn't move `latest`. Before pushing,
+# the linux/amd64 image is smoke-tested (the smoke test and scenarios in the image,
+# `10km version`, no git credentials in its .git); the amd64 image pushed is built
+# from that build's cache, the image that passed; linux/arm64 is built from the same
+# Dockerfile and isn't smoke-tested. The image is pushed by digest, untagged, and
+# tagged only once the pushed amd64 image's layers are found to be 10km:smoke's. Runs
+# of one ref are serialised (main's one at a time, so an older run can't push `main`
+# after a newer one); each tag has its own group, so no tag's run is dropped.
 
 on:
   push:
     branches: [main]
     tags: ["v*"]
-  schedule:
-    - cron: "17 4 * * 1"  # weekly, for Debian and pi updates
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/10km
@@ -52,6 +58,7 @@ jobs:
 
   image:
     needs: test
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -73,6 +80,10 @@ jobs:
           if printf '%s\n' "$cfg" | grep -qiE "extraheader|credential\.|gh[pousr]_|github_pat_|://[^/]*@"; then
             echo "the build context's .git has git credentials" >&2; exit 1
           fi
+      - name: Image name in lower case
+        # Registry names must be lower case; the owner's name may not be.
+        shell: bash
+        run: echo "IMAGE=$(printf '%s' "$IMAGE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - name: Build for the smoke test
@@ -83,15 +94,12 @@ jobs:
           tags: 10km:smoke
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          no-cache: ${{ github.event_name == 'schedule' }}  # the weekly run: newer packages
           pull: true
       - name: Smoke test
-        env:
-          VERSION_CHECK: "yes"
         # The smoke test and scenarios in the image; no git credentials in its .git
         # (checkout's token must not ship); `10km version` works and knows its commit.
         run: |
-          docker run --rm -e VERSION_CHECK 10km:smoke sh -c '
+          docker run --rm 10km:smoke sh -c '
             set -e
             /opt/10km/tests/smoke.sh
             cd /opt/10km && python3 -m unittest tests/test_scenarios.py
@@ -99,22 +107,9 @@ jobs:
             if printf "%s\n" "$cfg" | grep -qiE "extraheader|credential\.|gh[pousr]_|github_pat_|://[^/]*@"; then
               echo "smoke: /opt/10km has git credentials in its config" >&2; exit 1
             fi
-            if [ "$VERSION_CHECK" = yes ]; then
-              v=$(/opt/10km/bin/10km version) && [ -n "$v" ] || { echo "smoke: 10km version failed" >&2; exit 1; }
-              case "$v" in *"(unknown)"*) echo "smoke: $v" >&2; exit 1;; esac
-              echo "$v"
-            fi'
-      - name: Is this the newest release?
-        id: newest
-        # `latest` only for the newest release, checked against the remote right before
-        # pushing (on a copy of .git: the build context stays as tested): a patch to an
-        # older release, a manual run on an older tag, or a newer release tagged while
-        # this ran, must not move it back.
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then scripts/still-newest "$GITHUB_REF_NAME"
-          else echo latest=false >> "$GITHUB_OUTPUT"; fi
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+            v=$(/opt/10km/bin/10km version) && [ -n "$v" ] || { echo "smoke: 10km version failed" >&2; exit 1; }
+            case "$v" in *"(unknown)"*) echo "smoke: $v" >&2; exit 1;; esac
+            echo "$v"'
       - id: meta
         uses: docker/metadata-action@v5
         with:
@@ -124,135 +119,48 @@ jobs:
           tags: |
             type=raw,value=main,enable={{is_default_branch}}
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}
             type=sha
+            type=raw,value=latest,enable=${{ github.event_name == 'push' && github.ref_type == 'tag' }}
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push
-        # From the smoke build's cache: the image that passed the smoke test.
+      - name: Build and push by digest
+        id: push
+        # amd64 from the smoke build's cache: the image that passed the smoke test. No tags yet.
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-
-  # The weekly run also rebuilds the newest release: the same code, on newer Debian and
-  # pi, re-pushed as X.Y.Z (and latest), after the same checks as a release and the
-  # smoke test. It doesn't wait for main's build: a broken main mustn't hold it up.
-  rebuild-release:
-    if: github.event_name == 'schedule'
-    needs: release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false  # .git ships in the image: no token in its config
-      - name: Check out the newest release and check it
-        id: release
+      - name: The pushed amd64 image is the tested one
+        # Its layers (the config's diff_ids) must be 10km:smoke's, layer for layer, before any tag.
+        shell: bash  # bash --noprofile --norc -eo pipefail; GitHub's default is bash -e
+        env:
+          PUSHED: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
         run: |
-          mkdir -p "$RUNNER_TEMP/scripts"  # main's scripts, for later
-          cp scripts/newest-release scripts/check-release scripts/still-newest "$RUNNER_TEMP/scripts/"
-          tag=$(scripts/newest-release)
-          if [ -z "$tag" ]; then echo "::warning::no release to rebuild (no vX.Y.Z tag on main passes its checks)"; exit 0; fi
-          git checkout -q "refs/tags/$tag"
-          git merge-base --is-ancestor HEAD origin/main || {
-            echo "check-release: $tag is not on main" >&2; exit 1; }
-          # check-release came with v0.2.0; v0.1.0 predates __version__.
-          if [ -x scripts/check-release ]; then python3 scripts/check-release "$tag"; fi
-          git branch -f main HEAD  # the release's main is the release
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          # `10km version` came with v0.2.0 too.
-          echo "version_check=$([ -f tenkm/version.py ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
-      - name: No git credentials in the build context
-        # .git ships in the image (and in the arm64 build the push makes)
-        if: steps.release.outputs.tag != ''
-        run: |
-          cfg=$(git config --local --includes --list --show-origin) || exit 1
-          if printf '%s\n' "$cfg" | grep -qiE "extraheader|credential\.|gh[pousr]_|github_pat_|://[^/]*@"; then
-            echo "the build context's .git has git credentials" >&2; exit 1
+          set -o pipefail
+          tested=$(docker image inspect 10km:smoke --format '{{json .RootFS.Layers}}' | { grep -o 'sha256:[0-9a-f]*' || true; })
+          pushed=$(docker buildx imagetools inspect "$PUSHED" --format '{{json (index .Image "linux/amd64").RootFS.DiffIDs}}' \
+            | { grep -o 'sha256:[0-9a-f]*' || true; })
+          if [ -z "$tested" ] || [ "$tested" != "$pushed" ]; then
+            echo "image: the pushed linux/amd64 image ($PUSHED) has other layers than the smoke-tested 10km:smoke" >&2
+            echo "tested:" >&2; echo "$tested" >&2; echo "pushed:" >&2; echo "$pushed" >&2
+            exit 1
           fi
-      - uses: docker/setup-qemu-action@v3
-        if: steps.release.outputs.tag != ''
-      - uses: docker/setup-buildx-action@v3
-        if: steps.release.outputs.tag != ''
-      - name: Build for the smoke test
-        if: steps.release.outputs.tag != ''
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          tags: 10km:smoke
-          no-cache: true  # newer packages
-          pull: true
-          cache-to: type=gha,mode=max,scope=release
-      - name: Smoke test
-        if: steps.release.outputs.tag != ''
+          echo "the pushed linux/amd64 image has the smoke-tested layers:"; echo "$tested"
+      - name: Tag the pushed image
+        # X.Y.Z, sha-<commit> and latest for a pushed release tag; main and sha-<commit> for main.
+        shell: bash
         env:
-          VERSION_CHECK: ${{ steps.release.outputs.version_check }}
-        # The smoke test and scenarios in the image; no git credentials in its .git
-        # (checkout's token must not ship); `10km version` works and knows its commit.
+          PUSHED: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          docker run --rm -e VERSION_CHECK 10km:smoke sh -c '
-            set -e
-            /opt/10km/tests/smoke.sh
-            cd /opt/10km && python3 -m unittest tests/test_scenarios.py
-            cfg=$(git -C /opt/10km config --includes --list --show-origin) || exit 1
-            if printf "%s\n" "$cfg" | grep -qiE "extraheader|credential\.|gh[pousr]_|github_pat_|://[^/]*@"; then
-              echo "smoke: /opt/10km has git credentials in its config" >&2; exit 1
-            fi
-            if [ "$VERSION_CHECK" = yes ]; then
-              v=$(/opt/10km/bin/10km version) && [ -n "$v" ] || { echo "smoke: 10km version failed" >&2; exit 1; }
-              case "$v" in *"(unknown)"*) echo "smoke: $v" >&2; exit 1;; esac
-              echo "$v"
-            fi'
-      - name: Still the newest release?
-        # A release tagged while this ran takes latest; this one keeps only X.Y.Z. On a
-        # copy of .git: the build context stays as tested.
-        id: newest
-        if: steps.release.outputs.tag != ''
-        run: '"$RUNNER_TEMP/scripts/still-newest" "$TAG"'
-        env:
-          TAG: ${{ steps.release.outputs.tag }}
-          GITHUB_TOKEN: ${{ github.token }}
-      - id: meta
-        if: steps.release.outputs.tag != ''
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.IMAGE }}
-          flavor: |
-            latest=false
-          tags: |
-            type=raw,value=${{ steps.release.outputs.version }}
-            type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}
-          labels: |
-            org.opencontainers.image.revision=${{ steps.release.outputs.sha }}
-            org.opencontainers.image.version=${{ steps.release.outputs.version }}
-      - uses: docker/login-action@v3
-        if: steps.release.outputs.tag != ''
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push
-        # From the smoke build's cache: the image that passed the smoke test.
-        if: steps.release.outputs.tag != ''
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=release
+          set -o pipefail
+          args=()
+          while IFS= read -r t; do [ -n "$t" ] && args+=(-t "$t"); done <<< "$TAGS"
+          [ "${#args[@]}" -gt 0 ] || { echo "image: no tags for $PUSHED" >&2; exit 1; }
+          docker buildx imagetools create "${args[@]}" "$PUSHED"

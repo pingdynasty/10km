@@ -5,6 +5,26 @@ The notable changes in each release of 10km. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). How to make a release:
 [docs/contributing.md](docs/contributing.md#releases).
 
+## [Unreleased] (0.2.3)
+
+### Fixed
+
+- Image: `:latest` stayed at 0.1.0: the step that decided it couldn't fetch the
+  release's own tag, so no later release got it.
+
+### Changed
+
+- Image: each pushed release tag publishes `:X.Y.Z`, `:sha-<commit>` and `:latest`,
+  so `:latest` is the release tagged last, not the highest version. The image is
+  pushed by digest and tagged only once the pushed linux/amd64 image's layers are
+  found to be the smoke-tested image's; runs of one ref are one at a time, and a
+  manual run on a branch other than `main` publishes nothing.
+
+### Removed
+
+- The image workflow's weekly rebuild of `main` and of the newest release, and
+  `scripts/newest-release` and `scripts/still-newest`.
+
 ## [0.2.2] - 2026-12-02
 
 ### Changed
