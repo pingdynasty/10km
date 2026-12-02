@@ -28,8 +28,9 @@ and spell out each shortname on first use.
 
 - `low` and `high` don't stop the loop; the assignee acts on them in its own time.
 - `blocking` on an operator escalation stops the loop: the Curator notifies the
-  operator and stops the loop at the end of its pass, and `msm loop resume` is
-  refused until the escalation is answered. Use it only when the loop cannot make
+  operator and stops the loop at the end of its pass (a Planner that can plan
+  nothing for it stops the loop itself), and `msm loop resume` is refused until
+  the escalation is answered. Use it only when the loop cannot make
   progress without the answer. A blocking escalation to another role does not
   stop the loop.
 

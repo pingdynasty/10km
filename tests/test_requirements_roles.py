@@ -6,13 +6,17 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
+from test_curate import CurateCase  # noqa: E402
 from test_loop import LoopCase  # noqa: E402
 from test_requirements_msm import MSM, MsmCase  # noqa: E402
 from test_scripts import ScriptCase  # noqa: E402
-from tenkm import config, dispatch, msm, presets  # noqa: E402
+from tenkm import config, curate, dispatch, msm, presets, sessions  # noqa: E402
 
 
 @testenv.slow
@@ -40,6 +44,147 @@ class TestReplacedCycleCount(MsmCase):
         self.plan("b")
         self.assertEqual(self.loop()["empty_cycles"], 0)
         self.assertEqual([c["id"] for c in self.ok("cycle", "list")], [1, 2, 3, 4])
+
+
+class TestPlannerStops(CurateCase):
+    """R404: a Planner that finds no work can proceed, because the remaining work
+    waits on the operator, raises a blocking escalation and stops the loop,
+    creating no cycle."""
+
+    def empty_cycle_curated(self):
+        """Start the loop, plan an empty cycle and curate it: phase plan again."""
+        with self.m() as m:
+            m.loop_start()
+            planner = m.session_create("planner")["name"]
+        with msm.transaction(self.cfg.db, caller=planner) as m:
+            m.cycle_create({"planner_session": planner, "headline": "h", "tasks": []})
+            m.session_status(planner, "done")
+        with self.m() as m:
+            curator = m.session_create("curator")["name"]
+        with msm.transaction(self.cfg.db, caller=curator) as m:
+            m.cycle_curate({"curator_session": curator, "report": "r", "tasks": []})
+            m.session_status(curator, "done")
+            self.assertEqual(m.loop_get()["phase"], "plan")
+
+    def stopping_planner(self, planner):
+        """Planner step 3: the blocking escalation, the stop, done. Returns the issue."""
+        with msm.transaction(self.cfg.db, caller=planner) as m:
+            esc = m.create("issue", {
+                "type": "escalation", "title": "blocked: waiting on ESC1",
+                "description": "Waits on ESC1.", "assignee_role": "operator",
+                "severity": "blocking"})
+            m.loop_stop("blocked")
+            m.session_status(planner, "done")
+        return esc
+
+    def resolve_and_resume(self, esc):
+        with self.m() as m:  # the operator resolves it and resumes
+            m.update("issue", esc["id"], {"status": "resolved", "resolution": "go on"})
+            m.loop_resume()
+
+    def test_planner_stops_the_loop_without_a_cycle_until_the_operator_answers(self):
+        # R404 R196 R109 R313
+        launched = []
+
+        class Launcher:  # the launcher interface (tenkm.launchers), nothing started
+            @staticmethod
+            def launch(cfg, session, role, env, log_path):
+                launched.append((role, session["name"]))
+                return f"fake:{session['name']}"
+
+            alive = staticmethod(lambda cfg, handle: True)
+            stop = staticmethod(lambda cfg, handle: True)
+
+        def dispatch_pass():
+            with mock.patch("tenkm.launchers.get", return_value=Launcher), \
+                    redirect_stdout(StringIO()):
+                dispatch.Pass(self.cfg).run()
+            return [name for role, name in launched if role == "planner"]
+
+        self.empty_cycle_curated()
+        with self.m() as m:
+            m.create("issue", {"type": "escalation", "title": "ESC1: which API?",
+                               "assignee_role": "operator", "severity": "high"})
+            planner = m.session_create("planner")["name"]
+        esc = self.stopping_planner(planner)
+        with self.m() as m:
+            loop = m.loop_get()
+            self.assertEqual((loop["phase"], loop["stopped"], loop["reason"]),
+                             ("plan", 1, "blocked"))
+            self.assertEqual(loop["current_cycle"], 1)
+            self.assertEqual([c["id"] for c in m.list("cycle")], [1])  # no new cycle
+            self.assertEqual(m.get_row("session", planner)["status"], "done")
+            issue = m.get_row("issue", esc["id"])
+            self.assertEqual((issue["status"], issue["severity"], issue["assignee_role"],
+                              issue["assigner_role"]),
+                             ("open", "blocking", "operator", "planner"))
+        self.assertEqual(launched, [])
+        dispatch_pass()
+        self.assertEqual(launched, [])  # stopped: nothing is launched
+        with self.m() as m:
+            with self.assertRaises(msm.MSMError) as e:
+                m.loop_resume()
+            self.assertEqual(e.exception.code, msm.EPERM)
+        self.resolve_and_resume(esc)
+        [next_planner] = dispatch_pass()
+        self.assertNotEqual(next_planner, planner)
+        with self.m() as m:
+            self.assertEqual(m.get_row("session", next_planner)["status"], "active")
+            self.assertEqual(m.loop_get()["phase"], "plan")
+
+    def next_cycle_curation(self, named):
+        """A Planner stops the loop; after the resume the next Planner plans the next
+        cycle, naming named(itself) as its planner_session (None: omitted). Returns
+        (stopped, planner, removed by prepare, selected)."""
+        self.empty_cycle_curated()
+        stopped = sessions.create(self.cfg, "planner")["name"]  # with worktrees
+        esc = self.stopping_planner(stopped)
+        with self.m() as m:  # it ended before the next cycle is planned, not by the clock
+            m.db.execute("UPDATE sessions SET ended_at = '2000-01-01T00:00:00Z' "
+                         "WHERE name = ?", (stopped,))
+        self.resolve_and_resume(esc)
+        planner = sessions.create(self.cfg, "planner")["name"]
+        with self.m() as m:
+            self.assertEqual(m.get_row("session", stopped)["cycle"],
+                             m.get_row("session", planner)["cycle"])  # both cycle 2
+        data = {"headline": "h", "tasks": []}
+        if named(planner) is not None:
+            data["planner_session"] = named(planner)
+        with msm.transaction(self.cfg.db, caller=planner) as m:
+            m.cycle_create(data)
+            m.session_status(planner, "done")
+            self.assertEqual(m.loop_get()["phase"], "curate")
+        cur = self.curator()
+        with self.as_session(cur):
+            removed = curate.prepare(self.cfg)["removed"]
+            selected = [s["name"] for s in curate.select(self.cfg)]
+        return stopped, planner, removed, selected
+
+    def test_the_next_cycles_curation_sees_only_its_own_planner(self):  # R208 R213 R404
+        stopped, planner, removed, selected = self.next_cycle_curation(lambda p: p)
+        self.assertIn(stopped, removed)
+        self.assertNotIn(planner, removed)
+        self.assertEqual(selected, [planner])
+        self.assertFalse(os.path.exists(os.path.join(self.root, stopped)))
+        self.assertTrue(os.path.exists(os.path.join(self.root, planner)))
+        with self.m() as m:
+            self.assertTrue(m.get_row("session", stopped)["closed"])
+            self.assertFalse(m.get_row("session", planner)["closed"])
+
+    def assert_keeps_its_planner(self, named):
+        """msm doesn't check planner_session: the cycle's Planner is told by when it
+        ended, not by the name the cycle gives."""
+        stopped, planner, removed, selected = self.next_cycle_curation(named)
+        self.assertIn(stopped, removed)
+        self.assertNotIn(planner, removed)
+        self.assertEqual(selected, [planner])
+        self.assertTrue(os.path.exists(os.path.join(self.root, planner)))
+
+    def test_a_cycle_naming_no_planner_keeps_its_planner(self):  # R208 R213
+        self.assert_keeps_its_planner(lambda p: None)
+
+    def test_a_cycle_naming_another_planner_keeps_its_planner(self):  # R208 R213
+        self.assert_keeps_its_planner(lambda p: p + "x")
 
 
 FAKE_CLAUDE = """#!/bin/sh

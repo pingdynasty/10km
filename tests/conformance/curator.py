@@ -22,6 +22,8 @@ SELECT = CS + "TestSelect.test_contributions_first_then_the_cycle"
 SM = "tests/test_scenarios_more.py:"
 IDLE = SM + "TestIdleStop.test_idle_limit_of_empty_cycles_stops_the_loop"
 OFF_PHASE = SM + "TestOffPhaseCurator.test_done_auditor_and_operator_work_is_curated_outside_the_curate_phase"
+STOPS = ("tests/test_requirements_roles.py:TestPlannerStops."
+         "test_planner_stops_the_loop_without_a_cycle_until_the_operator_answers")
 TWO_REPOS = SM + "TestTwoProjectRepos.test_worker_commits_in_both_repos_are_merged"
 
 MAP = {
@@ -38,7 +40,13 @@ MAP = {
              CS + "TestPrepare.test_rerun_after_a_crash_mid_removal_finishes"],
     "R208": [C + "TestRefusals.test_prepare_removes_leftover_sessions",
              CS + "TestPrepare.test_removes_old_curators_and_closed_cycle_sessions",
-             CS + "TestPrepare.test_keeps_the_open_cycles_sessions"],
+             CS + "TestPrepare.test_keeps_the_open_cycles_sessions",
+             "tests/test_requirements_roles.py:TestPlannerStops."
+             "test_the_next_cycles_curation_sees_only_its_own_planner",
+             "tests/test_requirements_roles.py:TestPlannerStops."
+             "test_a_cycle_naming_no_planner_keeps_its_planner",
+             "tests/test_requirements_roles.py:TestPlannerStops."
+             "test_a_cycle_naming_another_planner_keeps_its_planner"],
     "R209": [CS + "TestPrepare.test_removes_old_curators_and_closed_cycle_sessions",
              CS + "TestPrepare.test_keeps_the_open_cycles_sessions"],
     # Step 2: Select
@@ -110,8 +118,10 @@ MAP = {
     "R247": [(P, "create a blocking operator escalation whose title starts with its reason"),
              (P, "`empty_cycles` at `$IDLE_CYCLE_LIMIT`"),
              RC + "TestIdleLimit.test_defaults_set_the_idle_limit_the_prompt_names",
-             IDLE],
-    "R248": (P, "If there are open blocking operator escalations, `notify"),
+             IDLE, ("prompts/planner.md", "stop the loop instead of creating a cycle"), STOPS],
+    "R248": [(P, "For each open blocking operator escalation, `notify --key \"escalation-<id>\""),
+             ("prompts/planner.md", "`notify --key \"escalation-<id>\" \"<title>\" \"<body>\"` "
+                                    "with its id")],
     # Step 9: Publish
     "R249": [STEPS, PUBLISH],
     "R250": [PUBLISH, CS + "TestPublish.test_rerun_after_a_crash_before_closing_the_cycle",

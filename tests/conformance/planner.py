@@ -3,6 +3,10 @@ SECTION = "Planner"
 
 P = "prompts/planner.md"
 M = "tests/test_msm.py:MsmTest."
+STOPS = ("tests/test_requirements_roles.py:TestPlannerStops."
+         "test_planner_stops_the_loop_without_a_cycle_until_the_operator_answers")
+NEXT_CURATION = ("tests/test_requirements_roles.py:TestPlannerStops."
+                 "test_the_next_cycles_curation_sees_only_its_own_planner")
 
 MAP = {
     "R184": "tests/test_scripts.py:TestDispatchScript."
@@ -12,7 +16,8 @@ MAP = {
              (P, "escalations assigned to the planner, and backlog items")],
     "R187": (P, "Read open issues (`msm issue list '{\"status\": \"open\"}'`): escalations "
                 "assigned to the planner"),
-    "R188": (P, "Answer or resolve the escalations you can."),
+    "R188": [(P, "Answer or resolve the escalations you can."),
+             (P, "you may answer or resolve escalations that need no file edits")],
     "R189": (P, "Consolidate, reprioritise or prune the backlog"),
     "R190": (P, "Decide the headline: the focus of this cycle. Update the plan"),
     "R191": (P, "Plan the tasks."),
@@ -21,10 +26,24 @@ MAP = {
                 "session branch, use it as the task's `branch`"),
     "R194": (P, "and resolve the item."),
     "R195": [(P, "Create the cycle, with `\"tasks\": []` if there is nothing to do"),
+             (P, "stop the loop instead of creating a cycle"),
              M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate"],
     "R196": [(P, "Finish with `msm session done <session>`. This sets the phase to execute, or "
                  "to curate if the cycle has no tasks."),
-             M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate"],
+             M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate", STOPS],
+    "R404": [(P, "Decide whether any work can proceed. If some can, plan it, even if other "
+                 "work waits on the operator."),
+             (P, "If none can, because the remaining work waits on open operator escalations "
+                 "or the project is done, stop the loop instead of creating a cycle"),
+             (P, "edit no files, and leave answered issues unresolved for the next Planner"),
+             (P, "Create one blocking operator escalation whose title starts with its reason, "
+                 "`blocked: ...` or `done: ...`, and lists what the loop waits for"),
+             (P, "`notify --key \"escalation-<id>\" \"<title>\" \"<body>\"` with its id; "
+                 "`msm loop stop <reason>`"),
+             (P, "Don't create a cycle or commit"),
+             (P, "Plan an empty cycle only if no work can proceed and nothing waits on the "
+                 "operator."),
+             STOPS, NEXT_CURATION],
     "R320": (P, "Read answered issues raised by Planners (`msm issue list '{\"status\": \"answered\", \"assigner_role\": \"planner\"}'`)"),
 }
 

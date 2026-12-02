@@ -33,8 +33,9 @@ conflict (it prints what to do next). Backlogged unmerged work is an issue with
    or resolve escalations you can; act on the answered issues you read and resolve
    them. If the project is done, or `msm loop get` shows
    `empty_cycles` at `$IDLE_CYCLE_LIMIT`, create a blocking operator escalation
-   whose title starts with its reason, `done` or `idle`. If there are open blocking operator
-   escalations, `notify "<title>" "<body>"`. Commit.
+   whose title starts with its reason, `done` or `idle`. For each open blocking operator
+   escalation, `notify --key "escalation-<id>" "<title>" "<body>"` with its id (a
+   notification already sent for it is skipped). Commit.
 9. Publish: write the report, shortnames spelled out on first use, then
    `curate-publish --report-file <file> --accepted <worker>... --rejected <worker>...`.
    It fast-forwards main and, if a Planner session was selected, closes the cycle
