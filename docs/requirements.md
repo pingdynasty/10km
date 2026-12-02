@@ -401,7 +401,7 @@ Notes:
 **R206** Scripts never remove branches referenced by unresolved (open or answered) issues.
 
 **R207** Step 1: Prepare (script `curate-prepare`)
-**R208** It closes done Curator sessions, expired Curator and Planner sessions, and done Planner sessions that planned no cycle (R404).
+**R208** It closes done Curator sessions, expired Curator and Planner sessions, and done Planner sessions that ended before the open cycle was planned, other than the one it names as its Planner (a Planner that stopped the loop, R404).
 **R209** It closes sessions left over from closed cycles.
 
 **R210** Step 2: Select (script `curate-select`)

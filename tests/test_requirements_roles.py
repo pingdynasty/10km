@@ -132,29 +132,59 @@ class TestPlannerStops(CurateCase):
             self.assertEqual(m.get_row("session", next_planner)["status"], "active")
             self.assertEqual(m.loop_get()["phase"], "plan")
 
-    def test_the_next_cycles_curation_sees_only_its_own_planner(self):  # R208 R213 R404
+    def next_cycle_curation(self, named):
+        """A Planner stops the loop; after the resume the next Planner plans the next
+        cycle, naming named(itself) as its planner_session (None: omitted). Returns
+        (stopped, planner, removed by prepare, selected)."""
         self.empty_cycle_curated()
         stopped = sessions.create(self.cfg, "planner")["name"]  # with worktrees
         esc = self.stopping_planner(stopped)
+        with self.m() as m:  # it ended before the next cycle is planned, not by the clock
+            m.db.execute("UPDATE sessions SET ended_at = '2000-01-01T00:00:00Z' "
+                         "WHERE name = ?", (stopped,))
         self.resolve_and_resume(esc)
         planner = sessions.create(self.cfg, "planner")["name"]
         with self.m() as m:
             self.assertEqual(m.get_row("session", stopped)["cycle"],
                              m.get_row("session", planner)["cycle"])  # both cycle 2
+        data = {"headline": "h", "tasks": []}
+        if named(planner) is not None:
+            data["planner_session"] = named(planner)
         with msm.transaction(self.cfg.db, caller=planner) as m:
-            m.cycle_create({"planner_session": planner, "headline": "h", "tasks": []})
+            m.cycle_create(data)
             m.session_status(planner, "done")
             self.assertEqual(m.loop_get()["phase"], "curate")
         cur = self.curator()
         with self.as_session(cur):
             removed = curate.prepare(self.cfg)["removed"]
             selected = [s["name"] for s in curate.select(self.cfg)]
+        return stopped, planner, removed, selected
+
+    def test_the_next_cycles_curation_sees_only_its_own_planner(self):  # R208 R213 R404
+        stopped, planner, removed, selected = self.next_cycle_curation(lambda p: p)
         self.assertIn(stopped, removed)
         self.assertNotIn(planner, removed)
         self.assertEqual(selected, [planner])
         self.assertFalse(os.path.exists(os.path.join(self.root, stopped)))
+        self.assertTrue(os.path.exists(os.path.join(self.root, planner)))
         with self.m() as m:
             self.assertTrue(m.get_row("session", stopped)["closed"])
+            self.assertFalse(m.get_row("session", planner)["closed"])
+
+    def assert_keeps_its_planner(self, named):
+        """msm doesn't check planner_session: the cycle's Planner is told by when it
+        ended, not by the name the cycle gives."""
+        stopped, planner, removed, selected = self.next_cycle_curation(named)
+        self.assertIn(stopped, removed)
+        self.assertNotIn(planner, removed)
+        self.assertEqual(selected, [planner])
+        self.assertTrue(os.path.exists(os.path.join(self.root, planner)))
+
+    def test_a_cycle_naming_no_planner_keeps_its_planner(self):  # R208 R213
+        self.assert_keeps_its_planner(lambda p: None)
+
+    def test_a_cycle_naming_another_planner_keeps_its_planner(self):  # R208 R213
+        self.assert_keeps_its_planner(lambda p: p + "x")
 
 
 FAKE_CLAUDE = """#!/bin/sh

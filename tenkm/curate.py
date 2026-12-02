@@ -119,11 +119,11 @@ def central_on_main(cfg, repo):
 
 # --- Step 1: prepare --------------------------------------------------------
 def prepare(cfg):
-    """R208, R209; and done Planner sessions that planned no cycle (R404)."""
+    """R208, R209; and done Planner sessions that ended before the open cycle was
+    planned (R404)."""
     c = Curation(cfg)
     with msm.transaction(cfg.db) as m:
         all_sessions = m.list("session", '{"closed": false}')
-        planners = {r[0] for r in m.db.execute("SELECT planner_session FROM cycles")}
         protected = sessions.protected_branches(m)
         try:
             cur = m.cycle_get()
@@ -136,8 +136,12 @@ def prepare(cfg):
         leftover = s["cycle"] is not None and s["role"] in ("planner", "worker") and (
             cur is None or s["cycle"] < cur["id"]
             or (s["cycle"] == cur["id"] and cur["status"] == "closed"))
+        # A Planner that stopped the loop (R404) ended before the open cycle was
+        # planned; the cycle's own Planner ends after (its planner_session unchecked).
         planned_none = s["role"] == "planner" and s["status"] == "done" \
-            and s["name"] not in planners
+            and cur is not None and cur["status"] == "open" \
+            and s["name"] != cur["planner_session"] \
+            and bool(s["ended_at"] and cur["planned_at"]) and s["ended_at"] < cur["planned_at"]
         if s["role"] == "curator" or (s["role"] == "planner" and s["status"] == "expired") \
                 or leftover or planned_none:
             removed.append(s["name"])

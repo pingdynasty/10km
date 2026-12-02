@@ -21,8 +21,9 @@ The notable changes in each release of 10km. The format follows
   `IDLE_CYCLE_LIMIT` empty Planner and Curator rounds before the Curator stopped
   it as idle; that stays the backstop for empty cycles (R404, R195, R196, R247,
   R248; `prompts/planner.md` step 3).
-- `curate-prepare` closes done Planner sessions that planned no cycle, so the
-  next cycle's curation selects only its own Planner (R208).
+- `curate-prepare` closes done Planner sessions that ended before the open cycle
+  was planned (a Planner that stopped the loop), so the next cycle's curation
+  selects only its own Planner (R208).
 - The Planner and the Curator notify each blocking operator escalation with
   `notify --key "escalation-<id>"`, so it is notified once, whoever notifies
   (R248).

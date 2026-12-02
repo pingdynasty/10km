@@ -42,7 +42,11 @@ MAP = {
              CS + "TestPrepare.test_removes_old_curators_and_closed_cycle_sessions",
              CS + "TestPrepare.test_keeps_the_open_cycles_sessions",
              "tests/test_requirements_roles.py:TestPlannerStops."
-             "test_the_next_cycles_curation_sees_only_its_own_planner"],
+             "test_the_next_cycles_curation_sees_only_its_own_planner",
+             "tests/test_requirements_roles.py:TestPlannerStops."
+             "test_a_cycle_naming_no_planner_keeps_its_planner",
+             "tests/test_requirements_roles.py:TestPlannerStops."
+             "test_a_cycle_naming_another_planner_keeps_its_planner"],
     "R209": [CS + "TestPrepare.test_removes_old_curators_and_closed_cycle_sessions",
              CS + "TestPrepare.test_keeps_the_open_cycles_sessions"],
     # Step 2: Select
