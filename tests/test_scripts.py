@@ -260,7 +260,7 @@ class TestSessionScript(ScriptCase):
 
     @testenv.slow
     def test_git_failure_is_egit_and_rolls_back(self):
-        self.loop.git(self.loop.repo("project"), "config", "tenkm.defaultBranch", "missing")
+        self.loop.git(self.loop.repo("project"), "config", "tenkm.curatedBranch", "missing")
         self.assertError(self.loop.run("session", "operator", "mars"), 5)
         self.assertEqual(self.loop.sessions(), [])
         self.assertEqual([b for b in self.loop.branches("loop") if b != "main"], [])

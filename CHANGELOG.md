@@ -5,6 +5,45 @@ The notable changes in each release of 10km. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). How to make a release:
 [docs/contributing.md](docs/contributing.md#releases).
 
+## [Unreleased] (0.3.0)
+
+### Upgrading
+
+- Before resuming the loop, run this release's `10km init`: in the operator session
+  that merges the release, `loop/bin/10km init` in the session's directory (the
+  `10km` on `PATH` is the previous release until the Curator merges it). Where a
+  repo's `tenkm.curatedBranch` is unset, it takes the value of the old
+  `tenkm.defaultBranch`, else `tenkm.mainBranch`, else the branch checked out in
+  central. The old names are kept, so agents still on the previous prompts work.
+  Until it has run, this release launches no sessions in a repo without
+  `tenkm.curatedBranch`.
+- In the same session, search the loop's own adapted prompts and scripts for
+  `tenkm.defaultBranch` and `tenkm.mainBranch`, and read the branch with
+  `git config --get tenkm.curatedBranch` instead.
+- Once the Curator has merged the release, run `10km doctor --fix` (the loop's own,
+  on `PATH`): it removes the old names, which `10km doctor` warns of until then.
+
+### Changed
+
+- Each repo's curated branch, the branch the loop merges into, is the git setting
+  `tenkm.curatedBranch` (renamed from `tenkm.defaultBranch`, and before that
+  `tenkm.mainBranch`); 10km reads only that name, from the repo's own config. It
+  is required: a repo without it no longer falls back to its checked-out branch or
+  `main`, so launches fail, saying how to set it, and `10km doctor`'s
+  `repo <name> curated branch` check fails, naming the repo and the fix. Prompts
+  read it with `git config --get tenkm.curatedBranch`. The MCP and JSON field
+  `main_branch` keeps its name.
+
+### Fixed
+
+- Failed launches count toward a role's launch hold (R401) as quick deaths, and
+  when the newest quick death is a failed launch, the hold's notice gives its
+  error. Before, only sessions that
+  expired soon after launch counted, so a launch that failed every pass (a session
+  that couldn't be created, say) was retried every pass without end. A session
+  still running past `LAUNCH_FAIL_WINDOW` now ends a streak, as one that ended
+  after living that long does.
+
 ## [0.2.3] - 2026-12-02
 
 ### Fixed

@@ -7,8 +7,9 @@ See the [README](../README.md) for what 10km is and how to run it.
 `10km create <dir> [--agent NAME] [--branch NAME]` makes a loop root from the 10km
 checkout it runs from (yours, or your fork's):
 
-- `central/loop` is a clone, on the loop's own branch (default: `<dir>`'s name). That
-  branch is the loop repo's main for the loop; `main` itself keeps following 10km.
+- `central/loop` is a clone, on the loop's own branch (default: the loop's name, that
+  of `<dir>`). That branch is the curated branch for the loop; `main` keeps following
+  upstream 10km.
 - Remotes, both fetch only (pushes go to `no-push`): `origin` is where the checkout
   came from; `local` is the checkout. To take 10km's updates, merge `origin/main` or
   `local/main` into the loop's branch in an operator session; `prompts/session.md`
@@ -31,22 +32,22 @@ checkout it runs from (yours, or your fork's):
 
 ## Kickoff
 
-`10km kickoff` runs the operator's agent (`OPERATOR_AGENT`) in `central/loop`,
-with no session, after creating the database. With you, it sets the goals,
-deliverables, plan, configuration, gates and prompts, and clones or creates the
-project repos in `central/`, each with its branch and author in its own git
-config. It commits to main and leaves the loop stopped; when the agent exits,
+`10km kickoff` runs the operator's agent (`OPERATOR_AGENT`) in `central/loop`, with
+no session, after creating the database. With you, it sets the goals, deliverables,
+plan, configuration, gates and prompts, and clones or creates the project repos in
+`central/`, each with its curated branch and author in its own git config. It
+commits to the curated branches and leaves the loop stopped; when the agent exits,
 `10km kickoff` asks whether to start it (`10km start`: the first Planner runs).
-`10km kickoff -- "<instructions>"` does it in one shot, and leaves starting to you. See
-[prompts/kickoff.md](../prompts/kickoff.md).
+`10km kickoff -- "<instructions>"` does it in one shot, and leaves starting to you.
+See [prompts/kickoff.md](../prompts/kickoff.md).
 
-To add a repo later, clone it into `central/`, set its `tenkm.defaultBranch` and
+To add a repo later, clone it into `central/`, set its `tenkm.curatedBranch` and
 author with `git config`, and run `10km init`.
 
 ## Settings
 
-Repos and their settings (branch, author, remotes) are the git repos in `central/`,
-configured with `git config`. Every other setting has one home:
+Repos and their settings (curated branch, author, remotes) are the git repos in
+`central/`, configured with `git config`. Every other setting has one home:
 
 | File | Holds | Changed by |
 |---|---|---|
@@ -193,7 +194,7 @@ msm issue update <id> '{"status": "resolved", "resolution": "Budget raised to 20
 
 ### Launch backoff
 
-An agent that can't start (lapsed credentials, a broken agent command) dies soon after each launch, and the Dispatcher would relaunch it every pass. Instead, when the latest `LAUNCH_FAIL_LIMIT` (default 3) sessions of a role all expired within `LAUNCH_FAIL_WINDOW` seconds of their launch (default 900), it holds that role's launches: for `LAUNCH_BACKOFF` seconds (default 180) after the newest of them ended, doubling with each further quick death, up to `LAUNCH_BACKOFF_MAX` (default 1800), then launches one session of the role at a time until one outlives the window (a trial, so a burst of Workers can't all die at once). The other roles launch as usual. It notifies you (critical) once per streak, logs `launch <role> held: <n> quick deaths, retry after <time>` in `.10km/run-loop.log` each pass it holds, and launches again when the wait is over; a session of the role that is done, or lived longer than the window, ends the streak, and so do `10km resume` and `pause --now` or `stop --now` (whose expiries are no quick deaths). The window must be longer than `START_GRACE` (an agent that dies is expired only after it) and shorter than the roles' time-outs (else every time-out is a quick death). Fix the cause (check the newest session's `agent.log`) and the next launch after the wait goes ahead; `10km config set launch.fail.limit 0` turns the backoff off.
+An agent that can't start (lapsed credentials, a broken agent command) dies soon after each launch, or its launch fails (say, on a repo without its curated branch), and the Dispatcher would relaunch it every pass. Instead, after `LAUNCH_FAIL_LIMIT` (default 3) quick deaths of a role in a row (a session that expired within `LAUNCH_FAIL_WINDOW` seconds of its launch, default 900, or a launch that failed), it holds that role's launches: for `LAUNCH_BACKOFF` seconds (default 180) after the newest one ended, doubling with each further quick death, up to `LAUNCH_BACKOFF_MAX` (default 1800), then it launches one session of the role at a time until one outlives the window (a trial, so a burst of Workers can't all die at once). The other roles launch as usual. A session of the role that is done or outlives the window ends the streak, and so do `10km resume` and `pause --now` or `stop --now`. It notifies you (critical) once per streak, with the launch error when the newest quick death is a failed launch, and logs `launch <role> held: <n> quick deaths, retry after <time>` in `.10km/run-loop.log` each pass it holds. The window must be longer than `START_GRACE` (an agent that dies is expired only after it) and shorter than the roles' time-outs (else every time-out is a quick death). Fix the cause (the notice's error, or the newest session's `agent.log`) and the next launch after the wait goes ahead; `10km config set launch.fail.limit 0` turns the backoff off.
 
 The other settings, each described in `defaults.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `LAUNCHER`, `HISTORY_LOGS`, `HISTORY_LOG_MAX`, `BUDGET_TOTAL` and the launch backoff's `LAUNCH_FAIL_LIMIT`, `LAUNCH_FAIL_WINDOW`, `LAUNCH_BACKOFF` and `LAUNCH_BACKOFF_MAX` (`10km config set`); `GATE_WAIT` (how long `gate` waits before exiting 3, default 540; keep it under the agent's tool-call limit; `loop.env`); `MSM_DB`, `MSM_LOG` and `USAGE_LOG` (where the state is, not settings: the environment).
 
@@ -236,13 +237,13 @@ Answered, for the operator to resolve: 0
 Audits: 0
 
 Repository  Branch  Commit   When     Message
-loop        main    47b55b0  0s ago   Kickoff: goals, plan and settings
+loop        myloop  47b55b0  0s ago   Kickoff: goals, plan and settings
 10km        main    e6075ca  54m ago  Metrics: skip trailer values with control characters
 
 10km 0.2.0 (e6075ca)
 ```
 
-Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. It lists four of the open escalations to you: the highest severity first (blocking, high, low), then the most recent, with the rest counted by severity (`and 6 more: 2 blocking, 3 high, 1 low`), and counts those to other roles; it lists four of the issues you raised that are answered, for you to act on and resolve (`"status": "resolved"`), the same way by their answer, and counts open backlog items. `msm issue list` has the rest. Free text is cut with `...` to keep the report about a page: stop reasons and cycle headlines at 120 characters, cycle reports at 300, task names at 40, issue titles at 80, commit subjects at 72. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that `central/loop`'s branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`; code on a branch `main` hasn't merged shows only the commit where it left `main`, so unmerged changes aren't visible in it. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one), or when the checkout has no `main` (local or a remote's).
+Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. It lists four of the open escalations to you: the highest severity first (blocking, high, low), then the most recent, with the rest counted by severity (`and 6 more: 2 blocking, 3 high, 1 low`), and counts those to other roles; it lists four of the issues you raised that are answered, for you to act on and resolve (`"status": "resolved"`), the same way by their answer, and counts open backlog items. `msm issue list` has the rest. Free text is cut with `...` to keep the report about a page: stop reasons and cycle headlines at 120 characters, cycle reports at 300, task names at 40, issue titles at 80, commit subjects at 72. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that the loop repo's curated branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`; code on a branch `main` hasn't merged shows only the commit where it left `main`, so unmerged changes aren't visible in it. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one), or when the checkout has no `main` (local or a remote's).
 
 Agents raise escalations as issues for the Planner, Curator, Auditor or you. The loop notifies you only of blocking escalations and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
 
@@ -292,9 +293,10 @@ The JSON has the same content and cuts as the text report. Without a database, `
                "title": "...", "answered_at": "..."}],   answered: at most 4, as escalations
  "answered_more": {"blocking": 0, "high": 0, "low": 0},     the rest, by severity
  "audits": {"count": 0, "last_at": null},
- "repos": [{"name": "loop", "branch": "main", "commit": "47b55b0",   each repo's main branch;
-            "committed_at": "2026-11-15T18:47:10Z",                 commit, committed_at and
-            "subject": "Kickoff: goals, plan and settings"}]        subject null: no commits
+ "repos": [{"name": "loop", "branch": "curated-branch",   each repo's curated branch ("": unset)
+            "commit": "47b55b0",                          and its latest commit;
+            "committed_at": "2026-11-15T18:47:10Z",       commit, committed_at and
+            "subject": "Kickoff: goals, plan and settings"}]   subject null: no commits
 }
 ```
 
@@ -340,7 +342,7 @@ Without `--now`, running agents finish their work: msm accepts their changes (a 
 
 ### 2. In an operator session: files and repos
 
-An operator session is a session like an agent's: its own directory, `<root>/operator-<username>-<suffix>/`, with a worktree of every repo on a branch of the same name. Changes made there reach main the way agents' work does: when the session is marked done, the next Dispatcher pass launches a Curator, whatever the phase, which merges and validates it. Operator sessions never time out. The Curator escalates rather than drop operator work.
+An operator session is a session like an agent's: its own directory, `<root>/operator-<username>-<suffix>/`, with a worktree of every repo on a branch of the same name. Changes made there reach the curated branch the way agents' work does: when the session is marked done, the next Dispatcher pass launches a Curator, whatever the phase, which merges and validates it. Operator sessions never time out. The Curator escalates rather than drop operator work.
 
 Use a session to change goals, the plan, prompts, `loop.env`, `docs/requirements.md` or code. Don't edit or commit in `central/`: those worktrees belong to the Curator.
 
@@ -427,9 +429,13 @@ doesn't read them there; they only reach agents), when it doesn't set a gate tie
 sourced, fails. It looks up the gates `loop.env` sets. `doctor --fix` (yours: refused from an agent's session) fixes, then
 checks: it sets a missing `AGENT_PATH` as `10km create` does (the loop's
 `central/loop/bin`, then the `PATH` you run it with), removes from `config.json` what
-`set` doesn't accept, and records missing branch settings and hooks, as `10km init`
-does. It creates a missing database only for a loop that has never been initialised
-or run; for one that has, it says so (`check MSM_DB`) and leaves it to you, since a
+`set` doesn't accept, sets a missing curated branch (`tenkm.curatedBranch`, to the
+branch checked out in central; on a detached HEAD the check still fails, giving the
+`git config` command that sets it) and hooks, as `10km init` does, and, run as the
+loop's own 10km, removes the setting's old name left by an upgrade (which `doctor` warns
+of). It creates a missing
+database only for a loop that has never been initialised or run; for one that
+has, it says so (`check MSM_DB`) and leaves it to you, since a
 new, empty database would split the loop's state. `10km init` (which `10km create`
 runs) records the database's path in `.10km/database`, so a loop created with its
 database elsewhere (`MSM_DB`) and not started yet is caught too, and the message names
@@ -516,9 +522,9 @@ context, and clients may pass larger limits):
 | `issues.get` | `id` | one issue |
 | `audits.list` | `limit=20` | `{rows}`: the latest audits |
 | `audits.get` | `id` | one audit |
-| `sessions.get` | `name` | one session: its record, usage and task; for an operator session, its `kind` (`one_shot`, `interactive`, or null without a detached agent), `exit_code` (the agent's last exit code; null while it runs, before it has run, or when unknown), `cancelled` (true after `session cancel`, with `cancelled_at`, `user` and `branches`: each repo's kept branch and its last commit) and, once closed, `commits`: those on each main branch whose `Loop-Session:` trailer names it |
+| `sessions.get` | `name` | one session: its record, usage and task; for an operator session, its `kind` (`one_shot`, `interactive`, or null without a detached agent), `exit_code` (the agent's last exit code; null while it runs, before it has run, or when unknown), `cancelled` (true after `session cancel`, with `cancelled_at`, `user` and `branches`: each repo's kept branch and its last commit) and, once closed, `commits`: those on each curated branch whose `Loop-Session:` trailer names it |
 | `sessions.search` | `role?, cycle?, status?, closed?, from?, to?, q?, offset=0, limit=20` | sessions, open and closed, newest first, with their times, costs and usage (runs, agent time, turns, tokens), and `totals` of cost and credits |
-| `sessions.worktrees` | `name, max_commits=50, max_files=200` | per repo, the session's worktree: path, branch, main branch and commit, commits not on main (`ahead`, `behind`), uncommitted files (`git status --porcelain`) and a diffstat since the merge base |
+| `sessions.worktrees` | `name, max_commits=50, max_files=200` | per repo, the session's worktree: path, branch, curated branch (`main_branch`) and commit, commits not on the curated branch and those it lacks (`ahead`, `behind`), uncommitted files (`git status --porcelain`) and a diffstat since the merge base |
 | `sessions.log` | `name, tail_bytes=65536` | the end of its agent.log, as events (a kiro-cli run: only its closing summary, with its credits) |
 | `sessions.terminal_read` | `name, offset=0, max_bytes=8192` | `{data, offset, alive, code}`: an interactive session's terminal.log from `offset`, base64, exactly the bytes after it (at most `max_bytes`, up to 1 MB); `offset` to read from next; whether the agent runs; its exit code once it has exited |
 | `sessions.timeline` | `from?, to?, limit=500` | session spans (epoch seconds) |
@@ -581,15 +587,16 @@ client or the server exits.
   terminal from the start, so a client can reattach at any time. Once the agent has
   exited (`alive` false, `code` its exit code), `sessions.restart_interactive(name)`
   starts a new one, after a separator line.
-- **Both**: `sessions.worktrees(name)` shows each repo's branch, commits ahead and
-  behind main, uncommitted files and diffstat. `sessions.stop_agent(name)` stops the
-  agent within `KILL_GRACE` and leaves the session's status as it is (closing a done
-  session, the Curator also stops an agent still at its prompt); `sessions.done(name)`
-  hands its commits to the Curator (uncommitted files are lost);
-  `sessions.cancel(name)` ends it unmerged, keeping its branches. Afterwards
-  `sessions.get(name)` still answers: `cancelled: true` with `cancelled_at` and the
-  kept `branches`, or, once a Curator has merged and closed it, the `commits` on
-  each main branch whose `Loop-Session:` trailer names it.
+- **Both**: `sessions.worktrees(name)` shows each repo's branch, commits ahead of
+  and behind the curated branch, uncommitted files and diffstat.
+  `sessions.stop_agent(name)` stops the agent within `KILL_GRACE` and leaves the
+  session's status as it is (closing a done session, the Curator also stops an agent
+  still at its prompt); `sessions.done(name)` hands its commits to the Curator
+  (uncommitted files are lost); `sessions.cancel(name)` ends it unmerged, keeping
+  its branches. Afterwards `sessions.get(name)` still answers: `cancelled: true`
+  with `cancelled_at` and the kept `branches`, or, once a Curator has merged and
+  closed it, the `commits` on each curated branch whose `Loop-Session:` trailer
+  names it.
 
 `kind` on `sessions.get` says which it is (`one_shot`, `interactive`, or null for a
 session started in a terminal or with `--no-agent`). Under `--read-only` only the
@@ -598,7 +605,7 @@ reads are there: `sessions.get`, `sessions.worktrees`, `sessions.log` and
 
 ## Metrics and logs
 
-`10km metrics [--cycle N] [--json]` lists every session the loop still knows of, by cycle and role: its task and outcome, start and duration, commits on main (by `Loop-Session:` trailer) and harness usage (agent time, turns, tokens, cost or credits); then totals per cycle and role. Sessions are closed once curated, not deleted: each keeps its row, with its start and end times and its cost and credits, as the loop's history. The Worker's task, the action log and usage records add outcomes and per-run figures. `--json` gives the same data for agents.
+`10km metrics [--cycle N] [--json]` lists every session the loop still knows of, by cycle and role: its task and outcome, start and duration, commits on the curated branches (by `Loop-Session:` trailer) and harness usage (agent time, turns, tokens, cost or credits); then totals per cycle and role. Sessions are closed once curated, not deleted: each keeps its row, with its start and end times and its cost and credits, as the loop's history. The Worker's task, the action log and usage records add outcomes and per-run figures. `--json` gives the same data for agents.
 
 Each session directory holds the agent's `agent.log` and its `prompt.txt` until the session is closed; with `HISTORY_LOGS=on` (`10km config set history.logs on`), closing keeps `agent.log` in the session's record (its last `HISTORY_LOG_MAX` bytes, default 16,384, after a `...` line when cut), for `sessions.log`; a kiro-cli log keeps only its closing summary (the `runFinished` event, its text cut to fit), after the log's non-JSON lines (warnings and errors) when the run didn't succeed, or its end as above if the run never finished. A closed kiro session's summary in `sessions.log` has no credits, time or turns; its credits are on its record. `msm session remove <name>` deletes a closed session's record (the operator only). Usage outlives it in `usage.jsonl` next to the database (`USAGE_LOG`): one JSON line per agent run, with its session, role, cycle and harness, and the figures its harness reports: Claude Code with `--output-format json` (as in the default `LOOP_AGENT`), kiro-cli with `--output-format stream-json` (credits, time, and turns counted from its `turn_end` events). The figures are read from the last 1 MiB of `agent.log`: kiro-cli 3's credits are its own session total, but a run whose log is longer may have its turns and time (and kiro-cli 2's credits) undercounted.
 

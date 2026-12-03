@@ -175,8 +175,8 @@ class TestDeclarativeMerge(CurateCase):
                 curate.merge(self.cfg, ["no-such-session"])
 
     def assert_main_plus_own(self, cur, own):
-        """Each repo's Curator worktree is main plus exactly the given own commit
-        subjects, with no merges."""
+        """Each repo's Curator worktree is the curated branch plus exactly the given own
+        commit subjects, with no merges."""
         for repo in self.cfg.repos():
             wt = os.path.join(self.root, cur, repo)
             log = subprocess.run(["git", "-C", wt, "log", "--format=%s", "main..HEAD"],
@@ -469,7 +469,7 @@ class TestGitCalls(CurateCase):
         workers = [s["name"] for s in self.sessions("worker") if s["status"] == "active"]
         self.assertEqual(len(workers), 3)
         self.assertEqual(self.count(calls, "show-ref"), 0)  # checked only if add fails
-        self.assertEqual(self.count(calls, "^tenkm\\.(defaultbranch|mainbranch)$"), repos)
+        self.assertEqual(self.count(calls, "tenkm.curatedBranch"), repos)
         self.assertEqual(self.count(calls, "--git-common-dir"), repos)
         self.assertEqual(self.count(calls, "add"), 3 * repos)
         hooks = {r: init.generated_dir(self.cfg.repo_path(r)) for r in self.cfg.repos()}
@@ -501,14 +501,14 @@ class TestGitCalls(CurateCase):
             self.assertEqual(result["applied"], [planner, workers[0], workers[2]])
             self.assertEqual(self.count(calls, "show-ref"), 0)
             self.assertEqual(self.count(calls, "for-each-ref"), repos)
-            self.assertEqual(self.count(calls, "^tenkm\\.(defaultbranch|mainbranch)$"), repos)
+            self.assertEqual(self.count(calls, "tenkm.curatedBranch"), repos)
             curate.publish(self.cfg, "r", accepted=[workers[0], workers[2]],
                            rejected=[workers[1]])
             calls, patcher = self.git_calls()
             with patcher:
                 out = curate.cleanup(self.cfg)
         self.assertEqual(self.count(calls, "for-each-ref"), repos)
-        self.assertEqual(self.count(calls, "^tenkm\\.(defaultbranch|mainbranch)$"), repos)
+        self.assertEqual(self.count(calls, "tenkm.curatedBranch"), repos)
         # One branch deletion and one prune per repo for all four sessions.
         self.assertEqual(self.count(calls, "-D"), repos)
         self.assertEqual(self.count(calls, "prune"), repos)

@@ -295,7 +295,7 @@ class TestMerge(CurateScriptCase):
         cur = self.curator()
         self.step_ok(cur, "select")
         self.assertFails(self.step(cur, "merge", "no-such-session"), 1, "neither")
-        # A commit in both repos: the loop repo's main, fetched into project.
+        # A commit in both repos: the loop repo's curated branch, fetched into project.
         loop_sha = self.loop.git(self.loop.repo("loop"), "rev-parse", "main")
         self.loop.git(self.loop.repo("project"), "fetch", "-q", self.loop.repo("loop"), "main")
         self.assertFails(self.step(cur, "merge", loop_sha), 1, "repo:sha")
@@ -456,7 +456,7 @@ class TestPublish(CurateScriptCase):
         self.loop.git(central, "commit", "-q", "-m", "Hotfix")
         moved = self.main("project")
         args = ("--report", "r", "--accepted", w1, "--rejected", w2)
-        self.assertFails(self.step(cur, "publish", *args), 1, "main has moved")
+        self.assertFails(self.step(cur, "publish", *args), 1, "the curated branch has moved")
         self.assertEqual(self.main("project"), moved)
         self.step_ok(cur, "merge", self.loop.sessions("planner")[0]["name"], w1)
         self.step_ok(cur, "publish", *args)

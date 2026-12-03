@@ -690,9 +690,29 @@ class TestSessions(LoopCase):
                 row = m.one("SELECT closed FROM sessions WHERE name = ?", s["name"])
             self.assertEqual(row["closed"], 1, handle)
 
+    def test_a_repo_without_its_branch_setting_fails_the_launch(self):  # R19
+        subprocess.run(["git", "-C", self.cfg.repo_path("project"), "config", "--unset",
+                        "tenkm.curatedBranch"], check=True)
+        with self.assertRaises(sessions.SessionError) as e:
+            sessions.create(self.cfg, "operator", "mars")
+        self.assertEqual(e.exception.code, sessions.EGIT)
+        self.assertIn("repo project: tenkm.curatedBranch is not set", e.exception.message)
+        with self.m() as m:
+            self.assertEqual(m.list("session"), [])
+
+    def test_read_views_show_an_unset_branch_setting(self):  # R19
+        from tenkm import metrics, status
+        subprocess.run(["git", "-C", self.cfg.repo_path("project"), "config", "--unset",
+                        "tenkm.curatedBranch"], check=True)
+        data = status.collect(self.cfg)
+        [project] = [r for r in data["repos"] if r["name"] == "project"]
+        self.assertEqual((project["branch"], project["commit"]), ("", None))
+        self.assertIn("(tenkm.curatedBranch not set)", status.text(data))
+        self.assertEqual({r for r, *_ in metrics.trailer_commits(self.cfg)}, {"loop"})
+
     def test_git_failure_rolls_back(self):
         subprocess.run(["git", "-C", self.cfg.repo_path("project"), "config",
-                        "tenkm.defaultBranch", "no-such-branch"], check=True)
+                        "tenkm.curatedBranch", "no-such-branch"], check=True)
         with self.assertRaises(sessions.SessionError) as e:
             sessions.create(self.cfg, "operator", "mars")
         self.assertEqual(e.exception.code, sessions.EGIT)
@@ -705,13 +725,15 @@ class TestSessions(LoopCase):
         setup = {}
         sessions.create(self.cfg, "operator", "mars", setup=setup)
         testenv.project_repo(self.cfg.repo_path("extra"))
+        subprocess.run(["git", "-C", self.cfg.repo_path("extra"), "config",
+                        "tenkm.curatedBranch", "main"], check=True)  # as usage.md says
         s = sessions.create(self.cfg, "operator", "venus", setup=setup)
         self.assertTrue(os.path.isdir(os.path.join(s["working_directory"], "extra")))
 
     def test_detached_central_head_still_branches_from_main(self):
         subprocess.run(["git", "-C", self.cfg.repo_path("project"), "checkout", "-q", "--detach"],
                        check=True)
-        s = sessions.create(self.cfg, "operator", "mars")  # main was recorded at init
+        s = sessions.create(self.cfg, "operator", "mars")  # recorded at init: the curated branch
         self.assertTrue(os.path.isdir(os.path.join(s["working_directory"], "project")))
 
     def test_precondition_failure_has_msm_code(self):

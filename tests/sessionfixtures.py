@@ -7,22 +7,22 @@ golden files were made from.
 make_loop(root) builds a loop root with .10km/loop.db and usage.jsonl, and central/
 with two repos, made as 10km makes them (deterministic, as mtvfixtures' repos):
 
-  central/loop   main branch `main` (no tenkm.defaultBranch: the checked-out branch)
-  central/proj   main branch `trunk` (tenkm.mainBranch, the old name, still read), checked out
+  central/loop   curated branch `main` (tenkm.curatedBranch, as 10km init records it)
+  central/proj   curated branch `trunk` (tenkm.curatedBranch), checked out
 
 and these sessions:
 
   ACTIVE   operator, active: a worktree of each repo on its own branch; in proj two
-           commits, then main moved by one, and uncommitted files (modified, staged,
-           untracked); loop clean, level with main
-  WORKER   worker, active: one commit in loop, proj level with main
+           commits, then the curated branch moved by one, and uncommitted files
+           (modified, staged, untracked); loop clean, level with its curated branch
+  WORKER   worker, active: one commit in loop, proj level with its curated branch
   BROKEN   operator, active: its directory has loop's worktree but not proj's; an
            interactive session whose agent has exited 0, with a small terminal.log
            (TERMINAL_LOG: text, colours, CR LF and a non-UTF-8 byte) for
            sessions.terminal_read (M97)
   REMOVED  operator, removed from loop.db: known from its usage line, with
-           Loop-Session trailer commits on both main branches
-  TRAILERS operator, removed, known only from a trailer commit on proj's main
+           Loop-Session trailer commits on both curated branches
+  TRAILERS operator, removed, known only from a trailer commit on proj's curated branch
   ONESHOT  operator, active, one-shot, no worktrees: its agent exited 3 (agent.json, M110)
   CANCELLED operator, cancelled and closed (H6): its row in loop.db (status cancelled,
            closed, ended 10:30), its usage line (kind one_shot), its branch kept in proj
@@ -103,7 +103,7 @@ def make_loop(root):
     proj = os.path.join(central, 'proj')
     _init_repo(proj)
     _git(proj, 'symbolic-ref', 'HEAD', 'refs/heads/trunk')
-    _git(proj, 'config', 'tenkm.mainBranch', 'trunk')
+    _git(proj, 'config', 'tenkm.curatedBranch', 'trunk')
     _commit(proj, {'README.md': '# proj\n'}, 'Initial commit', '2026-11-20T09:00:00+00:00')
     _commit(proj, {'a.py': 'A = 1\n'}, f'Add a\n\nLoop-Session: {REMOVED}', '2026-11-21T09:00:00+00:00')
     _commit(proj, {'b.py': 'B = 1\n'}, f'Add b\n\nLoop-Session: {REMOVED}\nLoop-Session: {TRAILERS}',

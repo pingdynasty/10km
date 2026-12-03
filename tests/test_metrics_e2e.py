@@ -42,10 +42,10 @@ class TestMetricsOfACuratedLoop(ScenarioCase):
 
     def test_metrics_report_every_session_of_a_curated_cycle(self):
         """After a cycle with an accepted and a rejected Worker is curated, `10km
-        metrics --json` lists its Planner, Workers and Curator with role, cycle and
-        outcome; usage per session and per cycle and role add up to the harness
-        figures; commits on main are counted by Loop-Session trailer; `--cycle`
-        filters; the text output runs.
+        metrics --json` lists its Planner, Workers and Curator with role, cycle and outcome;
+        usage per session and per cycle and role add up to the harness figures; commits on
+        the curated branches are counted by Loop-Session trailer; `--cycle` filters; the
+        text output runs.
 
         R26, R267.
         """
@@ -85,7 +85,7 @@ class TestMetricsOfACuratedLoop(ScenarioCase):
             self.assertEqual(r["usage"], FAKE, r)
             self.assertIn("duration_s", r)
             self.assertIn("times_from", r)
-        # Only the accepted Worker's commit reached main, with its trailer.
+        # Only the accepted Worker's commit reached the curated branch, with its trailer.
         self.assertEqual(by_name[good]["commits"], {"project": 1})
         self.assertEqual(by_name[bad]["commits"], {})
 

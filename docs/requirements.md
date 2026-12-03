@@ -28,17 +28,18 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R12** The loop repo contains its scripts and prompts, the plan, goals, deliverables, BACKLOG.md, LEARNINGS.md.
 **R13** The database and action log are at a configured path, outside the repos.
 **R14** Each setting has one home: 10km's defaults (`defaults.env`, in 10km's code), for every 10km setting; the operator's settings (`config.json` in the loop's state directory, `<root>/.10km/`), over the defaults; and the loop's own settings (`loop.env` in the loop repo): its gates (`WORKER_GATES`, `VALIDATION_GATES`, `GATE_WAIT`), its Curator cache (`CURATOR_CACHE`, `CURATOR_CACHE_VAR`, R402), and the setup its project needs (variables its gates and agents use, additions to `PATH` included), as variable assignments only, without commands or command substitutions. A 10km command, Dispatcher pass or `msm` reads the 10km settings when it starts, `config.json` over the defaults. The environment sets no setting: it says only which loop it is (`LOOP_ROOT`) and where its state is (`MSM_DB`, `MSM_LOG`, `USAGE_LOG`). `loop.env` is read only to build the environment of an agent 10km launches (R384). **R15** 10km reads `loop.env` from the central loop worktree.
-**R383** The defaults change only with 10km itself. Agents and the operator change `loop.env` in a session (or at kickoff, in the central worktree); a change in a session applies once a Curator has merged it into main. The operator changes `config.json` (R371, R391), and agents' sessions are refused, as msm refuses callers it doesn't take changes from (a check of the session, not a boundary against an agent running as the same user); a change applies without a merge, whether the loop runs or is stopped. 10km reads no setting from `loop.env`: whatever it sets, the gates included, reaches agents only through their environment (R384). `host.env` in the loop root is only the operator's shell setup (R343): 10km doesn't read it.
+**R383** The defaults change only with 10km itself. Agents and the operator change `loop.env` in a session (or at kickoff, in the central worktree); a change in a session applies once a Curator has merged it into the loop repo's curated branch. The operator changes `config.json` (R371, R391), and agents' sessions are refused, as msm refuses callers it doesn't take changes from (a check of the session, not a boundary against an agent running as the same user); a change applies without a merge, whether the loop runs or is stopped. 10km reads no setting from `loop.env`: whatever it sets, the gates included, reaches agents only through their environment (R384). `host.env` in the loop root is only the operator's shell setup (R343): 10km doesn't read it.
 **R338** A settings change applies from the next launch of anything: an agent, a Dispatcher pass, a 10km command or a gate, including those a running `run-loop` or `10km mcp` starts. Running agents keep the environment they were launched with (R384), and so their gates; the 10km commands they run read the current settings, as every 10km command does.
 **R384** Every agent 10km launches (the Dispatcher's, `10km launch-test`'s, kickoff's and operator sessions') gets an environment built at its launch, each part overriding the ones before: the environment of the command that launches it, without the loop's own settings (R14); `PATH` set to `AGENT_PATH`, if that is set; everything `loop.env` sets or changes when sourced with that `PATH`, `PATH` and the gates included, so the gates come only from that `loop.env`; for the Dispatcher's and `launch-test`'s agents, the settings `10km config show` prints (R370), so their prompts can read any of them as `$NAME`; and its session's variables (`LOOP_SESSION`, `SESSION`, `SCRATCH_DIR` (its session's scratch directory, R18), `LOOP_ROOT`, `MSM_DB`, `MSM_LOG`, `USAGE_LOG`, `PROMPT_FILE`, `FIRST_MESSAGE` and `ONE_SHOT`, as its role needs; for `launch-test`'s agent, its state paths and scratch directory are in its temporary directory), which `loop.env` doesn't change. 10km puts nothing else on its `PATH`: agents find 10km's commands through `AGENT_PATH` or `loop.env`. The settings in an agent's environment are values for its prompts only: 10km and msm don't read them (R14). The gates and notification commands an agent runs get its environment; other notification commands (the Dispatcher's, the operator's `10km notify`) get the environment of whoever notifies, without `loop.env`. 10km runs agent commands, gates and notification commands with the `bash` on the `PATH` of the 10km process that runs them, else `/bin/bash`, not with the `bash` of the command's own environment; in a process that runs in an agent's environment (`gate`, an agent's `notify`), that `PATH` is the agent's. A gate or notification command that can't be started is a failed gate or a failed send. `10km start` passes `run-loop` its whole environment, and `run-loop` runs each Dispatcher pass without `LOOP_SESSION`, as the operator, whoever started it. Run in a session (`LOOP_SESSION` set), `10km start` and `10km dispatch` refuse with exit status 1, saying to run them from the operator's shell, because `run-loop` and the Dispatcher act for the operator, not for a session.
 **R390** 10km runs its own Python commands (`run-loop` from `10km start`, each Dispatcher pass from `run-loop`) with the Python interpreter it runs on, not the `python3` on `PATH`.
 **R16** The operator may provide one or more pre-existing project repos for the loop to work on.
 **R17** If not, a new project repo is created during kickoff.
 **R18** Each session has a directory with git worktrees and a scratch directory, `scratch`, made with the session, for its scratch files.
-**R19** In this document, main means each repo's configured branch.
-**R20** Under normal operation, all worktrees and branches are merged into main and removed by the Curator.
+**R19** Each repo's curated branch is its `tenkm.curatedBranch` git setting: the branch the loop merges into. Every repo must have it: no session is created while a repo lacks it (no other branch stands in), and `10km doctor` fails, naming the repo and how to set it.
+**R405** `10km init` sets a repo's `tenkm.curatedBranch` where it is unset, to the branch checked out in the central worktree; rerun, it changes nothing.
+**R20** Under normal operation, all worktrees and branches are merged into the curated branch and removed by the Curator.
 **R21** If sessions expire, the Curator will attempt to fix them up but stale branches may remain.
-**R22** There are central worktrees that the Curator keeps up to date.
+**R22** There are central worktrees, each on its repo's curated branch, that the Curator keeps up to date.
 **R23** Worktrees are named after the session, with cycle where applicable and role. E.g.
 ```
 root/cycle123-planner-abcd/loop/
@@ -316,12 +317,12 @@ Then, by phase:
 **R155** The Dispatcher times out sessions that have run longer than the configured limit. **R156** Operator sessions are never timed out.
 **R157** It asks the launcher to stop the agent (process launcher: SIGTERM, a short grace period, then SIGKILL, each only while the process group is verifiably the agent's: its leader has the handle's pid and start time, or, once the leader has exited, a member started no earlier; a handle whose pid isn't above 1 is never signalled) and sets the session status to expired. **R158** If the launcher cannot confirm the agent stopped, the Dispatcher also creates a non-blocking operator escalation naming the session.
 **R159** The Dispatcher may also expire sessions whose launcher reports them not running, after a start grace period. **R160** Sessions not launched by the Dispatcher have no handle.
-**R401** When the latest `LAUNCH_FAIL_LIMIT` sessions of a role (default 3; 0: no backoff) all expired within `LAUNCH_FAIL_WINDOW` seconds of their start (default 900), the Dispatcher holds that role's launches: it launches the role again only `LAUNCH_BACKOFF` seconds (default 180) after the newest of them ended, doubled for each quick death past the limit, at most `LAUNCH_BACKOFF_MAX` seconds (default 1800), and then one session at a time until one outlives the window. Other roles launch as usual. A session of the role that is done, or that lived longer than the window, ends the streak, and so do `10km resume` and the operator's stopping of agents (`--now`, R336): sessions that ended by then don't count. While it holds a role, the Dispatcher logs so each pass, and notifies the operator (critical) once per streak.
+**R401** A quick death is a session of a role that expires within `LAUNCH_FAIL_WINDOW` seconds of its launch (default 900), or a launch of the role that fails. After `LAUNCH_FAIL_LIMIT` quick deaths of a role in a row (default 3; 0: no backoff), the Dispatcher holds that role's launches for `LAUNCH_BACKOFF` seconds (default 180) after the newest one ended, doubled for each further quick death, at most `LAUNCH_BACKOFF_MAX` seconds (default 1800); then it launches one session of the role at a time until one outlives the window. Other roles launch as usual. A session of the role that is done or outlives the window ends the streak, and so do `10km resume` and the operator's stopping of agents (`--now`, R336). While it holds a role, the Dispatcher logs so each pass, and notifies the operator (critical) once per streak, with the launch error when the newest quick death is a failed launch.
 **R361** The status report shows each active session's start time and how long it has been running, against its role's time-out (an operator session has none, R156), and each inactive session's start time, how long it ran, and its status.
 
 Notes:
 **R161** Expired Planners and Curators need no special rule. **R162** The phase hasn't moved, so the next dispatcher run relaunches them. **R163** The next Planner's `cycle create` replaces an open cycle.
-**R164** A Curator that crashes before Publish leaves main unchanged, and the next Curator redoes the pass. **R165** One that crashes after Publish has already merged its work, so redoing the pass changes nothing. **R166** Sessions left by a crash after Publish are closed by the next Prepare.
+**R164** A Curator that crashes before Publish leaves the curated branches unchanged, and the next Curator redoes the pass. **R165** One that crashes after Publish has already merged its work, so redoing the pass changes nothing. **R166** Sessions left by a crash after Publish are closed by the next Prepare.
 **R167** The Curator doesn't wait for active operator and Auditor sessions to finish before launching.
 **R168** A failing Planner or Curator is relaunched until it succeeds, after a wait while it keeps dying soon after launch (R401).
 
@@ -413,7 +414,7 @@ Notes:
 Note: Selection makes sure that operator and Auditor work is curated as soon as it is done, whatever the phase. The cycle is then curated with fresh context, in its own pass, against updated goals and prompts.
 
 **R216** Step 3: Merge (script `curate-merge`)
-**R217** `curate-merge <item>...` updates the Curator branch in every repo to main plus the given items. **R218** An item is a session name or a commit. **R219** The Curator's own commits are kept.
+**R217** `curate-merge <item>...` updates the Curator branch in every repo to the curated branch plus the given items. **R218** An item is a session name or a commit. **R219** The Curator's own commits are kept.
 **R220** The agent always passes the full list. **R221** Leaving an item out removes it; the branch is rebuilt and resolutions already made are replayed.
 **R222** In case of conflicts the script stops with that repo mid-merge, and prints the conflict details and suggested resolution steps.
 **R223** When rerun, it continues where it stopped: it completes a merge in progress once no conflict markers remain, and keeps a merge the agent completed itself.
@@ -451,10 +452,10 @@ If any gate fails:
 **R248** If there are open blocking operator escalations, notify the operator, once for each escalation, whichever role notifies: a Planner notifies the operator of the escalation it raises (R404).
 
 **R249** Step 9: Publish (script `curate-publish`)
-**R250** The script fast-forwards main onto the Curator branch in each project repo, then in the loop repo.
+**R250** The script fast-forwards the curated branch onto the Curator branch in each project repo, then in the loop repo.
 If the selection includes a Planner session:
 - **R251** run `cycle curate` with the report and the task verdicts.
-**R252** The agent passes any task verdicts and the cycle report as arguments. **R253** It publishes even if nothing was selected, so that its own plan and backlog updates reach main.
+**R252** The agent passes any task verdicts and the cycle report as arguments. **R253** It publishes even if nothing was selected, so that its own plan and backlog updates reach the curated branch.
 
 **R254** Step 10: Cleanup (script `curate-cleanup`)
 **R255** It updates central worktrees.
@@ -500,7 +501,7 @@ If the selection includes a Planner session:
 **R286** What type of files that agents may produce, and where, is determined during kickoff.
 
 ## Create
-**R339** `10km create <dir>` makes a loop root from the 10km checkout it runs from: it clones it into `central/loop`, on a new branch for the loop (not main), so main keeps following the source. It refuses if `central/loop` exists or the source isn't a git checkout.
+**R339** `10km create <dir>` makes a loop root from the 10km checkout it runs from: it clones it into `central/loop`, on a new branch for the loop (not `main`), the loop repo's curated branch, so `main` keeps following the source. It refuses if `central/loop` exists or the source isn't a git checkout.
 **R340** In the clone, `local` is the source and `origin` is the source's origin; nothing is pushed to either.
 **R341** It writes the loop's files: `loop.env` from 10km's template, with no gates, committed on the loop's branch; the operator's settings, with `AGENT_PATH` set to the loop's `central/loop/bin`, then the directory of the Python running 10km, when the `python3` on the `PATH` it ran with isn't it, then that `PATH`, and, if a preset is named, the preset's agent commands; and `host.env`. Then it runs init, so the status report works before kickoff.
 **R343** The `host.env` it writes, sourced in the operator's shell (bash or zsh), sets `LOOP_ROOT` to the loop root unless it is set, and puts on `PATH`, once each, the loop's `central/loop/bin` and, if the `python3` on `PATH` isn't the Python running 10km, that Python's directory.
@@ -510,7 +511,7 @@ If the selection includes a Planner session:
 **R288** Kickoff can be interactive, or a one-shot operator instruction.
 **R289** It creates no session and runs directly in the central working directory.
 **R290** It calls `msm init` if there is not already a database.
-**R291** It determines the goals, the plan, the deliverables and the configuration, and commits them to loop main.
+**R291** It determines the goals, the plan, the deliverables and the configuration, and commits them to the loop repo's curated branch.
 **R292** It determines the project repos and their configuration: branch, author, hooks, remotes etc.
 **R293** It clones or creates the central project worktrees and configures them with `git config`.
 **R294** It ensures that loop prompts meet the project needs.
@@ -524,5 +525,5 @@ If the selection includes a Planner session:
 **R393** The notification commands (`NOTIFY_CMD`, one per line) run in the environment of whoever notifies: an agent's, the operator's (`10km notify`), the Dispatcher's. A notification with a key is sent once; one that failed is retried by the next call with its key, through only the commands that failed, so a command that succeeded doesn't send it again.
 
 ## Versions and Releases
-**R396** 10km has a version, `X.Y.Z`. `10km version` and `10km --version` print it with the newest commit of 10km's main branch that the running code includes, and the status report shows the same.
-**R398** A release is a commit on main tagged `vX.Y.Z` with that version; docs/contributing.md says how to make one.
+**R396** 10km has a version, `X.Y.Z`. `10km version` and `10km --version` print it with the newest commit of 10km's `main` branch that the running code includes, and the status report shows the same.
+**R398** A release is a commit on `main` tagged `vX.Y.Z` with that version; docs/contributing.md says how to make one.

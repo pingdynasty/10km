@@ -129,25 +129,33 @@ def check_config(cfg):
 
 
 def check_repo(cfg, repo):
-    """The central worktree, main branch and generated hooks of a repo."""
+    """The central worktree, curated branch and generated hooks of a repo."""
     path, name = cfg.repo_path(repo), f"repo {repo}"
     if not gitutil.ok(path, "rev-parse", "--is-inside-work-tree"):
         return [(False, name, f"{path}: not a git worktree")]
-    return [(True, name, path), check_main_branch(cfg, repo, f"{name} main branch"),
+    return [(True, name, path), check_main_branch(cfg, repo, f"{name} curated branch"),
             check_hooks(cfg, path, f"{name} hooks")]
 
 
 def check_main_branch(cfg, repo, name):
+    """The repo's curated branch: set and a branch; a leftover old name warns."""
     path = cfg.repo_path(repo)
+    old = gitutil.old_branch_keys(path)
     branch = gitutil.configured_branch(path)
     if not branch:
-        return False, name, "tenkm.defaultBranch not set; run 10km init"
+        if any(old.values()):  # init takes it from there
+            return False, name, (f"{gitutil.BRANCH_KEY} not set, only its old name "
+                                 f"{', '.join(old)}; run 10km init")
+        detached = not gitutil.ok(path, "symbolic-ref", "-q", "HEAD")
+        return False, name, gitutil.branch_not_set(repo, path, detached=detached)
     if not gitutil.branch_exists(cfg, repo, branch):
         return False, name, f"{branch}: no such branch"
-    if not gitutil.ok(path, "config", "--get", "tenkm.defaultBranch"):   # read, but say so
-        return True, name, (f"{branch} (as tenkm.mainBranch, the old name; to rename it: "
-                            f"git -C {path} config tenkm.defaultBranch {branch} && "
-                            f"git -C {path} config --unset tenkm.mainBranch)")
+    if old:
+        unset = " && ".join(f"git -C {path} config --unset-all {k}" for k in old)
+        values = ", ".join(f"{k} = {v}" for k, v in old.items())
+        return WARN, name, (f"{branch}; the old name is still set ({values}), for agents on "
+                            "the previous release's prompts: once the Curator has merged "
+                            f"this release, remove it with `{unset}`, or `10km doctor --fix`")
     return True, name, branch
 
 
@@ -282,6 +290,7 @@ def fix(cfg):
                 configcmd._write(cfg, changed)
     if os.path.isdir(cfg.central) and shutil.which("git") \
             and os.path.exists(os.path.join(cfg.repo_path("loop"), ".git")):
+        had = {r for r in cfg.repos() if gitutil.configured_branch(cfg.repo_path(r))}
         unregistered = [name for good, name, detail in check_repos(cfg)
                         if not good and "run 10km init" in detail]
         missing_db = not os.path.exists(cfg.db)
@@ -289,12 +298,43 @@ def fix(cfg):
             # A new, empty database would split the loop's state: leave it to the operator.
             done.append(f"database: not created: {init.has_run_message(cfg)}")
             if unregistered:
-                init.register(cfg)
-                done.append(f"repos: registered ({', '.join(unregistered)})")
+                try:
+                    init.register(cfg)
+                    done.append(f"repos: registered ({', '.join(unregistered)})")
+                except gitutil.BranchNotSet as e:
+                    done.append(f"repos: registered, but {e}")
         elif unregistered or missing_db:
-            init.run(cfg)
-            done.append("repos: ran `10km init` ("
-                        + ", ".join(unregistered + (["database"] if missing_db else [])) + ")")
+            try:
+                init.run(cfg)
+                done.append("repos: ran `10km init` ("
+                            + ", ".join(unregistered + (["database"] if missing_db else []))
+                            + ")")
+            except gitutil.BranchNotSet as e:  # the rest is done; the check says how
+                done.append(f"repos: ran `10km init`, but {e}")
+        done += remove_old_branch_keys(cfg, had)
+    return done
+
+
+def remove_old_branch_keys(cfg, had):
+    """Remove the old names of tenkm.curatedBranch from the repos in `had` (those
+    that had it before this --fix), but only when this is the loop's own 10km (its
+    central/loop): before the Curator has merged the upgrade, agents the previous
+    release launches still read them. What was done, as fix lines."""
+    own = os.path.realpath(config.CODE_ROOT) == os.path.realpath(cfg.repo_path("loop"))
+    done = []
+    for repo in cfg.repos():
+        path = cfg.repo_path(repo)
+        old = gitutil.old_branch_keys(path)
+        if not old or repo not in had:
+            continue
+        if not own:
+            done.append(f"repo {repo}: kept {', '.join(old)}, the old name of "
+                        f"{gitutil.BRANCH_KEY}, until the Curator has merged this release "
+                        "(then run the loop's own `10km doctor --fix`)")
+            continue
+        removed = init.unset_old_branch_keys(path)
+        done.append(f"repo {repo}: removed {', '.join(removed)}, the old name of "
+                    f"{gitutil.BRANCH_KEY}")
     return done
 
 
@@ -307,7 +347,7 @@ def main(cfg, argv=()):
     if fixing:
         try:
             done = fix(cfg)
-        except (configcmd.ConfigError, msm.MSMError, OSError) as e:
+        except (configcmd.ConfigError, msm.MSMError, OSError, gitutil.GitError) as e:
             print(f"10km doctor --fix: {getattr(e, 'message', e)}", file=sys.stderr)
             return 1
         for line in done or ["nothing to fix"]:

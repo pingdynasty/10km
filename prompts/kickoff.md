@@ -5,7 +5,7 @@ started you with `10km kickoff` (interactive), or with `-- <message>` holding th
 instructions (one-shot: take answers from the message, and where it is silent pick
 a sensible default and say so). You are the operator's agent: there is no session.
 You work directly in the central worktrees, in `$LOOP_ROOT/central/`, starting in
-the loop repo (`central/loop`). Commit straight to each repo's main branch.
+the loop repo (`central/loop`). Commit straight to each repo's curated branch.
 
 1. **Goals, deliverables, plan.** Write `GOALS.md` (what the loop is for, with
    numbered deliverables and how each is judged done), `PLAN.md` (high-level plan)
@@ -16,13 +16,14 @@ the loop repo (`central/loop`). Commit straight to each repo's main branch.
    repo; the directory name is the repo name. Agree which repos the loop works on,
    then clone, copy or create each one in `central/<name>`. For each repo, set with
    `git config` in that repo:
-   - `tenkm.defaultBranch`: the branch the loop merges into (`main`, `master`, ...),
-     checked out in the central worktree;
+   - `tenkm.curatedBranch`: the repo's curated branch, the one the loop merges into
+     (`main`, `master`, ...), checked out in the central worktree;
    - `user.name` and `user.email`: the identity for the loop's commits;
    - remotes, if the loop pushes or the operator pulls.
-   Then run `10km init`: it records any missing branch settings and generates the
-   loop's git hooks, which session worktrees use. Do the same for `central/loop`
-   if the operator wants a different identity there.
+   Then run `10km init`: it sets the curated branch where it is missing (to the
+   branch checked out) and generates the loop's git hooks, which session worktrees
+   use. Do the same for `central/loop` if the operator wants a different identity
+   there.
 3. **Gates.** `WORKER_GATES` (Workers, before done) and `VALIDATION_GATES` (the
    Curator) in `loop.env` take one command per line, or `repo: command` to run in
    another repo (default: the first project repo); set one empty for no gates
@@ -58,6 +59,6 @@ the loop repo (`central/loop`). Commit straight to each repo's main branch.
    test commands, conventions, workflow (for example, whether the Curator publishes
    by opening pull requests), and what each role must check. Keep them short.
 8. **Finish.** Commit in every central worktree you changed, and leave them clean
-   and on their main branch. Run `10km doctor` and fix what fails. Don't start
+   and on their curated branch. Run `10km doctor` and fix what fails. Don't start
    the loop: tell the operator it is ready. When you exit, `10km kickoff` offers
    to start it; otherwise the operator runs `10km start` from their own shell.

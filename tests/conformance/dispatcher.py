@@ -129,7 +129,16 @@ MAP = {
         "test_rows_started_together_are_ordered_by_insertion",
         "test_a_new_streak_notifies_again",
         "test_after_the_hold_one_trial_launch_at_a_time",
-        "test_agents_stopped_by_the_operator_are_no_quick_deaths")],
+        "test_agents_stopped_by_the_operator_are_no_quick_deaths",
+        "test_failed_session_creation_counts_as_a_quick_death",
+        "test_a_taken_name_or_a_refused_role_is_no_failed_launch",
+        "test_an_unwritten_prompt_counts_as_a_quick_death",
+        "test_a_launcher_failure_counts_as_a_quick_death",
+        "test_failed_launches_and_quick_deaths_make_one_streak",
+        "test_a_long_streak_of_failed_launches_keeps_its_notice_key",
+        "test_the_notice_names_the_cause_of_the_newest_quick_death",
+        "test_a_failure_after_a_resume_counts_whenever_its_pass_began",
+        "test_resume_or_a_long_lived_launch_ends_a_streak_of_failed_launches")],
     # Notes
     "R161": [DEAD_PLANNER, TIME_OUT,
              "tests/test_scripts.py:TestSessionScript."

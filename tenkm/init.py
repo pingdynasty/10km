@@ -1,8 +1,10 @@
 """tenkm.init: prepare a loop directory.
 
     10km init      create the database if there is none, and register the
-                   central repos: record each one's branch (tenkm.defaultBranch)
-                   and install the loop's git hooks, where not already set.
+                   central repos: record each one's curated branch
+                   (tenkm.curatedBranch, from an old tenkm.defaultBranch or
+                   tenkm.mainBranch, which are kept) and install the loop's
+                   git hooks, where not already set.
 
 Hooks: init generates tenkm-hooks/ in each repo's git common dir. Each hook
 there runs the loop's hook of that name (hooks/), then the one git would run
@@ -159,19 +161,51 @@ def run(cfg):
 
 
 def register(cfg):
-    """Record each central repo's branch (tenkm.defaultBranch) and install the loop's
-    hooks, where not already set; the database isn't opened. {repo: main branch}."""
+    """Record each central repo's curated branch (tenkm.curatedBranch) and install the
+    loop's hooks, where not already set; the database isn't opened. Every repo is
+    handled; BranchNotSet at the end, naming each repo whose branch couldn't be set.
+    {repo: curated branch}."""
     hooks = os.path.join(cfg.repo_path("loop"), "hooks")
-    report = {}
+    report, unset = {}, []
     for repo in cfg.repos():
         path = cfg.repo_path(repo)
-        if not gitutil.ok(path, "config", "--get", "tenkm.defaultBranch"):
-            # the old name's value carries over, else the checked-out branch
-            gitutil.git(path, "config", "tenkm.defaultBranch", gitutil.configured_branch(path)
-                        or gitutil.git(path, "symbolic-ref", "--short", "HEAD"))
+        try:
+            record_branch(path, repo)
+        except gitutil.BranchNotSet as e:
+            unset.append(str(e))
         install_hooks(path, hooks)
-        report[repo] = gitutil.main_branch(cfg, repo)
+        report[repo] = gitutil.configured_branch(path)
+    if unset:
+        raise gitutil.BranchNotSet("; ".join(unset))
     return report
+
+
+def record_branch(path, repo=None):
+    """Set a repo's tenkm.curatedBranch, if unset, to its old name's value
+    (tenkm.defaultBranch, else tenkm.mainBranch), else the checked-out branch. The
+    old names are kept, for agents still on prompts that read them; `10km doctor
+    --fix` removes them (unset_old_branch_keys). Idempotent. BranchNotSet if there
+    is no branch to set."""
+    old = gitutil.old_branch_keys(path)
+    if not gitutil.configured_branch(path):
+        branch = next((old[k] for k in gitutil.OLD_BRANCH_KEYS if old.get(k)), None)
+        if not branch:
+            rc, branch, _ = gitutil.run(path, "symbolic-ref", "--short", "HEAD")
+            if rc != 0 or not branch:  # detached: nothing to take it from
+                raise gitutil.BranchNotSet(gitutil.branch_not_set(
+                    repo or os.path.basename(path), path, detached=True))
+        gitutil.git(path, "config", "--local", "--replace-all", gitutil.BRANCH_KEY, branch)
+
+
+def unset_old_branch_keys(path):
+    """Remove a repo's old names of tenkm.curatedBranch, once that is set; the
+    names removed."""
+    old = gitutil.old_branch_keys(path)
+    if not old or not gitutil.configured_branch(path):
+        return []
+    for key in old:
+        gitutil.git(path, "config", "--local", "--unset-all", key)
+    return list(old)
 
 
 def _executables(d):

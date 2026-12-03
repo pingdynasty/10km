@@ -45,9 +45,11 @@ class Pass:
     def __init__(self, cfg, now=None):
         self.cfg = cfg
         self.now = now or datetime.now(timezone.utc)
+        self.fixed = now is not None  # a test's clock: failures are stamped with it
         self.launcher = launchers.get(cfg)
         self.notices = []
         self.setup = {}  # sessions.repo_setup, read by the pass's first launch
+        self.streaks = {}  # role: its quick deaths, as held() found them (R401)
 
     def notice(self, title, body="", priority="default", key=None):
         self.notices.append((title, body, priority, key))
@@ -149,25 +151,47 @@ class Pass:
         return active >= limit
 
     def quick_deaths(self, role):
-        """R401: the latest ended sessions of role, newest first, while each expired
-        within LAUNCH_FAIL_WINDOW seconds of its start. The first that didn't (done,
-        or lived longer) ends the streak, and so does the operator's last stop of
-        the agents or resume (reset_launches): a session that ended then or before
-        isn't counted."""
+        """R401: the role's latest quick deaths, newest first: sessions that expired
+        within LAUNCH_FAIL_WINDOW seconds of their start, and failed launches
+        (record_launch_failure; each counts once, as itself, not as its session).
+        The first session that didn't die quickly (done, or lived longer, or still
+        active past the window) ends the streak, and so does the operator's last
+        stop of the agents or resume (reset_launches): what ended then or before
+        isn't counted (a failed launch in the reset's own second is counted: it is
+        stamped when it fails, and the reset is written before the loop resumes).
+        Each is {"name": session or None, "ended", "error": the
+        launch's error or None, "first": for a failed launch, the streak it extended
+        (streak_id), so a streak outlasting KEPT_FAILURES keeps its notice key}."""
         window = self.cfg.int("LAUNCH_FAIL_WINDOW", 900)
         reset = launches_reset(self.cfg)
-        streak = []
+        failures = launch_failures(self.cfg, role)
+        failed = {f["session"] for f in failures if f["session"]}
         with msm.transaction(self.cfg.db) as m:
             rows = m.db.execute(
                 "SELECT name, status, started_at, ended_at FROM sessions WHERE role = ? "
-                "AND status != 'active' ORDER BY started_at DESC, rowid DESC", (role,))
-            for s in rows:
-                # A row a crash or migration left without ended_at ended at its start.
-                ended = parse_time(s["ended_at"] or s["started_at"])
-                if s["status"] != "expired" or (reset is not None and ended <= reset) or \
-                        (ended - parse_time(s["started_at"])).total_seconds() > window:
+                "ORDER BY started_at DESC, rowid DESC", (role,)).fetchall()
+        events = [(f["at"], None, f) for f in reversed(failures)] + \
+                 [(parse_time(s["started_at"]), s, None) for s in rows if s["name"] not in failed]
+        events.sort(key=lambda e: e[0], reverse=True)  # stable: ties keep this order
+        streak = []
+        for at, s, f in events:
+            if f is not None:
+                if reset is not None and at < reset:
                     break
-                streak.append({"name": s["name"], "ended": ended})
+                streak.append({"name": f["session"], "ended": at, "error": f["error"],
+                               "first": f["first"], "failed": True})
+                continue
+            if s["status"] == "active":
+                if (self.now - at).total_seconds() > window:
+                    break  # a launch that outlived the window
+                continue   # it may still die quickly (trial)
+            # A row a crash or migration left without ended_at ended at its start.
+            ended = parse_time(s["ended_at"] or s["started_at"])
+            if s["status"] != "expired" or (reset is not None and ended <= reset) or \
+                    (ended - at).total_seconds() > window:
+                break
+            streak.append({"name": s["name"], "ended": ended, "error": None, "first": None,
+                           "failed": False})
         return streak
 
     def trial(self, role, after):
@@ -198,7 +222,7 @@ class Pass:
         limit = self.cfg.int("LAUNCH_FAIL_LIMIT", 3)
         if limit <= 0:
             return False
-        streak = self.quick_deaths(role)
+        streak = self.streaks[role] = self.quick_deaths(role)
         prefix = f"launch-held-{role}-"
         if len(streak) < limit:
             notify.forget(self.cfg, prefix)
@@ -213,14 +237,24 @@ class Pass:
                 return False
             log(f"launch {role} held: {len(streak)} quick deaths, trial {trial} running")
             return True
+        newest = streak[0]
+        when = f"{newest['ended']:%Y-%m-%dT%H:%M:%SZ}"
+        if newest["failed"]:  # the cause is in the launch error, not an agent's log
+            what = f"a launch that failed at {when}" + \
+                (f" ({newest['name']})" if newest["name"] else "")
+            advice = (f"The launch error: {newest['error'] or 'unknown'}. Check it, "
+                      "and fix its cause.")
+        else:
+            what = newest["name"]
+            advice = ("Check the agent's log and what it needs to start, such as its "
+                      "credentials.")
         self.notice(f"{role} launches held: {len(streak)} quick deaths",
-                    f"The last {len(streak)} {role} sessions expired within "
-                    f"{self.cfg.int('LAUNCH_FAIL_WINDOW', 900)} seconds of their launch "
-                    f"(the newest: {streak[0]['name']}). The Dispatcher holds {role} "
+                    f"The last {len(streak)} {role} launches failed, or their sessions "
+                    f"expired within {self.cfg.int('LAUNCH_FAIL_WINDOW', 900)} seconds of "
+                    f"their launch (the newest: {what}). The Dispatcher holds {role} "
                     f"launches, for up to {cap} seconds after each quick death, then "
-                    "launches one at a time until one lives longer. Check the agent's log "
-                    "and what it needs to start, such as its credentials.", "critical",
-                    key=prefix + streak[-1]["name"])  # the streak's first: once per streak
+                    f"launches one at a time until one lives longer. {advice}", "critical",
+                    key=prefix + streak_id(streak))  # the streak's first: once per streak
         log(f"launch {role} held: {len(streak)} quick deaths, retry after "
             f"{retry:%Y-%m-%dT%H:%M:%SZ}")
         return True
@@ -239,6 +273,7 @@ class Pass:
                     continue
                 if e.code != msm.EPERM:
                     log(f"launch {role} failed: {e.code} {e.message}")
+                    self.failed(role, e.message)
                 return False
         if session is None:
             return False
@@ -249,6 +284,7 @@ class Pass:
                 f.write(self.prompt(role, session))
         except (OSError, ValueError) as e:
             log(f"launch {role} failed: prompt not written: {e}")
+            self.failed(role, f"prompt not written: {e}", name)
             sessions.close(self.cfg, name)
             return False
         first_message = (f"You are the 10km {role} session {name}. Your worktrees are in "
@@ -263,12 +299,20 @@ class Pass:
                                           os.path.join(directory, "agent.log"))
         except Exception as e:  # a launcher failure must not stop the pass
             log(f"launch {role} failed: {e}")
+            self.failed(role, f"launcher: {e}", name)
             sessions.close(self.cfg, name)
             return False
         with msm.transaction(self.cfg.db) as m:
             m.session_update(name, {"handle": handle})
         log(f"launched {name} ({handle})")
         return True
+
+    def failed(self, role, error, session=None):
+        """R401: record a failed launch, newer than the streak held() found, so it
+        extends that streak (or starts one)."""
+        record_launch_failure(self.cfg, role, error, session,
+                              self.now if self.fixed else None,  # None: when it fails
+                              streak_id(self.streaks.get(role) or []) or None)
 
     def prompt(self, role, session):
         parts = [f"Session: {session['name']}\nWorktrees: {session['working_directory']}\n"
@@ -411,6 +455,63 @@ def launches_reset(cfg):
             return parse_time(json.load(f)["at"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+LAUNCH_FAILURES = "launch-failures.json"
+KEPT_FAILURES = 100  # per role: more than any streak needs to reach LAUNCH_BACKOFF_MAX
+
+
+def streak_id(streak):
+    """R401: what names a streak (newest first), for its notice's key: its first
+    quick death's session, or the time it failed; a failed launch that extended a
+    streak carries that streak's id ("first"). "" for none."""
+    if not streak:
+        return ""
+    d = streak[-1]
+    return d["first"] or d["name"] or f"failed-{d['ended']:%Y%m%dT%H%M%SZ}"
+
+
+def record_launch_failure(cfg, role, error, session=None, now=None, first=None):
+    """R401: record a failed launch of role, with its error, its session, if one
+    was created, and the id of the streak it extends (streak_id), if any, so it
+    counts in the role's streak. Never raises."""
+    stamp = f"{now or datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+    path = os.path.join(cfg.state_dir, LAUNCH_FAILURES)
+    try:
+        with lock(cfg, "launch-failures"):
+            data = _read_failures(cfg)
+            kept = data.get(role) if isinstance(data.get(role), list) else []
+            kept.append({"at": stamp, "error": str(error)[:500], "session": session,
+                         "first": first})
+            data[role] = kept[-KEPT_FAILURES:]
+            with open(path + ".new", "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            os.replace(path + ".new", path)
+    except OSError as e:
+        log(f"launch failure not recorded: {e}")
+
+
+def _read_failures(cfg):
+    try:
+        with open(os.path.join(cfg.state_dir, LAUNCH_FAILURES), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def launch_failures(cfg, role):
+    """The recorded failed launches of role, oldest first, each {"at": datetime,
+    "error", "session": name or None}; entries that can't be read are skipped."""
+    out, kept = [], _read_failures(cfg).get(role)
+    for f in kept if isinstance(kept, list) else []:
+        try:
+            out.append({"at": parse_time(f["at"]), "error": str(f.get("error") or ""),
+                        "session": f.get("session") or None,
+                        "first": str(f.get("first") or "") or None})
+        except (TypeError, KeyError, ValueError, AttributeError):
+            continue
+    return out
 
 
 HEARTBEAT = "dispatch.json"

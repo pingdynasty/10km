@@ -81,16 +81,16 @@ git clone <10km or your fork> ~/10km
 ```
 
 `10km create` clones 10km into `central/loop` on a branch of the loop's own (`myloop`;
-`--branch` to choose), so the loop's changes stay off `main`, and 10km's updates can be
-merged from `origin` (where your 10km came from) or `local` (`~/10km`), both fetch
-only. It writes the loop's own settings (`central/loop/loop.env`: gates and project
-setup, changed through merges, which every agent gets in its environment at launch),
-yours (`.10km/config.json`: the agent's commands and the `PATH` agents start with,
+`--branch` to choose), the curated branch for the loop, so the loop's changes stay off
+`main`, which keeps following upstream 10km. 10km's updates can be merged from
+`origin` (where your 10km came from) or `local` (`~/10km`), both fetch only. It writes
+the loop's own settings (`central/loop/loop.env`: gates and project setup, changed
+through merges, which every agent gets in its environment at launch), yours
+(`.10km/config.json`: the agent's commands and the `PATH` agents start with,
 `AGENT_PATH`: the loop's `central/loop/bin`, then the `PATH` `10km create` ran with,
-so run it where your agent CLI is on `PATH`; `10km config` reads and changes them,
-and the environment doesn't override them),
-and `host.env`, which sets up your shell when you source it, and creates the
-database.
+so run it where your agent CLI is on `PATH`; `10km config` reads and changes them, and
+the environment doesn't override them), and `host.env`, which sets up your shell when
+you source it, and creates the database.
 
 `10km start` runs `run-loop` in the background, with your shell's environment (it
 refuses in an agent's session); `10km pause`, `resume` and `stop` control the loop. Or call `10km dispatch` from cron or another scheduler instead.

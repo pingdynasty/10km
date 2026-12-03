@@ -25,34 +25,52 @@ def ok(repo_dir, *args):
     return subprocess.run(["git", "-C", repo_dir, *args], capture_output=True).returncode == 0
 
 
-BRANCH_KEYS = ("tenkm.defaultbranch", "tenkm.mainbranch")  # git config keys, lower-cased
+BRANCH_KEY = "tenkm.curatedBranch"  # a repo's curated branch, which the loop merges into (R19)
+OLD_BRANCH_KEYS = ("tenkm.defaultBranch", "tenkm.mainBranch")  # renamed by 10km init
+
+
+class BranchNotSet(GitError):
+    """A repo has no tenkm.curatedBranch."""
 
 
 def configured_branch(path):
-    """The branch git config names in a repo: tenkm.defaultBranch, else tenkm.mainBranch
-    (its old name, still read for loops set up with it), else None. One git call."""
-    rc, out, _ = run(path, "config", "--get-regexp", r"^tenkm\.(defaultbranch|mainbranch)$")
+    """The branch a repo's own tenkm.curatedBranch names (not a global one), or None.
+    One git call."""
+    rc, out, _ = run(path, "config", "--local", "--get", BRANCH_KEY)
+    return out if rc == 0 and out else None
+
+
+def old_branch_keys(path):
+    """{old key: value} for each old name of tenkm.curatedBranch in a repo's own config."""
+    rc, out, _ = run(path, "config", "--local", "--get-regexp",
+                     r"^tenkm\.(defaultbranch|mainbranch)$")
     found = {}
     for line in (out.splitlines() if rc == 0 else []):
         key, _, value = line.partition(" ")
-        if value:
-            found[key.lower()] = value
-    return next((found[k] for k in BRANCH_KEYS if k in found), None)
+        name = next(k for k in OLD_BRANCH_KEYS if k.lower() == key.lower())
+        found[name] = value
+    return found
+
+
+def branch_not_set(repo, path, detached=False):
+    """What to say of a repo without tenkm.curatedBranch, and how to set it."""
+    return (f"repo {repo}: {BRANCH_KEY} is not set in {path}: set it to the branch the "
+            f"loop merges into (`git -C {path} config {BRANCH_KEY} <branch>`)"
+            + (", since no branch is checked out there" if detached else
+               ", or run 10km init to set the branch checked out there"))
 
 
 def main_branch(cfg, repo):
-    """The repo's configured branch (configured_branch), else the branch the central
-    worktree has checked out, else "main"."""
+    """The repo's tenkm.curatedBranch; BranchNotSet if it has none (no fallback)."""
     path = cfg.repo_path(repo)
     out = configured_branch(path)
-    if out:
-        return out
-    rc, out, _ = run(path, "symbolic-ref", "--short", "HEAD")
-    return out if rc == 0 and out else "main"
+    if not out:
+        raise BranchNotSet(branch_not_set(repo, path))
+    return out
 
 
 def main_branches(cfg, repos):
-    """{repo: main_branch}, for a step to read once."""
+    """{repo: its curated branch (main_branch)}, for a step to read once."""
     return {repo: main_branch(cfg, repo) for repo in repos}
 
 

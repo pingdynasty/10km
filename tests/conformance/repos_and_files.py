@@ -8,6 +8,7 @@ C = "tests/test_curate.py:"
 RL = "tests/test_requirements_loop.py:"
 OT = "tests/test_operator_tools.py:"
 B = "tests/test_budget.py:"
+CB = "tests/test_curated_branch.py:TestCuratedBranch."
 NB = "tests/test_opsessions.py:TestNoBashOnAgentPath."
 TWO_REPOS = ("tests/test_scenarios_more.py:TestTwoProjectRepos."
              "test_worker_commits_in_both_repos_are_merged")
@@ -128,7 +129,17 @@ MAP = {
             S + "TestGateScript.test_gate_runs_in_the_session_worktree_with_scratch_dir",
             L + "TestSessions.test_every_agent_gets_its_sessions_scratch_directory"],
     "R19": [L + "TestInit.test_init_registers_central_repos_and_rerun_is_safe",
-            C + "TestEdgeCases.test_main_branch_is_recorded_not_guessed"],
+            C + "TestEdgeCases.test_main_branch_is_recorded_not_guessed",
+            CB + "test_only_the_new_name_is_read",
+            CB + "test_a_repo_without_it_is_an_error_not_a_guess",
+            CB + "test_a_global_value_does_not_count",
+            L + "TestSessions.test_read_views_show_an_unset_branch_setting",
+            L + "TestSessions.test_a_repo_without_its_branch_setting_fails_the_launch",
+            OT + "TestDoctor.test_a_missing_branch_setting_fails_naming_the_repo_and_the_fix"],
+    "R405": [CB + t for t in (
+        "test_init_sets_the_checked_out_branch_where_nothing_is_set",
+        "test_init_replaces_an_empty_value", "test_init_says_what_to_do_on_a_detached_head")]
+            + [OT + "TestDoctor.test_a_detached_repo_says_how_to_set_it_and_init_does_the_rest"],
     "R20": [C + "TestContributionPass.test_operator_work_reaches_main_and_session_is_removed",
             TWO_REPOS],
     "R21": ("prompts/curator.md", "Of expired sessions, add complete work (unless its conflicts "
