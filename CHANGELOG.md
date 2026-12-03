@@ -21,6 +21,15 @@ The notable changes in each release of 10km. The format follows
   `tenkm.defaultBranch`, else `tenkm.mainBranch`, to `tenkm.curatedBranch` and
   unsets the old names. Until then `10km doctor` fails on an old name.
 
+### Fixed
+
+- Failed launches now count toward a role's launch hold (R401), as quick deaths:
+  a session that couldn't be created (other than a taken name or a role not
+  allowed to start), a prompt that couldn't be written, a launcher that failed.
+  Before, only sessions that expired counted, so a launch failing every pass was
+  retried every pass without end. They are recorded in
+  `.10km/launch-failures.json`, and the hold's notice gives the last launch error.
+
 ## [0.2.3] - 2026-12-02
 
 ### Fixed

@@ -578,6 +578,114 @@ class TestLaunchBackoff(LoopCase):
             p.flush()
         self.assertEqual(self.notifications().count("curator launches held"), 2)
 
+    def failed_launches(self, n, at, gap=60, role="curator"):
+        """n launches of role, `gap` seconds apart from `at`, each failing; returns
+        when the newest failed. Each pass has a fixed `now`: nothing waits."""
+        for i in range(n):
+            p = dispatch.Pass(self.cfg, now=at + timedelta(seconds=gap * i))
+            with redirect_stdout(StringIO()):
+                self.assertFalse(p.launch(role))
+            self.assertEqual(p.notices, [])
+        return at + timedelta(seconds=gap * (n - 1))
+
+    def assert_held_with_error(self, end, error, role="curator"):
+        """Held after the streak, the notice naming `error`, sent once; then the
+        hold's wait (LAUNCH_BACKOFF, 180 s) runs out."""
+        out = StringIO()
+        with redirect_stdout(out):
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=10))
+            self.assertTrue(p.held(role))
+            [(title, body, priority, key)] = p.notices
+            p.flush()
+            again = dispatch.Pass(self.cfg, now=end + timedelta(seconds=20))
+            self.assertTrue(again.held(role))
+            again.flush()
+        self.assertEqual((title, priority), (f"{role} launches held: 3 quick deaths", "critical"))
+        self.assertIn(error, body)
+        self.assertTrue(key.startswith(f"launch-held-{role}-"), key)
+        self.assertEqual(self.notifications().count(f"{role} launches held"), 1)
+        self.assertIn(f"launch {role} held: 3 quick deaths, retry after "
+                      f"{end + timedelta(seconds=180):%Y-%m-%dT%H:%M:%SZ}", out.getvalue())
+        self.assertFalse(self.held(role, end + timedelta(seconds=180)))  # a trial may launch
+
+    def test_failed_session_creation_counts_as_a_quick_death(self):  # R401 R19
+        self.start_loop()
+        project = self.cfg.repo_path("project")
+        subprocess.run(["git", "-C", project, "config", "--unset", "tenkm.curatedBranch"],
+                       check=True)
+        end = self.failed_launches(3, self.T0)
+        self.assertEqual(self.sessions("curator"), [])  # no row: creation failed
+        streak = dispatch.Pass(self.cfg, now=end).quick_deaths("curator")
+        self.assertEqual([d["name"] for d in streak], [None] * 3)
+        self.assertIn("tenkm.curatedBranch is not set", streak[0]["error"])
+        self.assert_held_with_error(end, "tenkm.curatedBranch is not set")
+        # The trial fails too: held again, for twice as long.
+        end = self.failed_launches(1, end + timedelta(seconds=180))
+        with redirect_stdout(StringIO()):
+            self.assertTrue(self.held("curator", end + timedelta(seconds=359)))
+        self.assertFalse(self.held("curator", end + timedelta(seconds=360)))
+
+    def test_a_taken_name_or_a_refused_role_is_no_failed_launch(self):  # R401 R133 R134
+        for code in (sessions.EAGAIN, msm.EPERM):
+            with mock.patch("tenkm.sessions.create",
+                            side_effect=sessions.SessionError(code, "no")):
+                self.failed_launches(3, self.T0)
+        self.assertEqual(dispatch.launch_failures(self.cfg, "curator"), [])
+        self.assertFalse(self.held("curator", self.T0 + timedelta(seconds=130)))
+
+    def test_an_unwritten_prompt_counts_as_a_quick_death(self):  # R401
+        self.start_loop()
+        with mock.patch.object(dispatch.Pass, "prompt", side_effect=ValueError("bad prompt")):
+            end = self.failed_launches(3, self.T0)
+        self.assertEqual(len(self.sessions("curator", closed=True)), 3)  # closed, as before
+        self.assertEqual(len(dispatch.Pass(self.cfg, now=end).quick_deaths("curator")), 3)
+        self.assert_held_with_error(end, "prompt not written: bad prompt")
+
+    def test_a_launcher_failure_counts_as_a_quick_death(self):  # R401
+        class Launcher:  # the launcher interface (tenkm.launchers), nothing started
+            @staticmethod
+            def launch(cfg, session, role, env, log_path):
+                raise RuntimeError("no such terminal")
+
+        self.start_loop()
+        with mock.patch("tenkm.launchers.get", return_value=Launcher):
+            end = self.failed_launches(3, self.T0)
+        self.assertEqual(len(self.sessions("curator", closed=True)), 3)
+        self.assertEqual(len(dispatch.Pass(self.cfg, now=end).quick_deaths("curator")), 3)
+        self.assert_held_with_error(end, "launcher: no such terminal")
+
+    def test_failed_launches_and_quick_deaths_make_one_streak(self):  # R401
+        end = self.seed("curator", self.quick(2))
+        dispatch.record_launch_failure(self.cfg, "curator", "boom", now=end + timedelta(seconds=60))
+        streak = dispatch.Pass(self.cfg, now=end).quick_deaths("curator")
+        self.assertEqual([d["name"] for d in streak], [None, "curator-seed1", "curator-seed0"])
+        with redirect_stdout(StringIO()):
+            self.assertTrue(self.held("curator", end + timedelta(seconds=70)))
+        # Failures older than a done session don't count.
+        self.seed("curator", [("done", self.QUICK)], after=end + timedelta(seconds=60))
+        self.assertEqual(dispatch.Pass(self.cfg).quick_deaths("curator"), [])
+
+    def test_resume_or_a_long_lived_launch_ends_a_streak_of_failed_launches(self):  # R401
+        for i in range(3):
+            dispatch.record_launch_failure(self.cfg, "curator", "boom",
+                                           now=self.T0 + timedelta(seconds=60 * i))
+        end = self.T0 + timedelta(seconds=120)
+        with redirect_stdout(StringIO()):
+            self.assertTrue(self.held("curator", end + timedelta(seconds=10)))
+        dispatch.reset_launches(self.cfg, now=end)  # `10km resume`, or a stop --now
+        self.assertFalse(self.held("curator", end + timedelta(seconds=10)))
+        os.remove(os.path.join(self.cfg.state_dir, dispatch.LAUNCH_RESET))
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        started = end + timedelta(seconds=30)
+        with self.m() as m:  # then a launch that is still running
+            m.db.execute("INSERT INTO sessions (name, role, status, started_at) "
+                         "VALUES ('curator-live', 'curator', 'active', ?)", (started.strftime(fmt),))
+        with redirect_stdout(StringIO()):  # young: the hold's trial, still held
+            self.assertTrue(self.held("curator", started + timedelta(seconds=600)))
+        self.assertFalse(self.held("curator", started + timedelta(seconds=901)))  # outlived it
+        self.assertEqual(dispatch.Pass(self.cfg, now=started + timedelta(seconds=901))
+                         .quick_deaths("curator"), [])
+
     def execute_phase(self, tasks=4):
         """A started loop in the execute phase, with `tasks` waiting tasks."""
         with self.m() as m:
