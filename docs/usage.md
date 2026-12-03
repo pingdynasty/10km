@@ -429,9 +429,9 @@ doesn't read them there; they only reach agents), when it doesn't set a gate tie
 sourced, fails. It looks up the gates `loop.env` sets. `doctor --fix` (yours: refused from an agent's session) fixes, then
 checks: it sets a missing `AGENT_PATH` as `10km create` does (the loop's
 `central/loop/bin`, then the `PATH` you run it with), removes from `config.json` what
-`set` doesn't accept, and sets a missing curated branch (`tenkm.curatedBranch`, from
-the old `tenkm.defaultBranch` or `tenkm.mainBranch` if set; a repo without one, or
-with an old name, fails the check) and hooks, as `10km init` does. It creates a
+`set` doesn't accept, and sets a missing curated branch (`tenkm.curatedBranch`, to
+the branch checked out in central; on a detached HEAD the check still fails) and hooks,
+as `10km init` does. It creates a
 missing database only for a loop that has never been initialised or run; for one that
 has, it says so (`check MSM_DB`) and leaves it to you, since a
 new, empty database would split the loop's state. `10km init` (which `10km create`

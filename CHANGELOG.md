@@ -11,12 +11,12 @@ The notable changes in each release of 10km. The format follows
 
 - Run this release's `10km init` before resuming the loop: in the operator session
   that merges the release, `loop/bin/10km init` in the session's directory (the
-  `10km` on `PATH` is the previous release until the Curator merges it). It sets
-  each repo's `tenkm.curatedBranch` from its old `tenkm.defaultBranch`, else
-  `tenkm.mainBranch`, and unsets the old names (the previous release then uses the
-  branch checked out in central, the curated branch). Until it has run, this release
-  launches no sessions in a repo with only an old name, and its `10km doctor`
-  fails on such a repo.
+  `10km` on `PATH` is the previous release until the Curator merges it). Where a
+  repo's `tenkm.curatedBranch` is unset, it takes the value of the old
+  `tenkm.defaultBranch`, else `tenkm.mainBranch`, else the branch checked out in
+  central; the old names are then unset. Until then, this release launches no
+  sessions in a repo without `tenkm.curatedBranch`, and its `10km doctor` fails on
+  any repo with an old name set (`10km doctor --fix` runs the same `init`).
 
 ### Changed
 

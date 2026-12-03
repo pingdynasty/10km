@@ -36,7 +36,7 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R17** If not, a new project repo is created during kickoff.
 **R18** Each session has a directory with git worktrees and a scratch directory, `scratch`, made with the session, for its scratch files.
 **R19** Each repo's curated branch is its `tenkm.curatedBranch` git setting: the branch the loop merges into. Every repo must have it: no session is created while a repo lacks it (no other branch stands in), and `10km doctor` fails, naming the repo and how to set it.
-**R405** `10km init` sets a repo's `tenkm.curatedBranch` where it is unset, to the value of its old name `tenkm.defaultBranch`, else of `tenkm.mainBranch`, else to the branch checked out in the central worktree, and unsets those old names; rerun, it changes nothing. While a repo has an old name set, `10km doctor` fails, saying to run `10km init`.
+**R405** `10km init` sets a repo's `tenkm.curatedBranch` where it is unset, to the branch checked out in the central worktree; rerun, it changes nothing.
 **R20** Under normal operation, all worktrees and branches are merged into the curated branch and removed by the Curator.
 **R21** If sessions expire, the Curator will attempt to fix them up but stale branches may remain.
 **R22** There are central worktrees, each on its repo's curated branch, that the Curator keeps up to date.

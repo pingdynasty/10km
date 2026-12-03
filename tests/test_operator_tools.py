@@ -130,7 +130,7 @@ class TestDoctor(OperatorCase):
         self.assertEqual(checks["repo project curated branch"], (False, "gone: no such branch"))
 
     @testenv.slow
-    def test_an_old_branch_key_fails_until_init_renames_it(self):  # R405
+    def test_an_old_branch_key_fails_until_init_renames_it(self):  # upgrade: the old names (CHANGELOG)
         project = self.loop.repo("project")
         branch = self.loop.git(project, "config", "tenkm.curatedBranch")
         self.loop.git(project, "config", "--unset", "tenkm.curatedBranch")

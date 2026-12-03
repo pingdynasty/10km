@@ -1,5 +1,6 @@
-"""tenkm.curatedBranch: required, read under that name only (R19); 10km init renames
-its old names, tenkm.defaultBranch and tenkm.mainBranch (R405)."""
+"""tenkm.curatedBranch: required, read under that name only (R19), set by 10km init
+(R405); and the upgrade from its old names, tenkm.defaultBranch and tenkm.mainBranch,
+which 10km init renames (CHANGELOG)."""
 import os
 import shutil
 import subprocess
@@ -68,21 +69,21 @@ class TestCuratedBranch(unittest.TestCase):
         return (self.config("tenkm.curatedBranch"), self.config("tenkm.defaultBranch"),
                 self.config("tenkm.mainBranch"))
 
-    def test_init_renames_default_branch(self):  # R405
+    def test_init_renames_default_branch(self):  # upgrade: the old names (CHANGELOG)
         self.config("tenkm.defaultBranch", "main")
         self.assertEqual(self.migrated(), ("main", None, None))
         self.assertEqual(self.migrated(), ("main", None, None))  # rerun: no change
 
-    def test_init_renames_main_branch(self):  # R405
+    def test_init_renames_main_branch(self):  # upgrade: the old names (CHANGELOG)
         self.config("tenkm.mainBranch", "release")
         self.assertEqual(self.migrated(), ("release", None, None))
 
-    def test_init_prefers_default_branch_and_unsets_both(self):  # R405
+    def test_init_prefers_default_branch_and_unsets_both(self):  # upgrade: the old names (CHANGELOG)
         self.config("tenkm.mainBranch", "release")
         self.config("tenkm.defaultBranch", "main")
         self.assertEqual(self.migrated(), ("main", None, None))
 
-    def test_init_keeps_a_set_curated_branch_and_drops_old_names(self):  # R405
+    def test_init_keeps_a_set_curated_branch_and_drops_old_names(self):  # upgrade: the old names (CHANGELOG)
         self.config("tenkm.curatedBranch", "trunk")
         self.config("tenkm.defaultBranch", "main")
         self.config("--add", "tenkm.defaultBranch", "other")  # a garbled second value

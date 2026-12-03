@@ -137,12 +137,8 @@ MAP = {
             L + "TestSessions.test_a_repo_without_its_branch_setting_fails_the_launch",
             OT + "TestDoctor.test_a_missing_branch_setting_fails_naming_the_repo_and_the_fix"],
     "R405": [CB + t for t in (
-        "test_init_renames_default_branch", "test_init_renames_main_branch",
-        "test_init_prefers_default_branch_and_unsets_both",
-        "test_init_keeps_a_set_curated_branch_and_drops_old_names",
         "test_init_sets_the_checked_out_branch_where_nothing_is_set",
-        "test_init_replaces_an_empty_value", "test_init_says_what_to_do_on_a_detached_head")]
-            + [OT + "TestDoctor.test_an_old_branch_key_fails_until_init_renames_it"],
+        "test_init_replaces_an_empty_value", "test_init_says_what_to_do_on_a_detached_head")],
     "R20": [C + "TestContributionPass.test_operator_work_reaches_main_and_session_is_removed",
             TWO_REPOS],
     "R21": ("prompts/curator.md", "Of expired sessions, add complete work (unless its conflicts "
