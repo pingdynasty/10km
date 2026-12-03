@@ -36,6 +36,9 @@ The notable changes in each release of 10km. The format follows
 
 ### Fixed
 
+- The commit hook skips the `Loop-Session` trailer on the repo's curated branch
+  (`tenkm.curatedBranch`), not on a branch named `main`.
+
 - Failed launches count toward a role's launch hold (R401) as quick deaths, and
   when the newest quick death is a failed launch, the hold's notice gives its
   error. Before, only sessions that

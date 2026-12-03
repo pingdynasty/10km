@@ -185,6 +185,26 @@ class TestCommitTrailer(LoopCase):
                 check=True, capture_output=True, text=True).stdout.strip())
         self.assertEqual(trailers, [name, "cycle9-worker1-abcdefgh"])
 
+    def test_no_trailer_on_the_curated_branch_outside_a_session(self):  # R24
+        # The hook itself, in a repo whose curated branch isn't called main.
+        hook = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "hooks", "prepare-commit-msg")
+        repo = tempfile.mkdtemp(dir=self.tmp.name)
+        env = dict(testenv.clean_env(), **testenv.HOST_GIT_OFF)  # no LOOP_SESSION, no host git config
+        git = lambda *a: subprocess.run(["git", "-C", repo, *a], check=True, env=env)
+        git("init", "-q")  # no -b: older gits (README: 2.26+) lack it
+        git("config", "tenkm.curatedBranch", "trunk")
+        trailers = []
+        for branch in ("trunk", "main"):
+            git("checkout", "-q", "-B", branch)
+            msg = os.path.join(repo, "msg")
+            with open(msg, "w") as f:
+                f.write("change\n")
+            subprocess.run([hook, msg], cwd=repo, check=True, env=env)
+            with open(msg) as f:
+                trailers.append("Loop-Session: " + branch in f.read())
+        self.assertEqual(trailers, [False, True])  # main is just another branch here
+
 
 if __name__ == "__main__":
     unittest.main()
