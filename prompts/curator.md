@@ -29,11 +29,14 @@ reference.
    publish nothing).
    If a gate fails, find the responsible work; commit small fixes, or rerun
    `curate-merge` without it; validate again. Escalate rejected operator work to
-   the operator; backlog or discard other rejected work.
+   the operator; backlog or discard other rejected work. Rejected work from a task
+   that names a backlog item goes into that item (a note; its `branch` if kept),
+   which stays open, not a new one.
 8. Assess milestones, goals and deliverables; update the plan and backlog; answer
    or resolve escalations you can; act on the answered issues you read and resolve
-   them. If the project is done, or `msm loop get` shows
-   `empty_cycles` at `$IDLE_CYCLE_LIMIT`, create a blocking operator escalation
+   them. Resolve each backlog item a merged task completed (its instructions name
+   it); when it completed only part, file the rest as a new item. If the project is
+   done, or `msm loop get` shows `empty_cycles` at `$IDLE_CYCLE_LIMIT`, create a blocking operator escalation
    whose title starts with its reason, `done` or `idle`. For each open blocking operator
    escalation, `notify --key "escalation-<id>" "<title>" "<body>"` with its id (a
    notification already sent for it is skipped). Commit.

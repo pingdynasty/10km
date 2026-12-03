@@ -361,7 +361,7 @@ Notes:
 **R314** An issue's status goes open, then answered, then resolved.
 **R315** The assignee answers an issue: it sets status answered with the answer or decision in `resolution`; msm sets `answered_at`. **R316** The operator answers operator escalations with `msm issue update`.
 **R317** The role that raised an issue, its `assigner_role` (msm sets `assigner_session` to the caller's session and `assigner_role` to its role, or null and operator without a session; the creator sets neither), owns the follow-up: it reads the answered issues with its role as `assigner_role`, acts on the answer (a plan change, a backlog item, a task), then sets status resolved; msm sets `resolved_at`.
-**R318** The assignee may resolve an issue directly, without answering it first, when it leaves no follow-up for another role: a backlog item it has done, or an issue with its own role as `assigner_role` or with no `assigner_session`.
+**R318** The assignee may resolve an issue directly, without answering it first, when it leaves no follow-up for another role: a backlog item it has done, or an issue with its own role as `assigner_role` or with no `assigner_session`; and backlog items it is told to resolve, whoever they are assigned to: the Curator's (R406) and the Planner's (R407).
 **R319** Only open issues wait for an answer.
 
 ## Escalations
@@ -374,6 +374,7 @@ Notes:
 **R180** There may be a backlog summary in BACKLOG.md. Planner keeps it current.
 **R181** If the backlog reaches a certain size, the planner shall prioritise backlog items or prune them.
 **R182** Backlog items should indicate under what conditions they become urgent.
+**R407** A backlog item is one scope with a Definition of Done, holding only work still to do. The Planner replaces an item that holds more than one scope with one item per scope, each quoting the operator's own text that belongs to it as written, and resolves the original. It resolves an item whose work is done, saying what was built and where, and files a new item for each scope that remains.
 **R183** Issues should not be created without first searching for existing, similar issues.
 
 ## Planner
@@ -386,7 +387,7 @@ Notes:
 **R191** It plans the cycle tasks.
 **R192** It may plan tasks from backlog items:
 - **R193** if the item has a branch, rebase it on the Planner branch and use as the task branch
-- **R194** resolve the item
+- **R194** name the item's id in the task's instructions, which links the task to the item, and leave the item open until its work is done (R406)
 **R195** It creates a new cycle with headline and tasks, or empty if there is no work to do, unless R404 applies.
 **R404** If no work can proceed, because the remaining work waits on open operator escalations or the project is done, it creates no cycle and changes no files: it creates one blocking operator escalation whose title starts with its reason, `blocked` or `done`, and lists what the loop waits for (escalations, backlog items), notifies the operator, stops the loop with that reason, and sets its session to done. It decides this before acting on answered issues, and leaves them unresolved for the next Planner. Work that can proceed is planned even while other work waits on the operator; an empty cycle is planned only if no work can proceed and nothing waits on the operator.
 **R196** It sets its session to done (sets phase = execute, or curate if there are no tasks; the phase stays plan if it created no cycle).
@@ -442,11 +443,12 @@ If any gate fails:
 - **R239** call `curate-merge` with only accepted work
 - **R240** re-validate
 **R241** If operator work is rejected then the failure shall be escalated to the operator.
-**R242** If other work is rejected then it shall be either backlogged or discarded.
+**R242** If other work is rejected then it shall be either backlogged or discarded. Rejected work from a task that names a backlog item goes into that item, which stays open, rather than a new one.
 
 **R243** Step 8: Assess
 **R244** It evaluates milestones, goals and deliverables
 **R245** It may update the plan and backlog.
+**R406** It resolves each backlog item that a merged task completed; when the task completed only part of it, it files the rest as a new backlog item.
 **R246** It may answer or resolve escalations.
 **R247** If the project is done, or `Loop.empty_cycles` has reached the configured idle limit, create a blocking operator escalation. A Planner raises one too, and stops the loop itself, when the project is done or the remaining work waits on the operator (R404); the idle limit is the backstop for empty cycles.
 **R248** If there are open blocking operator escalations, notify the operator, once for each escalation, whichever role notifies: a Planner notifies the operator of the escalation it raises (R404).

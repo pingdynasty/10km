@@ -114,6 +114,7 @@ MAP = {
     "R243": (P, "Assess milestones, goals and deliverables"),
     "R244": (P, "Assess milestones, goals and deliverables"),
     "R245": (P, "update the plan and backlog"),
+    "R406": (P, "Resolve each backlog item a merged task completed"),
     "R246": (P, "answer or resolve escalations you can"),
     "R247": [(P, "create a blocking operator escalation whose title starts with its reason"),
              (P, "`empty_cycles` at `$IDLE_CYCLE_LIMIT`"),
