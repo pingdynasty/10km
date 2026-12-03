@@ -20,12 +20,12 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R8** Notification: Send the operator a message
 **R9** Escalation: Ask the operator or another agent role for assistance or a decision
 **R10** Status: Get a project status report
-**R394** `10km status --json` prints the status report as one JSON object, whose schema is in docs/usage.md; its `format` number changes only when a field is renamed, removed or changes meaning. It lists only the open escalations to the operator and the answered issues the operator raised, at most four of each, the rest counted by severity; long texts are cut with `...`.
+**R394** `10km status --json` prints the status report as one JSON object, whose schema is in docs/usage.md; its `format` number changes only when a field is renamed, removed or changes meaning. It lists only the open issues assigned to the operator and the answered issues the operator raised, at most four of each, the rest counted by severity; long texts are cut with `...`.
 **R399** Without a database, `10km status` exits non-zero with the reason on stderr.
 
 ## Git Repositories and File System
 **R11** There is one loop repo, and one or more project repos configured at kickoff.
-**R12** The loop repo contains its scripts and prompts, the plan, goals, deliverables, BACKLOG.md, LEARNINGS.md.
+**R12** The loop repo contains its scripts and prompts, the plan, goals, deliverables, LEARNINGS.md.
 **R13** The database and action log are at a configured path, outside the repos.
 **R14** Each setting has one home: 10km's defaults (`defaults.env`, in 10km's code), for every 10km setting; the operator's settings (`config.json` in the loop's state directory, `<root>/.10km/`), over the defaults; and the loop's own settings (`loop.env` in the loop repo): its gates (`WORKER_GATES`, `VALIDATION_GATES`, `GATE_WAIT`), its Curator cache (`CURATOR_CACHE`, `CURATOR_CACHE_VAR`, R402), and the setup its project needs (variables its gates and agents use, additions to `PATH` included), as variable assignments only, without commands or command substitutions. A 10km command, Dispatcher pass or `msm` reads the 10km settings when it starts, `config.json` over the defaults. The environment sets no setting: it says only which loop it is (`LOOP_ROOT`) and where its state is (`MSM_DB`, `MSM_LOG`, `USAGE_LOG`). `loop.env` is read only to build the environment of an agent 10km launches (R384). **R15** 10km reads `loop.env` from the central loop worktree.
 **R383** The defaults change only with 10km itself. Agents and the operator change `loop.env` in a session (or at kickoff, in the central worktree); a change in a session applies once a Curator has merged it into the loop repo's curated branch. The operator changes `config.json` (R371, R391), and agents' sessions are refused, as msm refuses callers it doesn't take changes from (a check of the session, not a boundary against an agent running as the same user); a change applies without a merge, whether the loop runs or is stopped. 10km reads no setting from `loop.env`: whatever it sets, the gates included, reaches agents only through their environment (R384). `host.env` in the loop root is only the operator's shell setup (R343): 10km doesn't read it.
@@ -205,7 +205,8 @@ Task    { id : uuid,  # R98
 		  curated_at: time }
 
 Issue   { id: uuid,  # R99
-          type: escalation|backlog,
+          number: integer,  # R409
+          type: string,  # R174
           title: string,
           description: string,
           assigner_session: string|null,
@@ -334,7 +335,7 @@ Notes:
 - **R172** set the operator session to done
 - **R173** call `loop resume`
 
-**R313** `msm loop resume` refuses with EPERM while a blocking escalation assigned to the operator is open; an answered one doesn't count.
+**R313** `msm loop resume` refuses with EPERM while a blocking issue assigned to the operator is open; an answered one doesn't count.
 
 ### Budget
 **R375** Each Dispatcher pass, after recording usage, checks the budget when one is set (R374), whether or not the loop is stopped. When spend has reached it, the Dispatcher stops the loop (`loop stop`, with a reason naming the budget; a stopped loop keeps its first reason, R382), and creates a blocking escalation to the operator, titled `Budget reached: <spent> of <total> <unit> spent`, unless one is open. It notifies the operator (critical) once for each such escalation. Only escalations without an `assigner_session` (the Dispatcher's) count as the budget's. The check never stops a pass: if it fails, the Dispatcher logs it, notifies once (critical) and launches as usual.
@@ -356,12 +357,15 @@ Notes:
 
 
 ## Issues
-**R174** There are two types of issues: Escalation, and Backlog.
+**R174** An issue has a type, a label that is never empty; msm handles every type alike. Agents use two: `escalation`, a request for help or a decision (R9), and `backlog`, work for later.
+**R409** msm numbers each issue on creation, from 1 in each loop; `msm issue get` and `update` take the number as well as the id.
+**R411** Only escalations are assigned to the operator.
+**R412** The common prompt tells every role how and when to create backlog items and escalations; each role's prompt says how it handles the issues assigned to it.
 **R175** Issues from unmerged work (expired, incomplete, or rejected) should reference its branch.
 **R314** An issue's status goes open, then answered, then resolved.
 **R315** The assignee answers an issue: it sets status answered with the answer or decision in `resolution`; msm sets `answered_at`. **R316** The operator answers operator escalations with `msm issue update`.
 **R317** The role that raised an issue, its `assigner_role` (msm sets `assigner_session` to the caller's session and `assigner_role` to its role, or null and operator without a session; the creator sets neither), owns the follow-up: it reads the answered issues with its role as `assigner_role`, acts on the answer (a plan change, a backlog item, a task), then sets status resolved; msm sets `resolved_at`.
-**R318** The assignee may resolve an issue directly, without answering it first, when it leaves no follow-up for another role: a backlog item it has done, or an issue with its own role as `assigner_role` or with no `assigner_session`. The Curator and the Planner also resolve backlog items assigned to others, as R406 and R407 say.
+**R318** The assignee may resolve an issue directly, without answering it first, when it leaves no follow-up for another role: an issue whose work it has done, or an issue with its own role as `assigner_role` or with no `assigner_session`. The Curator and the Planner also resolve backlog items assigned to others, as R406 and R407 say.
 **R319** Only open issues wait for an answer.
 
 ## Escalations
@@ -371,10 +375,10 @@ Notes:
 
 ## Backlog
 **R179** Agents and operators can create backlog items.
-**R180** There may be a backlog summary in BACKLOG.md. Planner keeps it current.
+**R410** Agents create each backlog item as one scope with a Definition of Done. When its headline is done, it is resolved, and any remaining work moves to new backlog items.
 **R181** If the backlog reaches a certain size, the planner shall prioritise backlog items or prune them.
 **R182** Backlog items should indicate under what conditions they become urgent.
-**R407** An open backlog item is one scope with a Definition of Done, holding only work still to do. The Planner replaces an item that holds more than one scope with one item per scope, each quoting the operator's own text that belongs to it as written, and resolves the original.
+**R407** The Planner replaces a backlog item that holds more than one scope with one item per scope, and resolves the original.
 **R183** Issues should not be created without first searching for existing, similar issues.
 
 ## Planner

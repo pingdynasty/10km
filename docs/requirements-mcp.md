@@ -68,7 +68,7 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M44** `loop.schema()`: the database schema, as mtv 0.1 reports it.
 **M45** `cycles.list(q?, offset=0, limit=20)`: one page of cycles, newest first, as mtv 0.1's cycles page.
 **M46** `cycles.get(id)`, `tasks.get(id)`, `issues.get(id)`, `audits.get(id)`: one record, as mtv 0.1. An unknown id (or, for `sessions.get` and `sessions.worktrees`, an unknown name) is `isError: true`.
-**M47** `issues.list(type?, status?, severity?, assignee_role?, assigner_role?, q?, offset=0, limit=20)`: one page of issues, filtered, as mtv 0.1's issues page.
+**M47** `issues.list(type?, status?, severity?, assignee_role?, assigner_role?, q?, offset=0, limit=20)`: one page of issues, filtered.
 **M48** `q` is a case-insensitive substring match on the fields mtv 0.1 matches.
 **M49** `audits.list(limit=20)`: the latest audits, as mtv 0.1.
 **M50** `sessions.get(name)`: one session, open or closed, as mtv 0.1, including sessions known only from usage.jsonl (M71). For operator sessions it adds `kind` and `commits` (see Operator Sessions).
