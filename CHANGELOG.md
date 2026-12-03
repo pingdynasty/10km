@@ -12,7 +12,8 @@ The notable changes in each release of 10km. The format follows
 - The database schema is now version 4, and every command but `10km init` refuses a
   version 3 database, saying to run `10km init`. In the operator session that merges
   this release, after `10km pause` and once every agent has finished (the migration
-  refuses while a Planner, Worker, Curator or Auditor session is active), run the
+  refuses unless the loop is stopped and no Planner, Worker, Curator or Auditor
+  session is active), run the
   release's `loop/bin/10km init` in the session's directory (the `10km` on `PATH` is
   the previous release until the Curator merges it), before `10km resume`. It
   migrates the database, in one transaction, after a backup next to it,

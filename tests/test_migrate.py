@@ -270,6 +270,17 @@ class TestMigration(MigrateCase):
         self.assertIn(f"escalation-{self.uuids['c']}", self.notices())
         self.assertFalse(os.path.exists(self.log) and self.log_lines())
 
+    def test_refused_while_the_loop_runs(self):
+        with sqlite3.connect(self.cfg.db) as db:
+            db.execute("UPDATE loop SET stopped = 0, reason = NULL")
+        with self.assertRaises(msm.MSMError) as e:
+            init.run(self.cfg, migrate=True)
+        self.assertEqual(e.exception.code, msm.EPERM)
+        self.assertIn("10km pause", e.exception.message)
+        with sqlite3.connect(self.cfg.db) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertEqual(self.backups(), [])
+
     def test_10km_init_migrates(self):
         env = dict(os.environ, LOOP_ROOT=self.root)
         env.pop("LOOP_SESSION", None)

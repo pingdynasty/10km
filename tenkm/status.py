@@ -18,7 +18,7 @@ FORMAT = 2  # 2: operator escalations by assignee (R411), other open issues by r
 # Free text agents, the operator or git wrote is cut to these characters, ending in
 # CUT (R394), so the text report stays about a page and status.get small (M57).
 LIMITS = {"reason": 120, "headline": 120, "report": 300, "shortname": 40, "title": 80,
-          "subject": 72}
+          "subject": 72, "type": 40}
 CUT = "..."
 
 
@@ -44,7 +44,7 @@ def _other(issues):
     type: [{assignee_role (null for none), type, count}], by role, then type."""
     counts = {}
     for i in issues:
-        key = (i.get("assignee_role"), i["type"])
+        key = (i.get("assignee_role"), _cut(i["type"], "type"))
         counts[key] = counts.get(key, 0) + 1
     return [{"assignee_role": role, "type": kind, "count": n}
             for (role, kind), n in sorted(counts.items(), key=lambda kv: (kv[0][0] or "", kv[0][1]))]
@@ -193,7 +193,7 @@ def collect(cfg, now=None):
                      "inactive": [_inactive(s) for s in inactive]},
         # R394: the open escalations to the operator: the SHOWN of highest severity,
         # the most recent first; the rest counted by severity
-        "escalations": [{"id": i["id"], "type": i["type"], "severity": i["severity"],
+        "escalations": [{"id": i["id"], "type": _cut(i["type"], "type"), "severity": i["severity"],
                          "title": _cut(i["title"], "title"),
                          "created_at": timefmt.iso(i["created_at"]),
                          "open_secs": timefmt.seconds(i["created_at"], now)} for i in shown],
@@ -201,7 +201,7 @@ def collect(cfg, now=None):
         "other_issues": _other(i for i in issues if i.get("assignee_role") != "operator"),
         # R394: the issues the operator raised that are answered, for the operator to
         # act on and resolve: as the escalations, by the most recent answer
-        "answered": [{"id": i["id"], "type": i["type"], "severity": i["severity"],
+        "answered": [{"id": i["id"], "type": _cut(i["type"], "type"), "severity": i["severity"],
                       "title": _cut(i["title"], "title"),
                       "answered_at": timefmt.iso(i.get("answered_at"))} for i in answers],
         "answered_more": answers_more,
@@ -307,7 +307,8 @@ def text(data, tz=None):
     lines.append(f"\nOpen escalations to the operator: "
                  f"{len(data['escalations']) + sum(data['escalations_more'].values())}")
     for i in data["escalations"]:
-        lines.append(f"  issue{i['id']} [{i['severity']}] {i['title']}"
+        kind = "" if i["type"] == "escalation" else f" {i['type']}"
+        lines.append(f"  issue{i['id']} [{i['severity']}{kind}] {i['title']}"
                      f"  raised {clock(i['created_at'])}, open for {_duration(i['open_secs'])}")
     lines += more(data["escalations_more"])
     other = data["other_issues"]

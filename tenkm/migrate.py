@@ -2,8 +2,8 @@
 
 Version 4 numbers issues: an issue's id is `Loop.last_issue + 1` (R84, R409), where
 version 3 gave it a uuid. Every other command refuses a version 3 database (R359);
-only `10km init` runs this. In one IMMEDIATE transaction, refused while an agent
-session (any role but operator) is active, it:
+only `10km init` runs this. In one IMMEDIATE transaction, refused unless the loop is
+stopped and no agent session (any role but operator) is active, it:
 
 - backs up the database first, next to it, as `<name>.v3-<UTC time>.bak`;
 - numbers the issues 1, 2, ... by `created_at`, ties by rowid, and sets
@@ -70,17 +70,21 @@ def run(cfg, now=None):
     if not os.path.exists(path):
         return None
     now = now or datetime.now(timezone.utc)
-    db = msm.connect(path)
-    try:
-        db.execute("BEGIN IMMEDIATE")
+    # The notify lock first, then the database's: a notification being sent (which
+    # holds the notify lock while its commands run) delays the migration, never the
+    # loop's other writers.
+    with lock(cfg, "notify"):
+        db = msm.connect(path)
         try:
-            result = _migrate(cfg, db, path, now)
-        except BaseException:
-            db.execute("ROLLBACK")
-            raise
-        db.execute("COMMIT")
-    finally:
-        db.close()
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                result = _migrate(cfg, db, path, now)
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+            db.execute("COMMIT")
+        finally:
+            db.close()
     return result
 
 
@@ -92,6 +96,10 @@ def _migrate(cfg, db, path, now):
         return None
     if version != FROM:
         raise msm.MSMError(msm.EPERM, msm.older_version_message(version))
+    if not db.execute("SELECT stopped FROM loop WHERE id = 1").fetchone()["stopped"]:
+        raise msm.MSMError(msm.EPERM, "can't migrate the database while the loop runs: "
+                                      "`10km pause`, let running agents finish, then run "
+                                      "`10km init` again")
     active = [r["name"] for r in db.execute(
         "SELECT name FROM sessions WHERE status = 'active' AND role != 'operator' "
         "AND closed = 0 ORDER BY name")]
@@ -147,22 +155,22 @@ def _migrate(cfg, db, path, now):
 
 
 def rename_notices(cfg, ids):
-    """Rename the notices.json keys that name an issue uuid to name its id."""
+    """Rename the notices.json keys that name an issue uuid to name its id. The
+    caller holds the notify lock."""
     if not ids:
         return
-    with lock(cfg, "notify"):
-        sent = notify._load(cfg)
-        if not isinstance(sent, dict):
-            return
-        renamed = {}
-        for key, value in sent.items():
-            new = UUID.sub(lambda m: str(ids[m.group(0).lower()])
-                           if m.group(0).lower() in ids else m.group(0), key)
-            if new != key and new in sent:
-                continue  # its new name is already there: keep that one
-            renamed[new] = value
-        if renamed != sent:
-            notify._save(cfg, renamed)
+    sent = notify._load(cfg)
+    if not isinstance(sent, dict):
+        return
+    renamed = {}
+    for key, value in sent.items():
+        new = UUID.sub(lambda m: str(ids[m.group(0).lower()])
+                       if m.group(0).lower() in ids else m.group(0), key)
+        if new != key and new in sent:
+            continue  # its new name is already there: keep that one
+        renamed[new] = value
+    if renamed != sent:
+        notify._save(cfg, renamed)
 
 
 def log_mapping(cfg, path, mapping, now):

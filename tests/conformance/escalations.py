@@ -9,7 +9,7 @@ MAP = {
     "R177": [("prompts/common.md", "Only escalations go to the operator, and only from the Planner, "
                                    "Curator and Auditor"),
              ("prompts/common.md", "A Worker escalates to the Curator, which passes operator "
-                                   "questions on."),
+                                   "questions on"),
              ("prompts/worker.md", "create an escalation for the Curator"),
              "tests/test_loop.py:TestDispatch.test_unstopped_escalation_has_no_number_in_its_title",
              "tests/test_budget.py:TestBudgetCheck.test_at_the_budget_stop_escalate_and_notify_once"],

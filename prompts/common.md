@@ -61,7 +61,8 @@ instructions, and put no other number in a title.
   operator, and only from the Planner, Curator and Auditor, for what the loop can't
   settle: a change to the goals or requirements, a decision only the operator can
   make, missing access or resources, or a blocker the loop failed to clear twice.
-  A Worker escalates to the Curator, which passes operator questions on. Before you
+  A Worker escalates to the Curator, which passes operator questions on (or to the
+  Planner, about planning). Before you
   write an escalation to the operator, read `prompts/escalation.md`.
 
 Create an issue with `msm issue create '<json>'`. Fields:

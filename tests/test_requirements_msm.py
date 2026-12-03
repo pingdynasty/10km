@@ -519,6 +519,7 @@ class TestIssuesAndAudits(MsmCase):
         self.assertEqual((u["branch"], u["severity"]), (None, "high"))
         self.fails(3, "issue", "get", "999")
         self.fails(1, "issue", "get", "no-such-issue")  # R409: an id is a number
+        self.fails(1, "issue", "get", "\u00b2")
         self.assertEqual(self.ok("issue", "get", f"issue{i['id']}")["id"], i["id"])  # as text names it
 
     def test_issue_ids_are_numbers_from_last_issue_never_reused(self):  # R84 R85 R409

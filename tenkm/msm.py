@@ -709,7 +709,7 @@ def issue_id(text):
     text = str(text).strip()
     if text.startswith("issue"):
         text = text[len("issue"):]
-    if not text.isdigit():
+    if not (text.isascii() and text.isdigit()):
         raise MSMError(EINVAL, f"an issue id is a number, e.g. 12 or issue12, not {text!r}")
     return int(text)
 
@@ -728,8 +728,8 @@ def older_version_message(version):
     text = (f"the database is version {version}, from an older 10km; this 10km needs "
             f"version {SCHEMA_VERSION}.")
     if version == MIGRATES:
-        return (text + " Run this 10km's `10km init` to migrate it (stop the loop and "
-                "finish every session first), or use the 10km it was created with.")
+        return (text + " Run this 10km's `10km init` to migrate it (`10km pause` and let "
+                "running agents finish first), or use the 10km it was created with.")
     return text + " Use the 10km it was created with."
 
 

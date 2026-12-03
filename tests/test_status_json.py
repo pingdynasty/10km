@@ -319,6 +319,8 @@ class TestCollect(LoopCase):
         self.assertIn("\nAnswered, for the operator to resolve: 7\n", text)
         self.assertIn("\n  and 3 more: 3 low\n", text)
         self.assertIn("\n  issue20 [blocking escalation] Answer 0  answered ", text)
+        data["escalations"][0]["type"] = "decision"
+        self.assertIn("\n  issue10 [blocking decision] Op 0  raised ", status.text(data, CET))
 
     def test_reading_never_masks_the_error_that_ended_it(self):  # R394
         self.build()
