@@ -121,7 +121,7 @@ class TestDoctor(OperatorCase):
         project = self.loop.repo("project")
         gen = self.loop.git(project, "rev-parse", "--absolute-git-dir")
         subprocess.run(["rm", "-rf", os.path.join(gen, "tenkm-hooks")], check=True)
-        self.loop.git(project, "config", "tenkm.defaultBranch", "gone")
+        self.loop.git(project, "config", "tenkm.curatedBranch", "gone")
         p = self.tenkm("doctor")
         self.assertExit(p, 1)
         checks = self.lines(p)
@@ -130,16 +130,31 @@ class TestDoctor(OperatorCase):
         self.assertEqual(checks["repo project main branch"], (False, "gone: no such branch"))
 
     @testenv.slow
-    def test_the_old_branch_key_is_read_and_named(self):
+    def test_an_old_branch_key_fails_until_init_renames_it(self):  # R405
         project = self.loop.repo("project")
-        branch = self.loop.git(project, "config", "tenkm.defaultBranch")
-        self.loop.git(project, "config", "--unset", "tenkm.defaultBranch")
-        self.loop.git(project, "config", "tenkm.mainBranch", branch)
-        ok, detail = self.lines(self.tenkm("doctor"))["repo project main branch"]
-        self.assertTrue(ok, detail)
-        self.assertIn("tenkm.mainBranch, the old name", detail)
+        branch = self.loop.git(project, "config", "tenkm.curatedBranch")
+        self.loop.git(project, "config", "--unset", "tenkm.curatedBranch")
+        self.loop.git(project, "config", "tenkm.defaultBranch", branch)
+        p = self.tenkm("doctor")
+        self.assertExit(p, 1)
+        ok, detail = self.lines(p)["repo project main branch"]
+        self.assertFalse(ok)
+        self.assertIn("tenkm.defaultBranch", detail)
+        self.assertIn("run 10km init", detail)
         self.loop.ok("10km", "init")                       # carries the old value over
-        self.assertEqual(self.loop.git(project, "config", "tenkm.defaultBranch"), branch)
+        self.assertEqual(self.loop.git(project, "config", "tenkm.curatedBranch"), branch)
+        self.assertEqual(self.lines(self.tenkm("doctor"))["repo project main branch"],
+                         (True, branch))
+
+    def test_a_missing_branch_setting_fails_naming_the_repo_and_the_fix(self):  # R19
+        project = self.loop.repo("project")
+        self.loop.git(project, "config", "--unset", "tenkm.curatedBranch")
+        p = self.tenkm("doctor")
+        self.assertExit(p, 1)
+        ok, detail = self.lines(p)["repo project main branch"]
+        self.assertFalse(ok)
+        self.assertIn("repo project", detail)
+        self.assertIn(f"git -C {project} config tenkm.curatedBranch <branch>", detail)
 
     def test_own_hooks_path_is_left_alone(self):
         self.loop.git(self.loop.repo("project"), "config", "core.hooksPath", "my-hooks")

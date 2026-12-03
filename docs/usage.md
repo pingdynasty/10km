@@ -40,7 +40,7 @@ config. It commits to main and leaves the loop stopped; when the agent exits,
 `10km kickoff -- "<instructions>"` does it in one shot, and leaves starting to you. See
 [prompts/kickoff.md](../prompts/kickoff.md).
 
-To add a repo later, clone it into `central/`, set its `tenkm.defaultBranch` and
+To add a repo later, clone it into `central/`, set its `tenkm.curatedBranch` and
 author with `git config`, and run `10km init`.
 
 ## Settings
@@ -427,8 +427,9 @@ doesn't read them there; they only reach agents), when it doesn't set a gate tie
 sourced, fails. It looks up the gates `loop.env` sets. `doctor --fix` (yours: refused from an agent's session) fixes, then
 checks: it sets a missing `AGENT_PATH` as `10km create` does (the loop's
 `central/loop/bin`, then the `PATH` you run it with), removes from `config.json` what
-`set` doesn't accept, and records missing branch settings and hooks, as `10km init`
-does. It creates a missing database only for a loop that has never been initialised
+`set` doesn't accept, and records missing branch settings (`tenkm.curatedBranch`, renaming
+the old `tenkm.defaultBranch` or `tenkm.mainBranch`; a repo without it, or with an old
+name, fails the check) and hooks, as `10km init` does. It creates a missing database only for a loop that has never been initialised
 or run; for one that has, it says so (`check MSM_DB`) and leaves it to you, since a
 new, empty database would split the loop's state. `10km init` (which `10km create`
 runs) records the database's path in `.10km/database`, so a loop created with its

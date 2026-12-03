@@ -50,7 +50,9 @@ def trailer_commits(cfg):
         path = cfg.repo_path(repo)
         if not os.path.isdir(path):
             continue
-        branch = gitutil.main_branch(cfg, repo)
+        branch = gitutil.configured_branch(path)
+        if not branch:  # not set: doctor fails; nothing to read
+            continue
         rc, out, _ = gitutil.run(path, "log", branch, "--format=%x00%H%x1f%ct%x1f%s%n"
                                  f"%(trailers:key={TRAILER},valueonly)")
         if rc != 0:

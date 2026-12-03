@@ -35,7 +35,7 @@ deliverables and BACKLOG.md.
    branch on your session branch, use it as the task's `branch`, and resolve the
    item.
 7. Before creating the cycle, rebase your session branch in each repo on that
-   repo's main branch in central (`git config tenkm.defaultBranch || git config tenkm.mainBranch`): main may have
+   repo's main branch in central (`git config --get tenkm.curatedBranch`): main may have
    moved while you planned, and Workers rebasing on a stale base replay its commits.
 8. Create the cycle, with `"tasks": []` if there is nothing to do:
    `msm cycle create '{"planner_session": "<session>", "headline": "...", "tasks": [{"shortname": "...", "instructions": "...", "branch": "..."}]}'`

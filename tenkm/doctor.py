@@ -139,15 +139,15 @@ def check_repo(cfg, repo):
 
 def check_main_branch(cfg, repo, name):
     path = cfg.repo_path(repo)
+    old = gitutil.old_branch_keys(path)
+    if old:
+        return False, name, (f"{', '.join(old)} set: the old name of "
+                             f"{gitutil.BRANCH_KEY}; run 10km init")
     branch = gitutil.configured_branch(path)
     if not branch:
-        return False, name, "tenkm.defaultBranch not set; run 10km init"
+        return False, name, gitutil.branch_not_set(repo, path)
     if not gitutil.branch_exists(cfg, repo, branch):
         return False, name, f"{branch}: no such branch"
-    if not gitutil.ok(path, "config", "--get", "tenkm.defaultBranch"):   # read, but say so
-        return True, name, (f"{branch} (as tenkm.mainBranch, the old name; to rename it: "
-                            f"git -C {path} config tenkm.defaultBranch {branch} && "
-                            f"git -C {path} config --unset tenkm.mainBranch)")
     return True, name, branch
 
 

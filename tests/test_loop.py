@@ -690,9 +690,19 @@ class TestSessions(LoopCase):
                 row = m.one("SELECT closed FROM sessions WHERE name = ?", s["name"])
             self.assertEqual(row["closed"], 1, handle)
 
+    def test_a_repo_without_its_branch_setting_fails_the_launch(self):  # R19
+        subprocess.run(["git", "-C", self.cfg.repo_path("project"), "config", "--unset",
+                        "tenkm.curatedBranch"], check=True)
+        with self.assertRaises(sessions.SessionError) as e:
+            sessions.create(self.cfg, "operator", "mars")
+        self.assertEqual(e.exception.code, sessions.EGIT)
+        self.assertIn("repo project: tenkm.curatedBranch is not set", e.exception.message)
+        with self.m() as m:
+            self.assertEqual(m.list("session"), [])
+
     def test_git_failure_rolls_back(self):
         subprocess.run(["git", "-C", self.cfg.repo_path("project"), "config",
-                        "tenkm.defaultBranch", "no-such-branch"], check=True)
+                        "tenkm.curatedBranch", "no-such-branch"], check=True)
         with self.assertRaises(sessions.SessionError) as e:
             sessions.create(self.cfg, "operator", "mars")
         self.assertEqual(e.exception.code, sessions.EGIT)
@@ -705,6 +715,8 @@ class TestSessions(LoopCase):
         setup = {}
         sessions.create(self.cfg, "operator", "mars", setup=setup)
         testenv.project_repo(self.cfg.repo_path("extra"))
+        subprocess.run(["git", "-C", self.cfg.repo_path("extra"), "config",
+                        "tenkm.curatedBranch", "main"], check=True)  # as usage.md says
         s = sessions.create(self.cfg, "operator", "venus", setup=setup)
         self.assertTrue(os.path.isdir(os.path.join(s["working_directory"], "extra")))
 

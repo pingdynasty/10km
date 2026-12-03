@@ -85,6 +85,7 @@ def _init_repo(repo):
     # Local settings that what mtv reads depends on, so a reader's global config can't change it.
     _git(repo, 'config', 'core.abbrev', '7')
     _git(repo, 'config', 'status.showUntrackedFiles', 'normal')
+    _git(repo, 'config', 'tenkm.curatedBranch', 'main')  # as 10km init records it
 
 
 def _make_central(root):

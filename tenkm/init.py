@@ -1,8 +1,9 @@
 """tenkm.init: prepare a loop directory.
 
     10km init      create the database if there is none, and register the
-                   central repos: record each one's branch (tenkm.defaultBranch)
-                   and install the loop's git hooks, where not already set.
+                   central repos: record each one's branch (tenkm.curatedBranch,
+                   renaming an old tenkm.defaultBranch or tenkm.mainBranch) and
+                   install the loop's git hooks, where not already set.
 
 Hooks: init generates tenkm-hooks/ in each repo's git common dir. Each hook
 there runs the loop's hook of that name (hooks/), then the one git would run
@@ -159,19 +160,29 @@ def run(cfg):
 
 
 def register(cfg):
-    """Record each central repo's branch (tenkm.defaultBranch) and install the loop's
+    """Record each central repo's branch (tenkm.curatedBranch) and install the loop's
     hooks, where not already set; the database isn't opened. {repo: main branch}."""
     hooks = os.path.join(cfg.repo_path("loop"), "hooks")
     report = {}
     for repo in cfg.repos():
         path = cfg.repo_path(repo)
-        if not gitutil.ok(path, "config", "--get", "tenkm.defaultBranch"):
-            # the old name's value carries over, else the checked-out branch
-            gitutil.git(path, "config", "tenkm.defaultBranch", gitutil.configured_branch(path)
-                        or gitutil.git(path, "symbolic-ref", "--short", "HEAD"))
+        record_branch(path)
         install_hooks(path, hooks)
         report[repo] = gitutil.main_branch(cfg, repo)
     return report
+
+
+def record_branch(path):
+    """Set a repo's tenkm.curatedBranch, if unset, to its old name's value
+    (tenkm.defaultBranch, else tenkm.mainBranch), else the checked-out branch; then
+    unset the old names. Idempotent."""
+    old = gitutil.old_branch_keys(path)
+    if not gitutil.configured_branch(path):
+        branch = next((old[k] for k in gitutil.OLD_BRANCH_KEYS if old.get(k)), None)
+        gitutil.git(path, "config", gitutil.BRANCH_KEY,
+                    branch or gitutil.git(path, "symbolic-ref", "--short", "HEAD"))
+    for key in old:
+        gitutil.git(path, "config", "--unset-all", key)
 
 
 def _executables(d):

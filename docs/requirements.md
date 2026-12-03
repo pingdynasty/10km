@@ -35,7 +35,8 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R16** The operator may provide one or more pre-existing project repos for the loop to work on.
 **R17** If not, a new project repo is created during kickoff.
 **R18** Each session has a directory with git worktrees and a scratch directory, `scratch`, made with the session, for its scratch files.
-**R19** In this document, main means each repo's configured branch.
+**R19** In this document, main means each repo's configured branch, its `tenkm.curatedBranch` git setting. Every repo must have it: no session is created while a repo lacks it (no other branch stands in), and `10km doctor` fails, naming the repo and how to set it.
+**R405** `10km init` sets a repo's `tenkm.curatedBranch` where it is unset, to the value of its old name `tenkm.defaultBranch`, else of `tenkm.mainBranch`, else to the branch checked out in the central worktree, and unsets those old names; rerun, it changes nothing. While a repo has an old name set, `10km doctor` fails, saying to run `10km init`.
 **R20** Under normal operation, all worktrees and branches are merged into main and removed by the Curator.
 **R21** If sessions expire, the Curator will attempt to fix them up but stale branches may remain.
 **R22** There are central worktrees that the Curator keeps up to date.
@@ -511,7 +512,7 @@ If the selection includes a Planner session:
 **R289** It creates no session and runs directly in the central working directory.
 **R290** It calls `msm init` if there is not already a database.
 **R291** It determines the goals, the plan, the deliverables and the configuration, and commits them to loop main.
-**R292** It determines the project repos and their configuration: branch, author, hooks, remotes etc.
+**R292** It determines the project repos and their configuration: branch (`tenkm.curatedBranch`), author, hooks, remotes etc.
 **R293** It clones or creates the central project worktrees and configures them with `git config`.
 **R294** It ensures that loop prompts meet the project needs.
 **R295** It should leave the central worktrees clean.

@@ -137,8 +137,9 @@ def _repos(cfg):
         path = cfg.repo_path(repo)
         if not os.path.isdir(path):
             continue
-        branch = gitutil.main_branch(cfg, repo)
-        rc, out, _ = gitutil.run(path, "log", "-1", "--format=%h%x00%cI%x00%s", branch, "--")
+        branch = gitutil.configured_branch(path) or ""  # "": not set (doctor fails)
+        rc, out, _ = gitutil.run(path, "log", "-1", "--format=%h%x00%cI%x00%s", branch, "--") \
+            if branch else (1, "", "")
         parts = out.split("\x00", 2) if rc == 0 else []
         if len(parts) == 3:
             rows.append({"name": repo, "branch": branch, "commit": parts[0],
@@ -315,7 +316,8 @@ def text(data, tz=None):
     for r in data["repos"]:
         rows.append((r["name"], r["branch"], r["commit"], timefmt.ago(r["committed_at"], now),
                      r["subject"]) if r["commit"] else
-                    (r["name"], r["branch"], "-", "-", "(no commits)"))
+                    (r["name"], r["branch"] or "-", "-", "-",
+                     "(no commits)" if r["branch"] else "(tenkm.curatedBranch not set)"))
     lines += table(rows, indent="")
     lines.append(f"\n{version.text(data['version'])}")
     return _printable("\n".join(lines))

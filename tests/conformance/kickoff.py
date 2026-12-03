@@ -15,7 +15,7 @@ MAP = {
     "R290": f"{T}.test_kickoff_creates_the_database_and_runs_in_central_without_a_session",
     "R291": [(K, "Write `GOALS.md` (what the loop is for, with numbered deliverables"),
              (K, "Commit straight to each repo's main branch.")],
-    "R292": (K, "`tenkm.defaultBranch`: the branch the loop merges into"),
+    "R292": (K, "`tenkm.curatedBranch`: the branch the loop merges into"),
     "R293": (K, "then clone, copy or create each one in `central/<name>`. For each repo, "
                 "set with `git config` in that repo"),
     "R294": (K, "Adapt `prompts/*.md` to the project"),

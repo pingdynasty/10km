@@ -1,0 +1,85 @@
+"""tenkm.curatedBranch: required, read under that name only (R19); 10km init renames
+its old names, tenkm.defaultBranch and tenkm.mainBranch (R405)."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
+from tenkm import gitutil, init  # noqa: E402
+
+
+class Cfg:
+    """The one thing gitutil.main_branch asks of a loop's config."""
+    def __init__(self, path):
+        self.path = path
+
+    def repo_path(self, repo):
+        return self.path
+
+
+class TestCuratedBranch(unittest.TestCase):
+    def setUp(self):
+        self.repo = tempfile.mkdtemp(prefix="10km-branch-")
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        testenv.project_repo(self.repo, branch="trunk")
+
+    def config(self, *args):
+        p = subprocess.run(["git", "-C", self.repo, "config", *args], capture_output=True,
+                           text=True)
+        return p.stdout.strip() if p.returncode == 0 else None
+
+    def test_only_the_new_name_is_read(self):  # R19
+        self.assertIsNone(gitutil.configured_branch(self.repo))
+        self.config("tenkm.defaultBranch", "main")
+        self.config("tenkm.mainBranch", "main")
+        self.assertIsNone(gitutil.configured_branch(self.repo))
+        self.config("tenkm.curatedBranch", "trunk")
+        self.assertEqual(gitutil.configured_branch(self.repo), "trunk")
+        self.assertEqual(gitutil.main_branch(Cfg(self.repo), "project"), "trunk")
+
+    def test_a_repo_without_it_is_an_error_not_a_guess(self):  # R19
+        with self.assertRaises(gitutil.BranchNotSet) as e:
+            gitutil.main_branch(Cfg(self.repo), "project")  # trunk is checked out: not used
+        self.assertIn("repo project", str(e.exception))
+        self.assertIn(f"git -C {self.repo} config tenkm.curatedBranch <branch>", str(e.exception))
+        self.assertIsInstance(e.exception, gitutil.GitError)
+
+    def test_not_a_repo(self):
+        self.assertIsNone(gitutil.configured_branch(os.path.join(self.repo, "missing")))
+        self.assertEqual(gitutil.old_branch_keys(os.path.join(self.repo, "missing")), {})
+
+    def migrated(self):
+        init.record_branch(self.repo)
+        return (self.config("tenkm.curatedBranch"), self.config("tenkm.defaultBranch"),
+                self.config("tenkm.mainBranch"))
+
+    def test_init_renames_default_branch(self):  # R405
+        self.config("tenkm.defaultBranch", "main")
+        self.assertEqual(self.migrated(), ("main", None, None))
+        self.assertEqual(self.migrated(), ("main", None, None))  # rerun: no change
+
+    def test_init_renames_main_branch(self):  # R405
+        self.config("tenkm.mainBranch", "release")
+        self.assertEqual(self.migrated(), ("release", None, None))
+
+    def test_init_prefers_default_branch_and_unsets_both(self):  # R405
+        self.config("tenkm.mainBranch", "release")
+        self.config("tenkm.defaultBranch", "main")
+        self.assertEqual(self.migrated(), ("main", None, None))
+
+    def test_init_keeps_a_set_curated_branch_and_drops_old_names(self):  # R405
+        self.config("tenkm.curatedBranch", "trunk")
+        self.config("tenkm.defaultBranch", "main")
+        self.config("--add", "tenkm.defaultBranch", "other")  # a garbled second value
+        self.assertEqual(self.migrated(), ("trunk", None, None))
+
+    def test_init_sets_the_checked_out_branch_where_nothing_is_set(self):  # R405
+        self.assertEqual(self.migrated(), ("trunk", None, None))
+
+
+if __name__ == "__main__":
+    unittest.main()

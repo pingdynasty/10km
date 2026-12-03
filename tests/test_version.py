@@ -67,7 +67,7 @@ class TestRevision(GitCase):
         self.git("branch", "-M", "main")
         first = self.git("rev-parse", "--short=7", "HEAD")
         self.git("switch", "-q", "-c", "myloop")
-        self.git("config", "tenkm.defaultBranch", "myloop")  # the loop's configured branch
+        self.git("config", "tenkm.curatedBranch", "myloop")  # the loop's configured branch
         self.commit("loop.env", "loop.env")
         self.assertEqual(self.info()["commit"], first)
         self.git("switch", "-q", "main")

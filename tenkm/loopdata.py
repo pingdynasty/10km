@@ -647,12 +647,12 @@ class LoopData:
 
     @staticmethod
     def _worktree(cfg, repo, path, max_commits, max_files):
-        from .gitutil import main_branch
-        main = main_branch(cfg, repo)
+        from .gitutil import configured_branch
+        main = configured_branch(cfg.repo_path(repo)) or ''  # '': not set (doctor fails)
         branch = (_gitout(path, 'rev-parse', '--abbrev-ref', 'HEAD') or '').strip() or None
         head = (_gitout(path, 'rev-parse', '--verify', '-q', 'HEAD') or '').strip() or None
-        main_commit = (_gitout(path, 'rev-parse', '--verify', '-q', f'refs/heads/{main}^{{commit}}')
-                       or '').strip() or None
+        main_commit = (main and _gitout(path, 'rev-parse', '--verify', '-q',
+                                        f'refs/heads/{main}^{{commit}}') or '').strip() or None
         commits, ahead, behind, diffstat = [], None, None, None
         if head and main_commit:
             counts = (_gitout(path, 'rev-list', '--left-right', '--count', f'{main_commit}...{head}')

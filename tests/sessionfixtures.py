@@ -7,8 +7,8 @@ golden files were made from.
 make_loop(root) builds a loop root with .10km/loop.db and usage.jsonl, and central/
 with two repos, made as 10km makes them (deterministic, as mtvfixtures' repos):
 
-  central/loop   main branch `main` (no tenkm.defaultBranch: the checked-out branch)
-  central/proj   main branch `trunk` (tenkm.mainBranch, the old name, still read), checked out
+  central/loop   main branch `main` (tenkm.curatedBranch, as 10km init records it)
+  central/proj   main branch `trunk` (tenkm.curatedBranch), checked out
 
 and these sessions:
 
@@ -103,7 +103,7 @@ def make_loop(root):
     proj = os.path.join(central, 'proj')
     _init_repo(proj)
     _git(proj, 'symbolic-ref', 'HEAD', 'refs/heads/trunk')
-    _git(proj, 'config', 'tenkm.mainBranch', 'trunk')
+    _git(proj, 'config', 'tenkm.curatedBranch', 'trunk')
     _commit(proj, {'README.md': '# proj\n'}, 'Initial commit', '2026-11-20T09:00:00+00:00')
     _commit(proj, {'a.py': 'A = 1\n'}, f'Add a\n\nLoop-Session: {REMOVED}', '2026-11-21T09:00:00+00:00')
     _commit(proj, {'b.py': 'B = 1\n'}, f'Add b\n\nLoop-Session: {REMOVED}\nLoop-Session: {TRAILERS}',

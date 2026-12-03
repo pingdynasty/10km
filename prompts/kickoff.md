@@ -16,7 +16,7 @@ the loop repo (`central/loop`). Commit straight to each repo's main branch.
    repo; the directory name is the repo name. Agree which repos the loop works on,
    then clone, copy or create each one in `central/<name>`. For each repo, set with
    `git config` in that repo:
-   - `tenkm.defaultBranch`: the branch the loop merges into (`main`, `master`, ...),
+   - `tenkm.curatedBranch`: the branch the loop merges into (`main`, `master`, ...),
      checked out in the central worktree;
    - `user.name` and `user.email`: the identity for the loop's commits;
    - remotes, if the loop pushes or the operator pulls.

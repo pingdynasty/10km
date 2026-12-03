@@ -5,6 +5,22 @@ The notable changes in each release of 10km. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). How to make a release:
 [docs/contributing.md](docs/contributing.md#releases).
 
+## [Unreleased] (0.3.0)
+
+### Changed
+
+- The git setting naming the branch a repo's work merges into is now
+  `tenkm.curatedBranch` (was `tenkm.defaultBranch`, and before that
+  `tenkm.mainBranch`); 10km reads only the new name. It is required: a repo
+  without it is no longer taken to mean its checked-out branch or `main`, so
+  sessions aren't created (a launch fails, saying how to set it) and `10km doctor`
+  fails, naming the repo and the fix. Prompts read it with
+  `git config --get tenkm.curatedBranch`. The MCP and JSON field `main_branch`
+  is unchanged.
+- To upgrade a loop, run `10km init` (or `10km doctor --fix`): it renames
+  `tenkm.defaultBranch`, else `tenkm.mainBranch`, to `tenkm.curatedBranch` and
+  unsets the old names. Until then `10km doctor` fails on an old name.
+
 ## [0.2.3] - 2026-12-02
 
 ### Fixed
