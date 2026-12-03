@@ -204,8 +204,7 @@ Task    { id : uuid,  # R98
 		  done_at: time,
 		  curated_at: time }
 
-Issue   { id: uuid,  # R99
-          number: integer,  # R409
+Issue   { id: number,  # R99, R409
           type: string,  # R174
           title: string,
           description: string,
@@ -292,7 +291,7 @@ The script returns exit status:
 **R357** `msm session list` includes closed sessions, without their `agent_log`; its filter selects open ones with `{"closed": false}`. The Dispatcher, the Curator's scripts and the status report act on open sessions only.
 **R358** `10km metrics` reads past sessions from closed sessions; the usage log adds per-run figures.
 **R368** A kiro-cli run's usage line gives its turns as `num_turns`: its `session_info_update` events of kind `turn_end`, or, in a log with none, those of kind `turn_completion`. Its `duration_ms` and `credits` count each turn once (kiro-cli 3 reports a turn both in `turn_completion` and in `metadata`; `turn_completion` is used); its `credits` are kiro's last session total (`session_usage`) when the log has one. Like every usage figure they come from the last 1 MiB of the log, so a longer run's turns and time may be undercounted.
-**R359** A database created by an older 10km (an older `user_version`) is refused by every command, with a message giving its version and saying to use the 10km it was created with, except a version 3 database, which `10km init` migrates to version 4.
+**R359** A database created by an older 10km (an older `user_version`) is refused by every command, with a message giving its version and saying to use the 10km it was created with, except a version 3 database, which `10km init` migrates to version 4: its issues get ids from 1 in the order they were created and keep their titles, and with them the `ESC<n>` labels agents gave escalations; notification keys naming an issue are renamed to its new id.
 **R360** An operator session's `kind` says how its agent is launched: `one_shot` (`10km session start --detach`) or `interactive` (`--terminal`); null for one started in a shell or without an agent, and for other roles. It is given to `session create` and never changes.
 
 ## Dispatcher
@@ -358,7 +357,7 @@ Notes:
 
 ## Issues
 **R174** An issue's `type` is a label, never empty; msm treats every type alike. By convention, kept in the prompts, the loop uses two: `escalation`, a request for help or a decision (R9), and `backlog`, work for later.
-**R409** msm gives each issue the loop's next number, from 1, never reused; every `msm issue` command that takes an id also takes the number.
+**R409** An issue's id is the loop's next number, from 1, never reused.
 **R411** Only escalations are assigned to the operator, so an issue assigned to the operator is an operator escalation. msm doesn't check this (R174); msm, the Dispatcher and the status report recognise operator escalations by their assignee.
 **R412** The common prompt tells every role how and when to create backlog items and escalations; each role's prompt says how it handles the issues assigned to it.
 **R175** Issues from unmerged work (expired, incomplete, or rejected) should reference its branch.
@@ -391,9 +390,9 @@ Notes:
 **R191** It plans the cycle tasks.
 **R192** It may plan tasks from backlog items:
 - **R193** if the item has a branch, rebase it on the Planner branch and use as the task branch
-- **R194** name the item's number in the task's instructions, which links the task to the item, and leave the item open until its title's work is done (R406)
+- **R194** name the item's id in the task's instructions, which links the task to the item, and leave the item open until its title's work is done (R406)
 **R195** It creates a new cycle with headline and tasks, or empty if there is no work to do, unless R404 applies.
-**R404** If no work can proceed, because the remaining work waits on open operator escalations or the project is done, it creates no cycle and changes no files: it creates one blocking operator escalation whose title starts with its reason, `blocked` or `done`, and lists what the loop waits for, by issue number, notifies the operator, stops the loop with that reason, and sets its session to done. It decides this before acting on answered issues, and leaves them unresolved for the next Planner. Work that can proceed is planned even while other work waits on the operator; an empty cycle is planned only if no work can proceed and nothing waits on the operator.
+**R404** If no work can proceed, because the remaining work waits on open operator escalations or the project is done, it creates no cycle and changes no files: it creates one blocking operator escalation whose title starts with its reason, `blocked` or `done`, and lists what the loop waits for, by issue id, notifies the operator, stops the loop with that reason, and sets its session to done. It decides this before acting on answered issues, and leaves them unresolved for the next Planner. Work that can proceed is planned even while other work waits on the operator; an empty cycle is planned only if no work can proceed and nothing waits on the operator.
 **R196** It sets its session to done (sets phase = execute, or curate if there are no tasks; the phase stays plan if it created no cycle).
 
 ## Worker
