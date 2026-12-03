@@ -26,12 +26,13 @@ class MsmTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_msm(self, *args):
+        args = [str(a) for a in args]  # issue ids are numbers (R409)
         p = subprocess.run([MSM, *args], env=self.env, capture_output=True, text=True)
         return p.returncode, (json.loads(p.stdout) if p.stdout else None)
 
     def ok(self, *args):
         rc, out = self.run_msm(*args)
-        self.assertEqual(rc, 0, f"msm {' '.join(args)} failed with {rc}")
+        self.assertEqual(rc, 0, f"msm {' '.join(map(str, args))} failed with {rc}")
         return out
 
     def close(self, name):
@@ -41,7 +42,7 @@ class MsmTest(unittest.TestCase):
 
     def fails(self, code, *args):
         rc, _ = self.run_msm(*args)
-        self.assertEqual(rc, code, f"msm {' '.join(args)}")
+        self.assertEqual(rc, code, f"msm {' '.join(map(str, args))}")
 
     def phase(self):
         return self.ok("loop", "get")["phase"]
@@ -267,8 +268,10 @@ class MsmTest(unittest.TestCase):
              "assignee_role": "operator", "branch": "b"}))
         self.assertEqual(i["status"], "open")
         self.fails(2, "issue", "remove", i["id"])
-        self.fails(1, "issue", "create", '{"type": "bug", "title": "t"}')
+        self.fails(1, "issue", "create", '{"type": "", "title": "t"}')
+        self.fails(1, "issue", "create", '{"title": "t"}')
         self.assertEqual(len(self.ok("issue", "list", '{"status": "open"}')), 1)
+        self.assertEqual(self.ok("issue", "create", '{"type": "bug", "title": "t"}')["id"], 2)
         r = self.ok("issue", "update", i["id"], '{"status": "resolved", "resolution": "ok"}')
         self.assertIsNotNone(r["resolved_at"])
         self.ok("issue", "remove", i["id"])

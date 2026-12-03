@@ -412,7 +412,7 @@ class TestBudgetCheck(ConfigCase):
         self.dispatch()
         [issue] = self.escalations("Budget nearly reached")
         self.assertRegex(issue["title"],
-                         r"^ESC1: Budget nearly reached: 108 of 120 credits spent \(90%\)$")
+                         r"^Budget nearly reached: 108 of 120 credits spent \(90%\)$")
         self.assertEqual((issue["severity"], issue["assigner_session"]), ("high", None))
         self.assertEqual(self.loop_state(), (0, None))  # runs on
         self.assertEqual(self.sent(), [])  # no notification
@@ -433,7 +433,7 @@ class TestBudgetCheck(ConfigCase):
         self.dispatch()
         self.assertEqual(self.loop_state(), (1, "budget reached: 123.4 of 120 credits spent"))
         [issue] = self.escalations("Budget reached")
-        self.assertEqual(issue["title"], "ESC1: Budget reached: 123.4 of 120 credits spent")
+        self.assertEqual(issue["title"], "Budget reached: 123.4 of 120 credits spent")
         self.assertEqual((issue["severity"], issue["status"]), ("blocking", "open"))
         self.assertIn("10km config set budget.total", issue["description"])
         self.assertEqual(self.sent(), ["critical|Budget reached: 123.4 of 120 credits spent"])
@@ -496,8 +496,8 @@ class TestBudgetCheck(ConfigCase):
     def test_only_the_dispatchers_escalations_count(self):  # R375 R376
         self.loop.ok("10km", "config", "set", "budget.total", "120")
         auditor = self.loop.session("auditor")["name"]
-        for title in ("ESC1: Budget reached: 1 of 120 credits spent",
-                      "ESC2: Budget nearly reached: 108 of 120 credits spent (90%)"):
+        for title in ("Budget reached: 1 of 120 credits spent",
+                      "Budget nearly reached: 108 of 120 credits spent (90%)"):
             self.loop.msm("issue", "create", json.dumps(
                 {"type": "escalation", "title": title, "assignee_role": "operator",
                  "severity": "high"}), session=auditor)
@@ -514,6 +514,23 @@ class TestBudgetCheck(ConfigCase):
         self.assertEqual(self.loop_state(), (1, "budget reached: 130 of 120 credits spent"))
         self.assertEqual(len(self.sent()), 1)
 
+    def test_the_budgets_issues_by_assignee_and_title_whatever_the_type(self):  # R375 R376 R411
+        self.loop.ok("10km", "config", "set", "budget.total", "120")
+        # Without an assigner_session and assigned to the operator, any type is the
+        # budget's; the same titles assigned to the Planner are not.
+        for kind, assignee, title in (
+                ("budget", "operator", "Budget nearly reached: 1 of 120 credits spent (1%)"),
+                ("budget", "operator", "Budget reached: 1 of 120 credits spent"),
+                ("escalation", "planner", "Budget reached: 2 of 120 credits spent")):
+            self.loop.msm("issue", "create", json.dumps(
+                {"type": kind, "title": title, "assignee_role": assignee, "severity": "blocking"}))
+        self.spend(credits=130)
+        self.dispatch()
+        titles = [i["title"] for i in self.loop.msm("issue", "list")]
+        self.assertEqual(len(titles), 3)  # nothing new: the open budget issue is the budget's
+        self.assertEqual(self.loop_state(), (1, "budget reached: 130 of 120 credits spent"))
+        self.assertEqual(self.sent(), ["critical|Budget reached: 130 of 120 credits spent"])
+
     def test_a_budget_still_reached_stops_the_loop_again(self):  # R377
         self.loop.ok("10km", "config", "set", "budget.total", "120")
         self.spend(credits=130)
@@ -526,7 +543,8 @@ class TestBudgetCheck(ConfigCase):
         self.assertEqual(self.loop_state(), (1, "budget reached: 130 of 120 credits spent"))
         [second] = self.escalations("Budget reached", "open")
         self.assertNotEqual(second["id"], first["id"])
-        self.assertTrue(second["title"].startswith("ESC2: "))
+        self.assertEqual(second["id"], first["id"] + 1)
+        self.assertEqual(second["title"], "Budget reached: 130 of 120 credits spent")  # R409: no number
         self.assertEqual(len(self.sent()), 2)  # once for each escalation
         self.assertEqual(self.loop.active(), [])
 

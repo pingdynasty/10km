@@ -5,8 +5,8 @@ W = "tests/test_mcp_write.py"
 ARGV = f"{W}:TestArgv.test_each_tool_runs_its_command"
 
 MAP = {
-    "M58": ARGV,
-    "M59": ARGV,
+    "M58": [ARGV, f"{W}:TestResults.test_empty_arguments_run_nothing"],
+    "M59": [ARGV, f"{W}:TestResults.test_empty_arguments_run_nothing"],
     "M60": f"{W}:TestOperator.test_operator_and_client_appended",
     "M61": [ARGV, f"{W}:TestArgv.test_create_backlog_defaults"],
     "M62": f"{W}:TestResults.test_empty_arguments_run_nothing",

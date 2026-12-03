@@ -171,6 +171,6 @@ def calls(root):
 
 def unknown_ids():
     return (("cycles.get", {"id": 999999}), ("tasks.get", {"id": UNKNOWN}),
-            ("issues.get", {"id": UNKNOWN}), ("audits.get", {"id": 999999}),
+            ("issues.get", {"id": 999999}), ("audits.get", {"id": 999999}),
             ("sessions.get", {"name": UNKNOWN}), ("sessions.worktrees", {"name": UNKNOWN}),
             ("sessions.terminal_read", {"name": UNKNOWN}))

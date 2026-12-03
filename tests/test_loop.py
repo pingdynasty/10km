@@ -816,12 +816,10 @@ class TestDispatch(LoopCase):
                 self.assertEqual((issue["severity"], issue["assignee_role"]), ("high", "operator"))
 
     @testenv.slow
-    def test_unstopped_escalation_takes_the_next_escalation_number(self):  # R158
+    def test_unstopped_escalation_has_no_number_in_its_title(self):  # R158 R409
         self.start_loop()
         with self.m() as m:
-            m.create("issue", {"type": "escalation", "title": "ESC4: an agent's question"})
-            m.create("issue", {"type": "backlog", "title": "ESC9: not an escalation"})
-            m.create("issue", {"type": "escalation", "title": "no number"})
+            m.create("issue", {"type": "escalation", "title": "an agent's question"})
         names = []
         for _ in range(2):
             with self.m() as m:
@@ -832,9 +830,11 @@ class TestDispatch(LoopCase):
                 m.session_update(s["name"], {"handle": "nosuch:x"})
             dispatch.run_pass(self.reload(CURATOR_TIMEOUT="-1", LOOP_AGENT=""))
         with self.m() as m:
-            titles = {i["title"] for i in m.list("issue")}
-        self.assertIn(f"ESC5: Agent may still be running: {names[0]}", titles)
-        self.assertIn(f"ESC6: Agent may still be running: {names[1]}", titles)
+            issues = {i["title"]: i for i in m.list("issue")}
+        for n, name in enumerate(names, 2):
+            issue = issues[f"Agent may still be running: {name}"]
+            self.assertEqual((issue["id"], issue["type"], issue["assignee_role"]),
+                             (n, "escalation", "operator"))
 
     @testenv.slow
     def test_undecodable_prompt_still_launches(self):  # R151
@@ -846,13 +846,6 @@ class TestDispatch(LoopCase):
         self.assertTrue(cur["handle"].startswith("process:"))
         with open(os.path.join(cur["working_directory"], "prompt.txt"), encoding="utf-8") as f:
             self.assertIn("\ufffd", f.read())
-
-    def test_escalation_number_ignores_overlong_digits(self):  # R158
-        self.start_loop()
-        with self.m() as m:
-            m.create("issue", {"type": "escalation", "title": "ESC" + "9" * 5000 + ": x"})
-            m.create("issue", {"type": "escalation", "title": "ESC2: y"})
-            self.assertEqual(dispatch.next_escalation(m), "ESC3")
 
     @testenv.slow
     def test_failed_prompt_write_closes_the_session(self):  # R151 H1

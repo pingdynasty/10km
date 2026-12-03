@@ -64,14 +64,14 @@ class ScriptLoop:
         e = dict(self.env, **rest, **(environ or {}))
         if session:
             e["LOOP_SESSION"] = session
-        return subprocess.run([os.path.join(BIN, script), *args], env=e, capture_output=True,
+        return subprocess.run([os.path.join(BIN, script), *map(str, args)], env=e, capture_output=True,
                               text=True, timeout=timeout)
 
     def ok(self, script, *args, **kw):
         """Run a script that must succeed; return its stdout as JSON if it is JSON."""
         p = self.run(script, *args, **kw)
         if p.returncode != 0:
-            raise AssertionError(f"{script} {' '.join(args)} exited {p.returncode}:\n"
+            raise AssertionError(f"{script} {' '.join(map(str, args))} exited {p.returncode}:\n"
                                  f"{p.stdout}\n{p.stderr}")
         try:
             return json.loads(p.stdout)

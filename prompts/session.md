@@ -10,10 +10,10 @@ worktree of every repo in your session directory, on a branch named after the
 session.
 
 What an operator session is for:
-- **Goals and plan.** Change `GOALS.md`, `PLAN.md`, `BACKLOG.md` or the prompts
-  in the loop worktree.
-- **Escalations.** Answer escalations assigned to the operator (`msm issue list
-  '{"status":"open","assignee_role":"operator"}'`): answer each with the
+- **Goals and plan.** Change `GOALS.md`, `PLAN.md` or the prompts in the loop
+  worktree; add backlog items for the Planner (`prompts/common.md`).
+- **Escalations.** Answer the open issues assigned to the operator, whatever their
+  type (`msm issue list '{"status":"open","assignee_role":"operator"}'`): answer each with the
   operator's decision, `msm issue update <id> '{"status":"answered","resolution":"..."}'`,
   and make any change the decision needs. The raising role resolves it; resolve
   directly those with no `assigner_session`, such as the Dispatcher's.

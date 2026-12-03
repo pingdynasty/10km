@@ -34,17 +34,18 @@ class MsmCase(unittest.TestCase):
         self.ok("init")
 
     def run_msm(self, *args):
+        args = [str(a) for a in args]  # issue ids are numbers (R409)
         p = subprocess.run([MSM, *args], env=self.env, capture_output=True, text=True)
         return p.returncode, (json.loads(p.stdout) if p.stdout else None), p.stderr
 
     def ok(self, *args):
         rc, out, err = self.run_msm(*args)
-        self.assertEqual(rc, 0, f"msm {' '.join(args)} failed with {rc}: {err}")
+        self.assertEqual(rc, 0, f"msm {' '.join(map(str, args))} failed with {rc}: {err}")
         return out
 
     def fails(self, code, *args):
         rc, _, err = self.run_msm(*args)
-        self.assertEqual(rc, code, f"msm {' '.join(args)}: {err}")
+        self.assertEqual(rc, code, f"msm {' '.join(map(str, args))}: {err}")
         return err
 
     def loop(self):
@@ -78,9 +79,9 @@ class MsmCase(unittest.TestCase):
 class TestInit(MsmCase):
     def test_init_sets_counters_phase_curate_and_stopped(self):  # R39 R85
         loop = self.loop()
-        self.assertEqual({k: loop[k] for k in ("current_cycle", "last_audit", "empty_cycles",
-                                               "phase", "stopped")},
-                         {"current_cycle": 0, "last_audit": 0, "empty_cycles": 0,
+        self.assertEqual({k: loop[k] for k in ("current_cycle", "last_audit", "last_issue",
+                                               "empty_cycles", "phase", "stopped")},
+                         {"current_cycle": 0, "last_audit": 0, "last_issue": 0, "empty_cycles": 0,
                           "phase": "curate", "stopped": True})
         self.fails(2, "init")
 
@@ -179,6 +180,18 @@ class TestLoopRecord(MsmCase):
             {"type": "escalation", "title": "decide", "severity": "blocking",
              "assignee_role": "operator"}))["id"]
 
+    def test_resume_is_refused_by_assignee_whatever_the_type(self):  # R313 R411
+        self.ok("loop", "start")
+        self.ok("loop", "stop", "blocked")
+        issue = self.ok("issue", "create", json.dumps(
+            {"type": "decision", "title": "pick", "severity": "blocking", "assignee_role": "operator"}))
+        self.ok("issue", "create", json.dumps(  # an escalation to another role holds nothing
+            {"type": "escalation", "title": "t", "severity": "blocking", "assignee_role": "curator"}))
+        err = self.fails(2, "loop", "resume")
+        self.assertIn(f"issue{issue['id']}", err)
+        self.ok("issue", "update", issue["id"], '{"status": "answered", "resolution": "this"}')
+        self.ok("loop", "resume")
+
     def test_resume_is_refused_while_a_blocking_operator_escalation_is_open(self):  # R171 R313
         self.ok("loop", "start")
         self.ok("loop", "stop", "blocked")
@@ -188,7 +201,7 @@ class TestLoopRecord(MsmCase):
                       {"severity": "blocking", "assignee_role": "planner"}):
             self.ok("issue", "create", json.dumps(dict(other, type="escalation", title="t")))
         err = self.fails(2, "loop", "resume")
-        self.assertIn(issue, err)
+        self.assertIn(f"issue{issue}", err)
         operator = self.ok("session", "create", "operator", "mars")["name"]
         self.env["LOOP_SESSION"] = operator
         self.fails(2, "loop", "resume")
@@ -234,14 +247,13 @@ class TestLoopRecord(MsmCase):
         self.ok("loop", "start")
         self.assertEqual(self.ok("loop", "update", '{"reason": "note"}')["reason"], "note")
         before = self.loop()
+        fields = ("phase", "stopped", "current_cycle", "last_audit", "last_issue")
         for field, value in (("phase", "curate"), ("stopped", True), ("current_cycle", 5),
-                             ("last_audit", 5)):
+                             ("last_audit", 5), ("last_issue", 5)):
             with self.subTest(field=field):
                 self.fails(1, "loop", "update", json.dumps({field: value}))
         after = self.loop()
-        self.assertEqual({k: after[k] for k in ("phase", "stopped", "current_cycle", "last_audit")},
-                         {k: before[k] for k in ("phase", "stopped", "current_cycle",
-                                                 "last_audit")})
+        self.assertEqual({k: after[k] for k in fields}, {k: before[k] for k in fields})
 
     def test_status_changes_set_updated_at_and_ended_at(self):  # R77 R353
         name = self.ok("session", "create", "operator", "mars")["name"]
@@ -505,7 +517,24 @@ class TestIssuesAndAudits(MsmCase):
         self.assertEqual(self.ok("issue", "get", i["id"])["urgent_if"], "never")
         u = self.ok("issue", "update", i["id"], '{"branch": null, "severity": "high"}')
         self.assertEqual((u["branch"], u["severity"]), (None, "high"))
-        self.fails(3, "issue", "get", "no-such-issue")
+        self.fails(3, "issue", "get", "999")
+        self.fails(1, "issue", "get", "no-such-issue")  # R409: an id is a number
+        self.assertEqual(self.ok("issue", "get", f"issue{i['id']}")["id"], i["id"])  # as text names it
+
+    def test_issue_ids_are_numbers_from_last_issue_never_reused(self):  # R84 R85 R409
+        self.assertEqual(self.ok("loop", "get")["last_issue"], 0)
+        made = [self.ok("issue", "create", json.dumps({"type": "backlog", "title": t}))
+                for t in ("a", "b", "c")]
+        self.assertEqual([i["id"] for i in made], [1, 2, 3])
+        self.assertEqual(self.ok("loop", "get")["last_issue"], 3)
+        for i in made[1:]:
+            self.ok("issue", "update", i["id"], '{"status": "resolved"}')
+            self.ok("issue", "remove", i["id"])
+        again = self.ok("issue", "create", '{"type": "backlog", "title": "d"}')
+        self.assertEqual(again["id"], 4)  # 2 and 3, removed, are never reused
+        self.assertEqual(self.ok("loop", "get")["last_issue"], 4)
+        self.fails(1, "loop", "update", '{"last_issue": 0}')  # R61
+        self.assertEqual(self.ok("loop", "get")["last_issue"], 4)
 
     def test_audit_create_get_list_update_remove(self):  # R55 R59 R84
         self.ok("loop", "start")
@@ -529,7 +558,7 @@ class TestResults(MsmCase):
         self.assertEqual((s["role"], s["status"]), ("operator", "active"))
         i = self.ok("issue", "create", '{"type": "backlog", "title": "t"}')  # JSON
         self.assertEqual((i["type"], i["title"], i["status"]), ("backlog", "t", "open"))
-        err = json.loads(self.fails(1, "issue", "create", '{"type": "bug", "title": "t"}'))
+        err = json.loads(self.fails(1, "issue", "create", '{"type": "", "title": "t"}'))
         self.assertEqual(err["code"], 1)
         self.assertTrue(err["message"])
         err = json.loads(self.fails(3, "session", "get", "nope"))

@@ -17,9 +17,8 @@ import re
 from . import msm, notify, usage
 
 NEAR = 0.9  # the share of the budget at which the operator is warned (R376)
-REACHED_TITLE = re.compile(r"^ESC\d+: Budget reached: ")
-NEAR_TITLE = re.compile(r"^ESC\d+: Budget nearly reached: .* of (?P<total>.+) spent "
-                        r"\(\d+%\)$")
+REACHED_TITLE = re.compile(r"^Budget reached: ")
+NEAR_TITLE = re.compile(r"^Budget nearly reached: .* of (?P<total>.+) spent \(\d+%\)$")
 
 
 class BadBudget(ValueError):
@@ -127,12 +126,12 @@ def line(s):
 
 
 def _own(m, title):
-    """The Dispatcher's operator escalations (no assigner_session: an agent's issue
-    can't pass for one, R375) whose title matches, oldest first."""
-    issues = m.list("issue", json.dumps({"type": "escalation", "assignee_role": "operator",
-                                         "assigner_session": None}))
+    """The budget's issues (R375, R376): assigned to the operator, without an
+    assigner_session (the Dispatcher's: an agent's issue can't pass for one), whatever
+    their type (R411), whose title matches; oldest first."""
+    issues = m.list("issue", json.dumps({"assignee_role": "operator", "assigner_session": None}))
     return sorted((i for i in issues if title.match(i.get("title") or "")),
-                  key=lambda i: i["created_at"])
+                  key=lambda i: i["id"])
 
 
 def _how(cfg, s, resume=True):
@@ -190,7 +189,6 @@ def _reached(cfg, s, text, log):
     """R375 R377: stop the loop (on a stopped loop, its first reason stands, R382), and
     raise one blocking escalation unless one is open. Returns the open escalation to
     notify of."""
-    from .dispatch import next_escalation
     reached = f"budget reached: {text}"
     with msm.transaction(cfg.db) as m:
         if not m.loop_get()["stopped"]:
@@ -201,7 +199,7 @@ def _reached(cfg, s, text, log):
             return opened[0]
         issue = m.create("issue", {
             "type": "escalation",
-            "title": f"{next_escalation(m)}: Budget reached: {text}",
+            "title": f"Budget reached: {text}",
             "description": "The loop has reached its budget, so the Dispatcher stopped it, "
                            "or keeps it stopped. "
                            + _how(cfg, s) + " Raise or remove the budget before you resolve "
@@ -214,7 +212,6 @@ def _reached(cfg, s, text, log):
 
 def _near(cfg, s, text, log):
     """R376: one high escalation per budget total, whatever became of it."""
-    from .dispatch import next_escalation
     limit = amount(s["total"], s["unit"])
     with msm.transaction(cfg.db) as m:
         for i in _own(m, NEAR_TITLE):
@@ -222,7 +219,7 @@ def _near(cfg, s, text, log):
                 return
         m.create("issue", {
             "type": "escalation",
-            "title": f"{next_escalation(m)}: Budget nearly reached: {text} ({s['percent']}%)",
+            "title": f"Budget nearly reached: {text} ({s['percent']}%)",
             "description": f"The loop has spent {s['percent']}% of its budget. At the budget "
                            "the Dispatcher stops the loop. " + _how(cfg, s, resume=False),
             "assignee_role": "operator", "severity": "high"})

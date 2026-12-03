@@ -17,7 +17,8 @@ reference.
    the operator's intent, and escalate rather than drop operator text.
 4. Triage: merge the done sessions, Planner first. Of expired sessions, add complete
    work (unless its conflicts aren't worth it); backlog or discard the rest.
-5. Read the plan, goals, open escalations (`msm issue list '{"status":"open"}'`),
+5. Read the plan, goals, the open issues assigned to Curators, whatever their type
+   (`msm issue list '{"status":"open","assignee_role":"curator"}'`),
    the cycle (`msm cycle get`) and audits since it was planned (`msm audit list`),
    and answered issues raised by Curators
    (`msm issue list '{"status":"answered","assigner_role":"curator"}'`).
@@ -33,13 +34,16 @@ reference.
    that names a backlog item goes into that item (a note; its `branch` if kept),
    which stays open, not a new one.
 8. Assess milestones, goals and deliverables; update the plan and backlog; answer
-   or resolve escalations you can; act on the answered issues you read and resolve
-   them. Resolve each backlog item a merged task completed (its instructions name
-   it; say what was built and where); when it completed only part, file the rest
-   as a new item. If the project is done, or `msm loop get` shows
-   `empty_cycles` at `$IDLE_CYCLE_LIMIT`, create a blocking operator escalation
-   whose title starts with its reason, `done` or `idle`. For each open blocking operator
-   escalation, `notify --key "escalation-<id>" "<title>" "<body>"` with its id (a
+   or resolve the issues assigned to you that you can; act on the answered issues
+   you read and resolve them. Resolve each backlog item a merged task names (as
+   `issue<id>`) whose Definition of Done is met, saying what was built and where;
+   file any work left over as new items; an item not yet done stays open. If the
+   project is done, or `msm loop get` shows `empty_cycles` at `$IDLE_CYCLE_LIMIT`,
+   create a blocking operator escalation whose title starts with its reason, `done`
+   or `idle`. Operator escalations are the open issues assigned to the operator,
+   whatever their type. For each blocking one
+   (`msm issue list '{"status":"open","severity":"blocking","assignee_role":"operator"}'`),
+   `notify --key "escalation-<id>" "<title>" "<body>"` with its id (a
    notification already sent for it is skipped). Commit.
 9. Publish: write the report, shortnames spelled out on first use, then
    `curate-publish --report-file <file> --accepted <worker>... --rejected <worker>...`.

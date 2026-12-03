@@ -24,6 +24,7 @@ from .mcptools import ToolError
 from .mcpwrite import run_script
 from .usage import kiro_figures
 
+LOOP_COLS = 'id, current_cycle, last_audit, empty_cycles, phase, stopped, reason, updated_at'  # 0.1's (M41)
 ISSUE_SHORT = ('id, type, title, assigner_session, assigner_role, assignee_role, severity, status, '
                'created_at, answered_at, resolved_at')
 TASK_SHORT = 'id, seq, cycle, shortname, branch, session, status, created_at, started_at, done_at, curated_at'
@@ -43,8 +44,8 @@ MAX_FILES = 5000              # largest sessions.worktrees max_files
 MAX_TERMINAL = 1 << 20        # largest sessions.terminal_read max_bytes (1 MB: the console's replay)
 TERMINAL_DEFAULT = 8192       # M97: sessions.terminal_read's default max_bytes (about 11 KB of base64, M57)
 OPERATOR_PREFIX = 'operator-'  # msm's operator session names: operator-<user>-<suffix>
-# loop.db PRAGMA user_version values understood: closed sessions (H9).
-SCHEMA_VERSIONS = (3,)
+# loop.db PRAGMA user_version values understood: numbered issues (R409; 3: closed sessions, H9).
+SCHEMA_VERSIONS = (4,)
 # A session's fields in tool output: its loop.db row without agent_log (H1).
 SESSION_COLS = ('name, role, cycle, status, handle, working_directory, kind, started_at, ended_at, closed, '
                 'cost_usd, credits')
@@ -402,7 +403,7 @@ class LoopData:
     def live(self):
         """The live summary of the loop, as mtv 0.1's Loop.live() (M43)."""
         self.usage.refresh()
-        loop = self.q1('select * from loop') or {}
+        loop = self.q1(f'select {LOOP_COLS} from loop') or {}
         cur = loop.get('current_cycle')
         sessions = self._sessions()
         counts = {f"{r['type']}:{r['status']}": r['n']
@@ -421,9 +422,9 @@ class LoopData:
             'escalations': self.q(f"select {ISSUE_SHORT}, substr(description, 1, 600) description from issues "
                                   "where type = 'escalation' and status = 'open' "
                                   "order by case severity when 'blocking' then 0 when 'high' then 1 else 2 end, "
-                                  "created_at"),
+                                  "created_at, id"),
             'backlog': self.q(f"select {ISSUE_SHORT} from issues where type = 'backlog' and status = 'open' "
-                              "order by created_at desc limit ?", (LIST_CAP,)),
+                              "order by created_at desc, id desc limit ?", (LIST_CAP,)),
             'audits': self.q('select id, created_at from audits order by id desc limit ?', (LIST_CAP,)),
             'counts': {
                 'cycles': (self.q1('select count(*) n from cycles') or {}).get('n', 0),
@@ -487,7 +488,7 @@ class LoopData:
             args += ['%' + a['q'] + '%'] * 3
         w = (' where ' + ' and '.join(where)) if where else ''
         total = self.q1(f'select count(*) n from issues{w}', args)['n']
-        rows = self.q(f'select {ISSUE_SHORT} from issues{w} order by created_at desc limit ? offset ?',
+        rows = self.q(f'select {ISSUE_SHORT} from issues{w} order by created_at desc, id desc limit ? offset ?',
                       args + [lim, off])
         return {'total': total, 'offset': off, 'rows': rows}
 
@@ -988,7 +989,7 @@ CYCLE_SHORT_P = {'id': I, 'status': S, 'planner_session': S0, 'planned_at': S, '
                  'curator_session': S0, 'curated_at': S0}
 TASK_SHORT_P = {'id': S, 'seq': I, 'cycle': I, 'shortname': S, 'branch': S, 'session': S0, 'status': S,
                 'created_at': S, 'started_at': S0, 'done_at': S0, 'curated_at': S0}
-ISSUE_SHORT_P = {'id': S, 'type': S, 'title': S, 'assigner_session': S0, 'assigner_role': S,
+ISSUE_SHORT_P = {'id': I, 'type': S, 'title': S, 'assigner_session': S0, 'assigner_role': S,
                  'assignee_role': S0, 'severity': S, 'status': S, 'created_at': S, 'answered_at': S0,
                  'resolved_at': S0}
 USAGE_ROW = _obj({**{k: ANY for k in Usage.KEYS}, 'session': S, 'harness': ANY, 'total_cost_usd': N0,
@@ -1027,17 +1028,18 @@ STATUS = _obj({
                   ('id', 'status', 'planned_at', 'headline', 'report', 'tasks'), null=True),
     'sessions': _obj({'active': _arr(_STATUS_ACTIVE), 'inactive': _arr(_STATUS_INACTIVE)},
                      ('active', 'inactive')),
-    'escalations': _arr(_obj({'id': S, 'severity': S, 'title': S, 'created_at': S0, 'open_secs': I0},
-                             ('id', 'severity', 'title', 'created_at', 'open_secs'))),
-    'escalations_more': _STATUS_MORE, 'other_escalations': I, 'backlog_open': I,
-    'answered': _arr(_obj({'id': S, 'type': S, 'severity': S, 'title': S, 'answered_at': S0},
+    'escalations': _arr(_obj({'id': I, 'type': S, 'severity': S, 'title': S, 'created_at': S0, 'open_secs': I0},
+                             ('id', 'type', 'severity', 'title', 'created_at', 'open_secs'))),
+    'escalations_more': _STATUS_MORE,
+    'other_issues': _arr(_obj({'assignee_role': S0, 'type': S, 'count': I}, ('assignee_role', 'type', 'count'))),
+    'answered': _arr(_obj({'id': I, 'type': S, 'severity': S, 'title': S, 'answered_at': S0},
                           ('id', 'type', 'severity', 'title', 'answered_at'))),
     'answered_more': _STATUS_MORE,
     'audits': _obj({'count': I, 'last_at': S0}, ('count', 'last_at')),
     'repos': _arr(_obj({'name': S, 'branch': S, 'commit': S0, 'committed_at': S0, 'subject': S0},
                        ('name', 'branch', 'commit', 'committed_at', 'subject'))),
 }, ('format', 'project', 'generated_at', 'version', 'loop', 'dispatcher', 'budget', 'cycle', 'sessions',
-    'escalations', 'escalations_more', 'other_escalations', 'backlog_open', 'answered', 'answered_more',
+    'escalations', 'escalations_more', 'other_issues', 'answered', 'answered_more',
     'audits', 'repos'))
 
 OUT = {
@@ -1138,11 +1140,11 @@ IN = {
     'cycles.list': _in({'q': S, **PAGE_P}),
     'cycles.get': _in({'id': ID_I}, ('id',)),
     'tasks.get': _in({'id': ID_S}, ('id',)),
-    'issues.list': _in({'type': {'type': 'string', 'enum': ['escalation', 'backlog', 'all']},
+    'issues.list': _in({'type': S,
                         'status': {'type': 'string', 'enum': ['open', 'answered', 'resolved', 'all']},
                         'severity': {'type': 'string', 'enum': ['low', 'high', 'blocking', 'all']},
                         'assignee_role': S, 'assigner_role': S, 'q': S, **PAGE_P}),
-    'issues.get': _in({'id': ID_S}, ('id',)),
+    'issues.get': _in({'id': ID_I}, ('id',)),
     'audits.list': _in({'limit': {'type': 'integer'}}),
     'audits.get': _in({'id': ID_I}, ('id',)),
     'sessions.get': _in({'name': ID_S}, ('name',)),
@@ -1169,17 +1171,17 @@ IN = {
 }
 
 DESCRIPTIONS = {
-    'loop.live': 'Live summary of the loop: state, current cycle and its tasks, sessions, open escalations '
-                 'and backlog, latest audits, counts and cost, repos.',
+    'loop.live': 'Live summary of the loop: state, current cycle and its tasks, sessions, open issues of type '
+                 'escalation and of type backlog, latest audits, counts and cost, repos.',
     'loop.schema': "The loop database's schema version, whether it is supported, and any missing columns.",
     'cycles.list': 'One page of cycles, newest first, with task counts and cost. q: case-insensitive '
                    'substring of headline or report. Defaults: offset=0, limit=20 (max 500).',
     'cycles.get': 'One cycle with its report, tasks and usage records.',
     'tasks.get': 'One task with its instructions and report.',
-    'issues.list': 'One page of issues, newest first, filtered by type, status, severity, assignee_role, '
+    'issues.list': 'One page of issues, newest first, filtered by type (exact), status, severity, assignee_role, '
                    'assigner_role ("all" or omitted: any) and q (case-insensitive substring of title, '
-                   'description or resolution). Defaults: offset=0, limit=20 (max 500).',
-    'issues.get': 'One issue (escalation or backlog item) with its description and resolution.',
+                   'description or resolution). Issue ids are integers. Defaults: offset=0, limit=20 (max 500).',
+    'issues.get': 'One issue, by its integer id, with its description and resolution.',
     'audits.list': 'The latest audits, newest first, with the start of each summary. Default limit=20.',
     'audits.get': 'One audit with its full summary.',
     'sessions.get': 'One session, open or closed: its loop.db record (with alive, for an open one: true, false or null when '
@@ -1223,9 +1225,9 @@ DESCRIPTIONS = {
                      'times out after 120 s.',
     'status.get': 'The status report of `10km status` as data (`10km status --json`): format, project, '
                   'generated_at, version (10km\'s version and main commit), loop, dispatcher, '
-                  'budget, cycle and its tasks, sessions (active and waiting), the open escalations to the '
-                  'operator (other_escalations: how many to other roles), backlog_open, the answered issues '
-                  'the operator raised, audits and repos. Times are ISO 8601 UTC, durations seconds. '
+                  'budget, cycle and its tasks, sessions (active and waiting), the open issues assigned to the '
+                  'operator (escalations; other_issues: the other open issues counted by assignee_role and '
+                  'type), the answered issues the operator raised, audits and repos. Times are ISO 8601 UTC, durations seconds. '
                   'Times out after 120 s.',
 }
 

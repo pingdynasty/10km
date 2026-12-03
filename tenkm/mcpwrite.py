@@ -258,9 +258,11 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
 
     def issue_update(tool, status):  # M58, M59
         def handler(arguments):
-            issue = _non_empty(tool, arguments, "id")
+            issue = arguments.get("id")
+            if isinstance(issue, bool) or not isinstance(issue, int) or issue < 1:  # M41, R409
+                raise ToolError(f"{tool}: argument id: must be an issue's id, an integer from 1")
             text = resolution(tool, arguments)
-            return run(["msm", "issue", "update", issue,
+            return run(["msm", "issue", "update", str(issue),
                         json.dumps({"status": status, "resolution": text})])
         return handler
 
@@ -329,7 +331,7 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
         return _to_fifo(tool, directory, "terminal.ctl", f"{cols} {rows}\n".encode())
 
     reason = _obj({"reason": S})
-    answer_in = _obj({"id": S, "resolution": S, "operator": S}, ("id", "resolution"))
+    answer_in = _obj({"id": INT, "resolution": S, "operator": S}, ("id", "resolution"))
     specs = [
         ("issues.answer", answer_in, issue_update("issues.answer", "answered"),
          "Answer an issue: runs `msm issue update <id>` setting status answered and the "

@@ -206,7 +206,7 @@ Task    { id : uuid,  # R98
 		  curated_at: time }
 
 Issue   { id: number,  # R99, R409
-          type: string,  # R174
+          type: string,  # never empty (R174)
           title: string,
           description: string,
           assigner_session: string|null,

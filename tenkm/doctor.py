@@ -204,10 +204,8 @@ def check_database(cfg):
         return [(False, "database", f"{path}: no loop record; run 10km init")]
     if version > msm.SCHEMA_VERSION:
         return [(False, "database", f"{path}: schema {version} is newer than this code")]
-    if version < msm.SCHEMA_VERSION:  # H9
-        return [(False, "database", f"{path}: schema {version} is from an older 10km; this "
-                                    f"code needs {msm.SCHEMA_VERSION}. Use the 10km it was "
-                                    "created with")]
+    if version < msm.SCHEMA_VERSION:  # H9, R359
+        return [(False, "database", f"{path}: {msm.older_version_message(version)}")]
     state = "stopped" if row[2] else "running"
     return [(True, "database", f"{path} (cycle {row[0]}, {row[1]}, {state})")]
 

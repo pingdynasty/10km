@@ -118,17 +118,17 @@ class TestCollect(LoopCase):
                 db.execute("INSERT INTO sessions (name, role, cycle, status, handle, started_at, "
                            "ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)", row)
             # (id, type, title, assigner_role, assignee_role, severity, status, created, answered)
-            for row in (("e-high", "escalation", "Which parser?", "curator", "planner", "high", "open",
+            for row in ((1, "escalation", "Which parser?", "curator", "planner", "high", "open",
                          "2026-11-15T16:00:00Z", None),                  # another role's: a count
-                        ("e-block", "escalation", "Pick a licence", "curator", "operator", "blocking",
+                        (2, "escalation", "Pick a licence", "curator", "operator", "blocking",
                          "open", "2026-11-14T18:00:00Z", None),
-                        ("e-old", "escalation", "Old question", "auditor", "operator", "high", "open",
+                        (3, "escalation", "Old question", "auditor", "operator", "high", "open",
                          "2026-11-13T18:00:00Z", None),                  # older, after blocking
-                        ("b-1", "backlog", "Faster tests", "operator", "planner", "low", "open",
+                        (4, "backlog", "Faster tests", "operator", "planner", "low", "open",
                          "2026-11-15T10:00:00Z", None),
-                        ("e-done", "escalation", "Which way", "operator", "planner", "low", "answered",
+                        (5, "escalation", "Which way", "operator", "planner", "low", "answered",
                          "2026-11-15T17:00:00Z", "2026-11-15T18:30:00Z"),   # the operator's: listed
-                        ("e-theirs", "escalation", "Theirs", "curator", "planner", "low", "answered",
+                        (6, "escalation", "Theirs", "curator", "planner", "low", "answered",
                          "2026-11-15T17:00:00Z", "2026-11-15T18:31:00Z")):  # not the operator's
                 db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, "
                            "severity, status, created_at, answered_at) VALUES "
@@ -240,7 +240,7 @@ class TestCollect(LoopCase):
                     db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, severity, "
                                "status, created_at, answered_at) VALUES (?, 'escalation', ?, ?, ?, 'high', ?, "
                                "'2026-11-15T16:00:00Z', '2026-11-15T17:00:00Z')",
-                               (f"{st}-{n}", f"{n} {wide}", assigner, assignee, st))
+                               (100 + 2 * n + (st == "answered"), f"{n} {wide}", assigner, assignee, st))
         env = dict(os.environ, GIT_COMMITTER_DATE="2026-11-15T18:54:10+01:00",
                    GIT_AUTHOR_DATE="2026-11-15T18:54:10+01:00")
         for n in range(6):
@@ -283,34 +283,42 @@ class TestCollect(LoopCase):
         answered issues the operator raised, by their answer; other roles' escalations
         as a count, their answered issues not at all."""
         self.build()
-        rows = [("e-nobody", "escalation", "To nobody", "curator", None, "low", "open",
+        rows = [(7, "escalation", "To nobody", "curator", None, "low", "open",
                  "2026-11-15T17:00:00Z", None),
-                ("e-new", "backlog", "Later", "operator", "planner", "low", "answered",
-                 "2026-11-15T17:00:00Z", "2026-11-15T18:40:00Z")]
+                (8, "backlog", "Later", "operator", "planner", "low", "answered",
+                 "2026-11-15T17:00:00Z", "2026-11-15T18:40:00Z"),
+                (9, "decision", "Any type", "auditor", "operator", "low", "open",   # R411: by assignee
+                 "2026-11-15T08:00:00Z", None)]
         for n, sev in enumerate(("blocking", "high", "high", "low", "high")):
-            rows.append((f"e-{n}", "escalation", f"Op {n}", "curator", "operator", sev, "open",
+            rows.append((10 + n, "escalation", f"Op {n}", "curator", "operator", sev, "open",
                          f"2026-11-15T1{n}:00:00Z", None))
-            rows.append((f"a-{n}", "escalation", f"Answer {n}", "operator", "planner", sev, "answered",
+            rows.append((20 + n, "escalation", f"Answer {n}", "operator", "planner", sev, "answered",
                          "2026-11-15T09:00:00Z", f"2026-11-15T1{n}:30:00Z"))
         with self.m() as m:
             for row in rows:
                 m.db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, severity, "
                              "status, created_at, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
         data = status.collect(self.cfg, now=NOW)
-        # Open to the operator: e-block (Nov 14), e-old (high, Nov 13), e-0..e-4; e-nobody,
-        # with no assignee, is counted with other roles' (as R313 counts only the operator's).
-        self.assertEqual([i["id"] for i in data["escalations"]], ["e-0", "e-block", "e-4", "e-2"])   # blocking, most recent first
-        self.assertEqual(data["escalations_more"], {"blocking": 0, "high": 2, "low": 1})
-        self.assertEqual(data["other_escalations"], 2)
-        # Answered, raised by the operator: e-done (low, 18:30), e-new (low, 18:40), a-0..a-4.
-        self.assertEqual([i["id"] for i in data["answered"]], ["a-0", "a-4", "a-2", "a-1"])
+        # Open to the operator, whatever the type (R411): 2 (blocking, Nov 14), 3 (high,
+        # Nov 13), 9 (a decision), 10..14; 7, with no assignee, is counted with the other
+        # roles' issues (as R313 counts only the operator's).
+        self.assertEqual([i["id"] for i in data["escalations"]], [10, 2, 14, 12])   # blocking, most recent first
+        self.assertEqual(data["escalations_more"], {"blocking": 0, "high": 2, "low": 2})
+        self.assertEqual(data["other_issues"], [
+            {"assignee_role": None, "type": "escalation", "count": 1},
+            {"assignee_role": "planner", "type": "backlog", "count": 1},
+            {"assignee_role": "planner", "type": "escalation", "count": 1}])
+        # Answered, raised by the operator: 5 (low, 18:30), 8 (low, 18:40), 20..24.
+        self.assertEqual([i["id"] for i in data["answered"]], [20, 24, 22, 21])
         self.assertEqual(data["answered_more"], {"blocking": 0, "high": 0, "low": 3})
         text = status.text(data, CET)
-        self.assertIn("\nOpen escalations to the operator: 7\n", text)
-        self.assertIn("\n  and 3 more: 2 high, 1 low\n", text)
+        self.assertIn("\nOpen escalations to the operator: 8\n", text)
+        self.assertIn("\n  and 4 more: 2 high, 2 low\n", text)
+        self.assertIn("\nOther open issues: 3\n  unassigned: 1 escalation\n"
+                      "  planner: 1 backlog, 1 escalation\n", text)
         self.assertIn("\nAnswered, for the operator to resolve: 7\n", text)
         self.assertIn("\n  and 3 more: 3 low\n", text)
-        self.assertIn("\n  [blocking escalation] Answer 0  answered ", text)
+        self.assertIn("\n  issue20 [blocking escalation] Answer 0  answered ", text)
 
     def test_reading_never_masks_the_error_that_ended_it(self):  # R394
         self.build()

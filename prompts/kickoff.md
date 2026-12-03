@@ -8,10 +8,11 @@ You work directly in the central worktrees, in `$LOOP_ROOT/central/`, starting i
 the loop repo (`central/loop`). Commit straight to each repo's curated branch.
 
 1. **Goals, deliverables, plan.** Write `GOALS.md` (what the loop is for, with
-   numbered deliverables and how each is judged done), `PLAN.md` (high-level plan)
-   and `BACKLOG.md` (known work) in `central/loop`. Number goals G1, ...,
-   deliverables DEL1, ... and plan phases PH1, ... (`prompts/common.md`). If the
-   operator has little to give, ask what they want and draft these to confirm.
+   numbered deliverables and how each is judged done) and `PLAN.md` (high-level
+   plan) in `central/loop`. Number goals G1, ..., deliverables DEL1, ... and plan
+   phases PH1, ... (`prompts/common.md`). Record known work as backlog items for
+   the Planner (`msm issue create`, `prompts/common.md`). If the operator has
+   little to give, ask what they want and draft these to confirm.
 2. **Project repos.** Every git repo in `central/` other than `loop` is a project
    repo; the directory name is the repo name. Agree which repos the loop works on,
    then clone, copy or create each one in `central/<name>`. For each repo, set with
@@ -39,8 +40,8 @@ the loop repo (`central/loop`). Commit straight to each repo's curated branch.
 4. **Notification.** `NOTIFY_CMD` (`10km config set NOTIFY_CMD '...'`): commands
    run with `TENKM_PRIORITY`, `TENKM_TITLE`, `TENKM_BODY` and `TENKM_PROJECT` set. Empty appends to
    `NOTIFICATIONS.md` in the central loop worktree. Test with
-   `10km notify <title> [body]`. The loop notifies only blocking escalations and
-   fatal errors unless the operator wants more; record that in the prompts.
+   `10km notify <title> [body]`. The loop notifies only blocking operator
+   escalations and fatal errors unless the operator wants more; record that in the prompts.
 5. **Agent commands.** They are the operator's settings (`10km config set
    LOOP_AGENT '<command>'`), not in `loop.env`. `LOOP_AGENT` launches every role;
    `PLANNER_AGENT`, `WORKER_AGENT`, `CURATOR_AGENT` and `AUDITOR_AGENT` override it (e.g. a model
