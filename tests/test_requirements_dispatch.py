@@ -669,6 +669,43 @@ class TestLaunchBackoff(LoopCase):
         self.assertEqual(set(keys), {"launch-held-curator-failed-20260105T120000Z"})
         self.assertIn("boom 9", p.notices[0][1])
 
+    def test_the_notice_names_the_cause_of_the_newest_quick_death(self):  # R401
+        dispatch.record_launch_failure(self.cfg, "curator", "boom", now=self.T0)
+        end = self.seed("curator", self.quick(2))  # newer: sessions that died
+        with redirect_stdout(StringIO()):
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=10))
+            self.assertTrue(p.held("curator"))
+        [(_, body, _, _)] = p.notices
+        self.assertNotIn("boom", body)
+        self.assertIn("Check the agent's log", body)
+        dispatch.record_launch_failure(self.cfg, "curator", "boom again",
+                                       now=end + timedelta(seconds=20))
+        with redirect_stdout(StringIO()):
+            p = dispatch.Pass(self.cfg, now=end + timedelta(seconds=30))
+            self.assertTrue(p.held("curator"))
+        [(_, body, _, _)] = p.notices
+        self.assertIn("The launch error: boom again.", body)
+        self.assertNotIn("agent's log", body)
+
+    def test_a_failure_after_a_resume_counts_whenever_its_pass_began(self):  # R401
+        from tenkm import control
+        with self.m() as m:
+            m.loop_start()
+            m.loop_stop("operator")
+        order = []
+        real_reset = dispatch.reset_launches
+        with mock.patch("tenkm.dispatch.reset_launches",
+                        side_effect=lambda *a, **k: (order.append("reset"), real_reset(*a, **k))), \
+                mock.patch("tenkm.msm.MSM.loop_resume", autospec=True,
+                           side_effect=lambda self: order.append("resume")), \
+                redirect_stdout(StringIO()):
+            self.assertEqual(control.resume(self.cfg), 0)
+        self.assertEqual(order, ["reset", "resume"])  # no launch runs before the reset
+        p = dispatch.Pass(self.cfg)
+        p.now -= timedelta(hours=1)  # a pass that began before the resume
+        p.failed("curator", "boom")  # stamped when it fails: not before the reset
+        self.assertEqual(len(p.quick_deaths("curator")), 1)
+
     def test_failed_launches_and_quick_deaths_make_one_streak(self):  # R401
         end = self.seed("curator", self.quick(2))
         dispatch.record_launch_failure(self.cfg, "curator", "boom", now=end + timedelta(seconds=60))

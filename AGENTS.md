@@ -39,7 +39,8 @@ To upgrade a running loop to a new 10km release, in an operator session:
    Then run its `10km doctor`.
 4. `10km session done <name>`, then `10km resume`: the next Dispatcher pass
    launches a Curator, which merges the session into the loop repo's curated
-   branch (see [docs/usage.md](docs/usage.md), "In an operator session").
+   branch (see [docs/usage.md](docs/usage.md), "In an operator session"). Then do
+   the upgrade steps meant for after the merge.
 
 ## Settings
 

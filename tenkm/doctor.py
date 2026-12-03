@@ -138,16 +138,23 @@ def check_repo(cfg, repo):
 
 
 def check_main_branch(cfg, repo, name):
+    """The repo's curated branch: set and a branch; a leftover old name warns."""
     path = cfg.repo_path(repo)
     old = gitutil.old_branch_keys(path)
-    if old:
-        return False, name, (f"{', '.join(old)} set: the old name of "
-                             f"{gitutil.BRANCH_KEY}; run 10km init")
     branch = gitutil.configured_branch(path)
     if not branch:
-        return False, name, gitutil.branch_not_set(repo, path)
+        if old:
+            return False, name, (f"{gitutil.BRANCH_KEY} not set, only its old name "
+                                 f"{', '.join(old)}; run 10km init")
+        detached = not gitutil.ok(path, "symbolic-ref", "-q", "HEAD")
+        return False, name, gitutil.branch_not_set(repo, path, detached=detached)
     if not gitutil.branch_exists(cfg, repo, branch):
         return False, name, f"{branch}: no such branch"
+    if old:
+        unset = " && ".join(f"git -C {path} config --unset-all {k}" for k in old)
+        return WARN, name, (f"{branch}; the old name {', '.join(old)} is still set, for "
+                            f"agents on older prompts: once none runs, `{unset}`, or "
+                            "`10km doctor --fix`")
     return True, name, branch
 
 
@@ -289,12 +296,24 @@ def fix(cfg):
             # A new, empty database would split the loop's state: leave it to the operator.
             done.append(f"database: not created: {init.has_run_message(cfg)}")
             if unregistered:
-                init.register(cfg)
-                done.append(f"repos: registered ({', '.join(unregistered)})")
+                try:
+                    init.register(cfg)
+                    done.append(f"repos: registered ({', '.join(unregistered)})")
+                except gitutil.BranchNotSet as e:
+                    done.append(f"repos: registered, but {e}")
         elif unregistered or missing_db:
-            init.run(cfg)
-            done.append("repos: ran `10km init` ("
-                        + ", ".join(unregistered + (["database"] if missing_db else [])) + ")")
+            try:
+                init.run(cfg)
+                done.append("repos: ran `10km init` ("
+                            + ", ".join(unregistered + (["database"] if missing_db else []))
+                            + ")")
+            except gitutil.BranchNotSet as e:  # the rest is done; the check says how
+                done.append(f"repos: ran `10km init`, but {e}")
+        for repo in cfg.repos():
+            removed = init.unset_old_branch_keys(cfg.repo_path(repo))
+            if removed:
+                done.append(f"repo {repo}: removed {', '.join(removed)}, the old name of "
+                            f"{gitutil.BRANCH_KEY}")
     return done
 
 

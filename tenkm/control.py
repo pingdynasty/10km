@@ -151,13 +151,15 @@ def resume(cfg):
         print("The loop has never started: `10km start` starts it.", file=sys.stderr)
         return 1
     else:
+        # R401: a fresh start for held roles, recorded before the loop runs again so
+        # no launch failing after the resume is stamped before it
+        dispatch.reset_launches(cfg)
         try:
             with msm.transaction(cfg.db) as m:
                 m.loop_resume()
         except msm.MSMError as e:
             print(f"{e.code}: {e.message}", file=sys.stderr)
             return e.code
-        dispatch.reset_launches(cfg)  # R401: a fresh start for held roles
         print(f"Loop: resumed, phase {loop['phase']}")
     if runloop.running(cfg) is None and overdue(cfg):
         print("Nothing seems to run the Dispatcher: `10km start` runs run-loop, or run "

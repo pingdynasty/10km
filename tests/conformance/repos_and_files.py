@@ -138,7 +138,8 @@ MAP = {
             OT + "TestDoctor.test_a_missing_branch_setting_fails_naming_the_repo_and_the_fix"],
     "R405": [CB + t for t in (
         "test_init_sets_the_checked_out_branch_where_nothing_is_set",
-        "test_init_replaces_an_empty_value", "test_init_says_what_to_do_on_a_detached_head")],
+        "test_init_replaces_an_empty_value", "test_init_says_what_to_do_on_a_detached_head")]
+            + [OT + "TestDoctor.test_a_detached_repo_says_how_to_set_it_and_init_does_the_rest"],
     "R20": [C + "TestContributionPass.test_operator_work_reaches_main_and_session_is_removed",
             TWO_REPOS],
     "R21": ("prompts/curator.md", "Of expired sessions, add complete work (unless its conflicts "

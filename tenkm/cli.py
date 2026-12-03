@@ -187,6 +187,8 @@ def _kickoff(argv, cfg):
     except msm.MSMError as e:
         print(f"{e.code}: {e.message}", file=sys.stderr)
         return e.code
+    except gitutil.BranchNotSet as e:  # kickoff sets up the repos: the agent can fix it
+        print(f"warning: {e}", file=sys.stderr)
     except gitutil.GitError as e:
         print(e, file=sys.stderr)
         return 1

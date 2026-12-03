@@ -45,6 +45,7 @@ class Pass:
     def __init__(self, cfg, now=None):
         self.cfg = cfg
         self.now = now or datetime.now(timezone.utc)
+        self.fixed = now is not None  # a test's clock: failures are stamped with it
         self.launcher = launchers.get(cfg)
         self.notices = []
         self.setup = {}  # sessions.repo_setup, read by the pass's first launch
@@ -156,7 +157,9 @@ class Pass:
         The first session that didn't die quickly (done, or lived longer, or still
         active past the window) ends the streak, and so does the operator's last
         stop of the agents or resume (reset_launches): what ended then or before
-        isn't counted. Each is {"name": session or None, "ended", "error": the
+        isn't counted (a failed launch in the reset's own second is counted: it is
+        stamped when it fails, and the reset is written before the loop resumes).
+        Each is {"name": session or None, "ended", "error": the
         launch's error or None, "first": for a failed launch, the streak it extended
         (streak_id), so a streak outlasting KEPT_FAILURES keeps its notice key}."""
         window = self.cfg.int("LAUNCH_FAIL_WINDOW", 900)
@@ -173,10 +176,10 @@ class Pass:
         streak = []
         for at, s, f in events:
             if f is not None:
-                if reset is not None and at <= reset:
+                if reset is not None and at < reset:
                     break
                 streak.append({"name": f["session"], "ended": at, "error": f["error"],
-                               "first": f["first"]})
+                               "first": f["first"], "failed": True})
                 continue
             if s["status"] == "active":
                 if (self.now - at).total_seconds() > window:
@@ -187,7 +190,8 @@ class Pass:
             if s["status"] != "expired" or (reset is not None and ended <= reset) or \
                     (ended - at).total_seconds() > window:
                 break
-            streak.append({"name": s["name"], "ended": ended, "error": None, "first": None})
+            streak.append({"name": s["name"], "ended": ended, "error": None, "first": None,
+                           "failed": False})
         return streak
 
     def trial(self, role, after):
@@ -233,19 +237,24 @@ class Pass:
                 return False
             log(f"launch {role} held: {len(streak)} quick deaths, trial {trial} running")
             return True
-        error = next((d["error"] for d in streak if d["error"]), None)  # the newest
-        newest = streak[0]["name"] or f"a failed launch at {streak[0]['ended']:%Y-%m-%dT%H:%M:%SZ}"
-        first = streak_id(streak)
+        newest = streak[0]
+        when = f"{newest['ended']:%Y-%m-%dT%H:%M:%SZ}"
+        if newest["failed"]:  # the cause is in the launch error, not an agent's log
+            what = f"a launch that failed at {when}" + \
+                (f" ({newest['name']})" if newest["name"] else "")
+            advice = (f"The launch error: {newest['error'] or 'unknown'}. Check it, "
+                      "and fix its cause.")
+        else:
+            what = newest["name"]
+            advice = ("Check the agent's log and what it needs to start, such as its "
+                      "credentials.")
         self.notice(f"{role} launches held: {len(streak)} quick deaths",
                     f"The last {len(streak)} {role} launches failed, or their sessions "
                     f"expired within {self.cfg.int('LAUNCH_FAIL_WINDOW', 900)} seconds of "
-                    f"their launch (the newest: {newest}). The Dispatcher holds {role} "
+                    f"their launch (the newest: {what}). The Dispatcher holds {role} "
                     f"launches, for up to {cap} seconds after each quick death, then "
-                    "launches one at a time until one lives longer. "
-                    + (f"The last launch error: {error}. " if error else "")
-                    + "Check the agent's log and what it needs to start, such as its "
-                    "credentials.", "critical",
-                    key=prefix + first)  # the streak's first: once per streak
+                    f"launches one at a time until one lives longer. {advice}", "critical",
+                    key=prefix + streak_id(streak))  # the streak's first: once per streak
         log(f"launch {role} held: {len(streak)} quick deaths, retry after "
             f"{retry:%Y-%m-%dT%H:%M:%SZ}")
         return True
@@ -301,7 +310,8 @@ class Pass:
     def failed(self, role, error, session=None):
         """R401: record a failed launch, newer than the streak held() found, so it
         extends that streak (or starts one)."""
-        record_launch_failure(self.cfg, role, error, session, self.now,
+        record_launch_failure(self.cfg, role, error, session,
+                              self.now if self.fixed else None,  # None: when it fails
                               streak_id(self.streaks.get(role) or []) or None)
 
     def prompt(self, role, session):

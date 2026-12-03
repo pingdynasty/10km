@@ -1,6 +1,6 @@
 """tenkm.curatedBranch: required, read under that name only (R19), set by 10km init
 (R405); and the upgrade from its old names, tenkm.defaultBranch and tenkm.mainBranch,
-which 10km init renames (CHANGELOG)."""
+which 10km init takes and doctor --fix removes (CHANGELOG)."""
 import os
 import shutil
 import subprocess
@@ -69,25 +69,35 @@ class TestCuratedBranch(unittest.TestCase):
         return (self.config("tenkm.curatedBranch"), self.config("tenkm.defaultBranch"),
                 self.config("tenkm.mainBranch"))
 
-    def test_init_renames_default_branch(self):  # upgrade: the old names (CHANGELOG)
+    def test_init_takes_default_branch_and_keeps_it(self):  # upgrade (CHANGELOG)
         self.config("tenkm.defaultBranch", "main")
-        self.assertEqual(self.migrated(), ("main", None, None))
-        self.assertEqual(self.migrated(), ("main", None, None))  # rerun: no change
+        self.assertEqual(self.migrated(), ("main", "main", None))  # kept for old prompts
+        self.assertEqual(self.migrated(), ("main", "main", None))  # rerun: no change
 
-    def test_init_renames_main_branch(self):  # upgrade: the old names (CHANGELOG)
+    def test_init_takes_main_branch(self):  # upgrade (CHANGELOG)
         self.config("tenkm.mainBranch", "release")
-        self.assertEqual(self.migrated(), ("release", None, None))
+        self.assertEqual(self.migrated(), ("release", None, "release"))
 
-    def test_init_prefers_default_branch_and_unsets_both(self):  # upgrade: the old names (CHANGELOG)
+    def test_init_prefers_default_branch(self):  # upgrade (CHANGELOG)
         self.config("tenkm.mainBranch", "release")
         self.config("tenkm.defaultBranch", "main")
-        self.assertEqual(self.migrated(), ("main", None, None))
+        self.assertEqual(self.migrated(), ("main", "main", "release"))
 
-    def test_init_keeps_a_set_curated_branch_and_drops_old_names(self):  # upgrade: the old names (CHANGELOG)
+    def test_init_keeps_a_set_curated_branch(self):  # upgrade (CHANGELOG)
         self.config("tenkm.curatedBranch", "trunk")
         self.config("tenkm.defaultBranch", "main")
+        self.assertEqual(self.migrated(), ("trunk", "main", None))
+
+    def test_old_names_are_removed_once_the_curated_branch_is_set(self):  # upgrade
+        self.config("tenkm.defaultBranch", "main")
         self.config("--add", "tenkm.defaultBranch", "other")  # a garbled second value
-        self.assertEqual(self.migrated(), ("trunk", None, None))
+        self.config("tenkm.mainBranch", "release")
+        self.assertEqual(init.unset_old_branch_keys(self.repo), [])  # not yet: kept
+        init.record_branch(self.repo)
+        self.assertEqual(sorted(init.unset_old_branch_keys(self.repo)),
+                         ["tenkm.defaultBranch", "tenkm.mainBranch"])
+        self.assertEqual((self.config("tenkm.curatedBranch"), self.config("tenkm.defaultBranch"),
+                          self.config("tenkm.mainBranch")), ("other", None, None))
 
     def test_init_sets_the_checked_out_branch_where_nothing_is_set(self):  # R405
         self.assertEqual(self.migrated(), ("trunk", None, None))
