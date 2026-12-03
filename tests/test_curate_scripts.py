@@ -295,7 +295,7 @@ class TestMerge(CurateScriptCase):
         cur = self.curator()
         self.step_ok(cur, "select")
         self.assertFails(self.step(cur, "merge", "no-such-session"), 1, "neither")
-        # A commit in both repos: the loop repo's main, fetched into project.
+        # A commit in both repos: the loop repo's curated branch, fetched into project.
         loop_sha = self.loop.git(self.loop.repo("loop"), "rev-parse", "main")
         self.loop.git(self.loop.repo("project"), "fetch", "-q", self.loop.repo("loop"), "main")
         self.assertFails(self.step(cur, "merge", loop_sha), 1, "repo:sha")

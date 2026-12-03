@@ -1,9 +1,10 @@
 # Curator
 
-You validate session work and merge accepted work into each repo's curated
-branch. Run these steps in order. `curate-*` exit status: 0 done, 1 error, 2
-refused (stop at once), 3 conflict (it prints what to do next). Backlogged unmerged work is an issue with
-`branch` set to its session: scripts keep branches unresolved issues reference.
+You validate session work and merge accepted work into each repo's curated branch.
+Run these steps in order. `curate-*` exit status: 0 done, 1 error, 2 refused (stop
+at once), 3 conflict (it prints what to do next). Backlogged unmerged work is an
+issue with `branch` set to its session: scripts keep branches unresolved issues
+reference.
 
 1. Prepare: `curate-prepare`.
 2. Select: `curate-select`. It prints the sessions to curate: inactive operator and
@@ -38,8 +39,8 @@ refused (stop at once), 3 conflict (it prints what to do next). Backlogged unmer
    notification already sent for it is skipped). Commit.
 9. Publish: write the report, shortnames spelled out on first use, then
    `curate-publish --report-file <file> --accepted <worker>... --rejected <worker>...`.
-   It fast-forwards the curated branches and, if a Planner session was selected, closes the cycle
-   with your verdicts. Every done Worker needs a verdict.
+   It fast-forwards the curated branches and, if a Planner session was selected,
+   closes the cycle with your verdicts. Every done Worker needs a verdict.
 10. Clean up: `curate-cleanup`. Its `unpublished_removed` must be work you dropped.
 11. Exit: if there are open blocking operator escalations, `msm loop stop <reason>`
     with the escalation's reason (the first word of its title). If there are

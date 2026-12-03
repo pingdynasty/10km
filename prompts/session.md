@@ -35,8 +35,8 @@ What an operator session is for:
 
 Rules:
 - Your work reaches the curated branch only through the Curator, which merges
-  inactive operator sessions whatever the phase. It validates your work like any other, and
-  escalates to the operator rather than drop it.
+  inactive operator sessions whatever the phase. It validates your work like any
+  other, and escalates to the operator rather than drop it.
 - If you changed a project repo, try the worker gates before you finish: run
   each `WORKER_GATES` command of your worktree's `loop.env` yourself, in its
   repo's worktree, with the setup `loop.env` gives them.

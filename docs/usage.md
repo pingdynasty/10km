@@ -32,22 +32,22 @@ checkout it runs from (yours, or your fork's):
 
 ## Kickoff
 
-`10km kickoff` runs the operator's agent (`OPERATOR_AGENT`) in `central/loop`,
-with no session, after creating the database. With you, it sets the goals,
-deliverables, plan, configuration, gates and prompts, and clones or creates the
-project repos in `central/`, each with its curated branch and author in its own git
-config. It commits to the curated branches and leaves the loop stopped; when the agent exits,
+`10km kickoff` runs the operator's agent (`OPERATOR_AGENT`) in `central/loop`, with
+no session, after creating the database. With you, it sets the goals, deliverables,
+plan, configuration, gates and prompts, and clones or creates the project repos in
+`central/`, each with its curated branch and author in its own git config. It
+commits to the curated branches and leaves the loop stopped; when the agent exits,
 `10km kickoff` asks whether to start it (`10km start`: the first Planner runs).
-`10km kickoff -- "<instructions>"` does it in one shot, and leaves starting to you. See
-[prompts/kickoff.md](../prompts/kickoff.md).
+`10km kickoff -- "<instructions>"` does it in one shot, and leaves starting to you.
+See [prompts/kickoff.md](../prompts/kickoff.md).
 
 To add a repo later, clone it into `central/`, set its `tenkm.curatedBranch` and
 author with `git config`, and run `10km init`.
 
 ## Settings
 
-Repos and their settings (curated branch, author, remotes) are the git repos in `central/`,
-configured with `git config`. Every other setting has one home:
+Repos and their settings (curated branch, author, remotes) are the git repos in
+`central/`, configured with `git config`. Every other setting has one home:
 
 | File | Holds | Changed by |
 |---|---|---|
@@ -194,7 +194,7 @@ msm issue update <id> '{"status": "resolved", "resolution": "Budget raised to 20
 
 ### Launch backoff
 
-An agent that can't start (lapsed credentials, a broken agent command) dies soon after each launch, or its launch fails (say, on a repo without its curated branch), and the Dispatcher would relaunch it every pass. Instead, after `LAUNCH_FAIL_LIMIT` (default 3) quick deaths of a role in a row, sessions that expired within `LAUNCH_FAIL_WINDOW` seconds of their launch (default 900) or launches that failed, it holds that role's launches: for `LAUNCH_BACKOFF` seconds (default 180) after the newest, doubling with each further quick death, up to `LAUNCH_BACKOFF_MAX` (default 1800), then it launches one session of the role at a time until one outlives the window (a trial, so a burst of Workers can't all die at once). The other roles launch as usual. A session of the role that is done or outlives the window ends the streak, and so do `10km resume` and `pause --now` or `stop --now`. It notifies you (critical) once per streak, with the latest launch error, and logs `launch <role> held: <n> quick deaths, retry after <time>` in `.10km/run-loop.log` each pass it holds. The window must be longer than `START_GRACE` (an agent that dies is expired only after it) and shorter than the roles' time-outs (else every time-out is a quick death). Fix the cause (the notice's error, or the newest session's `agent.log`) and the next launch after the wait goes ahead; `10km config set launch.fail.limit 0` turns the backoff off.
+An agent that can't start (lapsed credentials, a broken agent command) dies soon after each launch, or its launch fails (say, on a repo without its curated branch), and the Dispatcher would relaunch it every pass. Instead, after `LAUNCH_FAIL_LIMIT` (default 3) quick deaths of a role in a row (a session that expired within `LAUNCH_FAIL_WINDOW` seconds of its launch, default 900, or a launch that failed), it holds that role's launches: for `LAUNCH_BACKOFF` seconds (default 180) after the newest one ended, doubling with each further quick death, up to `LAUNCH_BACKOFF_MAX` (default 1800), then it launches one session of the role at a time until one outlives the window (a trial, so a burst of Workers can't all die at once). The other roles launch as usual. A session of the role that is done or outlives the window ends the streak, and so do `10km resume` and `pause --now` or `stop --now`. It notifies you (critical) once per streak, with the latest launch error, and logs `launch <role> held: <n> quick deaths, retry after <time>` in `.10km/run-loop.log` each pass it holds. The window must be longer than `START_GRACE` (an agent that dies is expired only after it) and shorter than the roles' time-outs (else every time-out is a quick death). Fix the cause (the notice's error, or the newest session's `agent.log`) and the next launch after the wait goes ahead; `10km config set launch.fail.limit 0` turns the backoff off.
 
 The other settings, each described in `defaults.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `LAUNCHER`, `HISTORY_LOGS`, `HISTORY_LOG_MAX`, `BUDGET_TOTAL` and the launch backoff's `LAUNCH_FAIL_LIMIT`, `LAUNCH_FAIL_WINDOW`, `LAUNCH_BACKOFF` and `LAUNCH_BACKOFF_MAX` (`10km config set`); `GATE_WAIT` (how long `gate` waits before exiting 3, default 540; keep it under the agent's tool-call limit; `loop.env`); `MSM_DB`, `MSM_LOG` and `USAGE_LOG` (where the state is, not settings: the environment).
 
@@ -429,10 +429,11 @@ doesn't read them there; they only reach agents), when it doesn't set a gate tie
 sourced, fails. It looks up the gates `loop.env` sets. `doctor --fix` (yours: refused from an agent's session) fixes, then
 checks: it sets a missing `AGENT_PATH` as `10km create` does (the loop's
 `central/loop/bin`, then the `PATH` you run it with), removes from `config.json` what
-`set` doesn't accept, and records missing branch settings (`tenkm.curatedBranch`, renaming
-the old `tenkm.defaultBranch` or `tenkm.mainBranch`; a repo without it, or with an old
-name, fails the check) and hooks, as `10km init` does. It creates a missing database only for a loop that has never been initialised
-or run; for one that has, it says so (`check MSM_DB`) and leaves it to you, since a
+`set` doesn't accept, and sets a missing curated branch (`tenkm.curatedBranch`, from
+the old `tenkm.defaultBranch` or `tenkm.mainBranch` if set; a repo without one, or
+with an old name, fails the check) and hooks, as `10km init` does. It creates a
+missing database only for a loop that has never been initialised or run; for one that
+has, it says so (`check MSM_DB`) and leaves it to you, since a
 new, empty database would split the loop's state. `10km init` (which `10km create`
 runs) records the database's path in `.10km/database`, so a loop created with its
 database elsewhere (`MSM_DB`) and not started yet is caught too, and the message names
@@ -584,15 +585,16 @@ client or the server exits.
   terminal from the start, so a client can reattach at any time. Once the agent has
   exited (`alive` false, `code` its exit code), `sessions.restart_interactive(name)`
   starts a new one, after a separator line.
-- **Both**: `sessions.worktrees(name)` shows each repo's branch, commits ahead of and
-  behind the curated branch, uncommitted files and diffstat. `sessions.stop_agent(name)` stops the
-  agent within `KILL_GRACE` and leaves the session's status as it is (closing a done
-  session, the Curator also stops an agent still at its prompt); `sessions.done(name)`
-  hands its commits to the Curator (uncommitted files are lost);
-  `sessions.cancel(name)` ends it unmerged, keeping its branches. Afterwards
-  `sessions.get(name)` still answers: `cancelled: true` with `cancelled_at` and the
-  kept `branches`, or, once a Curator has merged and closed it, the `commits` on
-  each curated branch whose `Loop-Session:` trailer names it.
+- **Both**: `sessions.worktrees(name)` shows each repo's branch, commits ahead of
+  and behind the curated branch, uncommitted files and diffstat.
+  `sessions.stop_agent(name)` stops the agent within `KILL_GRACE` and leaves the
+  session's status as it is (closing a done session, the Curator also stops an agent
+  still at its prompt); `sessions.done(name)` hands its commits to the Curator
+  (uncommitted files are lost); `sessions.cancel(name)` ends it unmerged, keeping
+  its branches. Afterwards `sessions.get(name)` still answers: `cancelled: true`
+  with `cancelled_at` and the kept `branches`, or, once a Curator has merged and
+  closed it, the `commits` on each curated branch whose `Loop-Session:` trailer
+  names it.
 
 `kind` on `sessions.get` says which it is (`one_shot`, `interactive`, or null for a
 session started in a terminal or with `--no-agent`). Under `--read-only` only the

@@ -175,8 +175,8 @@ class TestDeclarativeMerge(CurateCase):
                 curate.merge(self.cfg, ["no-such-session"])
 
     def assert_main_plus_own(self, cur, own):
-        """Each repo's Curator worktree is main plus exactly the given own commit
-        subjects, with no merges."""
+        """Each repo's Curator worktree is the curated branch plus exactly the given own
+        commit subjects, with no merges."""
         for repo in self.cfg.repos():
             wt = os.path.join(self.root, cur, repo)
             log = subprocess.run(["git", "-C", wt, "log", "--format=%s", "main..HEAD"],

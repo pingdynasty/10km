@@ -615,7 +615,7 @@ class TestSessionSearch(SessionsBase):
 @testenv.slow
 class TestSessionWorktrees(SessionsBase):
     """M84: sessions.worktrees, per repo, on a session with commits, uncommitted files
-    and a moved main."""
+    and a moved curated branch."""
 
     def test_commits_files_and_moved_main(self):
         out = self.call(self.data, 'sessions.worktrees', name=sessionfixtures.ACTIVE)

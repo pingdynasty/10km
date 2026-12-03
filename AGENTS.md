@@ -32,13 +32,14 @@ To upgrade a running loop to a new 10km release, in an operator session:
    `docs/requirements.md` or in the operator's changes to the operator. Run the
    tests through `scripts/isolated make test` (docs/contributing.md, "Testing").
 3. Read `CHANGELOG.md`'s entries since the loop's previous version (`10km version`
-   before the merge) and do their upgrade steps with the merged release's 10km,
-   `loop/bin/10km` in the session's directory: the `10km` on your `PATH` is the
-   loop's previous one until the Curator merges the session. Then run its
-   `10km doctor`.
-4. `10km session done`, then `10km resume`: the next Dispatcher pass launches a
-   Curator, which merges the session into the loop repo's curated branch (see
-   [docs/usage.md](docs/usage.md), "In an operator session").
+   before the merge) and the 10km commit messages merged
+   (`git log <previous commit>..<release>`), and do their upgrade steps with the
+   merged release's 10km, `loop/bin/10km` in the session's directory: the `10km`
+   on your `PATH` is the loop's previous one until the Curator merges the session.
+   Then run its `10km doctor`.
+4. `10km session done <name>`, then `10km resume`: the next Dispatcher pass
+   launches a Curator, which merges the session into the loop repo's curated
+   branch (see [docs/usage.md](docs/usage.md), "In an operator session").
 
 ## Settings
 

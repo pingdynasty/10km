@@ -21,8 +21,9 @@ the loop repo (`central/loop`). Commit straight to each repo's curated branch.
    - `user.name` and `user.email`: the identity for the loop's commits;
    - remotes, if the loop pushes or the operator pulls.
    Then run `10km init`: it sets the curated branch where it is missing (to the
-   branch checked out) and generates the loop's git hooks, which session worktrees use. Do the same for `central/loop`
-   if the operator wants a different identity there.
+   branch checked out) and generates the loop's git hooks, which session worktrees
+   use. Do the same for `central/loop` if the operator wants a different identity
+   there.
 3. **Gates.** `WORKER_GATES` (Workers, before done) and `VALIDATION_GATES` (the
    Curator) in `loop.env` take one command per line, or `repo: command` to run in
    another repo (default: the first project repo); set one empty for no gates

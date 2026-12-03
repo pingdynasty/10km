@@ -4,9 +4,9 @@
 
 It clones the checkout into <dir>/central/loop, on a branch of the loop's own
 (default: <dir>'s name), the curated branch for the loop, so `main` keeps
-following the source and updates can be merged from it. In the clone, `local` is the checkout and `origin` the
-checkout's origin, both fetched from and never pushed to. It writes the loop's
-files:
+following the source and updates can be merged from it. In the clone, `local` is
+the checkout and `origin` the checkout's origin, both fetched from and never
+pushed to. It writes the loop's files:
 
 - central/loop/loop.env, the loop's own settings, from the template (no gates),
   committed on the loop's branch;

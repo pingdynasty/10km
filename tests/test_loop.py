@@ -733,7 +733,7 @@ class TestSessions(LoopCase):
     def test_detached_central_head_still_branches_from_main(self):
         subprocess.run(["git", "-C", self.cfg.repo_path("project"), "checkout", "-q", "--detach"],
                        check=True)
-        s = sessions.create(self.cfg, "operator", "mars")  # main was recorded at init
+        s = sessions.create(self.cfg, "operator", "mars")  # recorded at init: the curated branch
         self.assertTrue(os.path.isdir(os.path.join(s["working_directory"], "project")))
 
     def test_precondition_failure_has_msm_code(self):
