@@ -20,7 +20,7 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R8** Notification: Send the operator a message
 **R9** Escalation: Ask the operator or another agent role for assistance or a decision
 **R10** Status: Get a project status report
-**R394** `10km status --json` prints the status report as one JSON object, whose schema is in docs/usage.md; its `format` number changes only when a field is renamed, removed or changes meaning. It lists only the open issues assigned to the operator and the answered issues the operator raised, at most four of each, the rest counted by severity, and counts the other open issues by assignee role and type; long texts are cut with `...`.
+**R394** `10km status --json` prints the status report as one JSON object, whose schema is in docs/usage.md; its `format` number changes only when a field is renamed, removed or changes meaning. It lists only the open issues assigned to the operator and the answered issues the operator raised, at most four of each, the rest counted by severity, and counts the other open issues by assignee role and type (`format` 2); long texts are cut with `...`.
 **R399** Without a database, `10km status` exits non-zero with the reason on stderr.
 
 ## Git Repositories and File System
@@ -117,7 +117,7 @@ msm issue|audit get|list|create|update|remove ...  # R55
 **R56** Create calls take a string or JSON input and return a JSON representation of the created resource, or an error code and message.
 **R57** Update calls take a JSON input with the fields to be changed, and return a JSON representation of the updated resource, or an error code and message. **R58** Fields are cleared with null.
 **R59** Get and remove take an id. **R60** List takes an optional filter: a JSON object matched against fields, e.g. `{"status":"open"}`.
-**R61** `loop update` cannot change `phase`, `stopped`, `current_cycle` or `last_audit`.
+**R61** `loop update` cannot change `phase`, `stopped`, `current_cycle`, `last_audit` or `last_issue`.
 The state machine returns exit status:
 - **R62** 0 for success
 - **R63** 1 (EINVAL) for invalid arguments
@@ -141,8 +141,8 @@ The state machine returns exit status:
 **R81** Curating a Cycle sets `curated_at` and `status: closed`.
 **R82** Creating a Task sets `cycle`, `status: waiting`, and `created_at`.
 **R83** Updating a Task to `status: accepted|rejected` sets `curated_at`.
-**R84** Creating an Audit sets `id: (Loop.last_audit + 1)`, `created_at`, and `Loop.last_audit = id`.
-**R85** `msm init` sets `current_cycle = 0`, `last_audit = 0`, `empty_cycles = 0`, phase = curate, stopped = true.
+**R84** Creating an Audit sets `id: (Loop.last_audit + 1)`, `created_at`, and `Loop.last_audit = id`. Creating an Issue sets `id: (Loop.last_issue + 1)`, `status: open`, `created_at`, and `Loop.last_issue = id`; an empty or missing `type` is refused (R174).
+**R85** `msm init` sets `current_cycle = 0`, `last_audit = 0`, `last_issue = 0`, `empty_cycles = 0`, phase = curate, stopped = true.
 
 ### Callers
 **R86** Agents call msm with their session name in `LOOP_SESSION`, set by the Dispatcher. **R87** If that session is expired, cancelled, closed or doesn't exist, msm refuses any change with EPERM.
@@ -162,6 +162,7 @@ The state machine returns exit status:
 ```
 Loop    { current_cycle: number,  # R95
 	      last_audit: number,
+	      last_issue: number,
 	      empty_cycles: number,
 	      phase: plan|execute|curate, 
           stopped: boolean,
@@ -291,7 +292,7 @@ The script returns exit status:
 **R357** `msm session list` includes closed sessions, without their `agent_log`; its filter selects open ones with `{"closed": false}`. The Dispatcher, the Curator's scripts and the status report act on open sessions only.
 **R358** `10km metrics` reads past sessions from closed sessions; the usage log adds per-run figures.
 **R368** A kiro-cli run's usage line gives its turns as `num_turns`: its `session_info_update` events of kind `turn_end`, or, in a log with none, those of kind `turn_completion`. Its `duration_ms` and `credits` count each turn once (kiro-cli 3 reports a turn both in `turn_completion` and in `metadata`; `turn_completion` is used); its `credits` are kiro's last session total (`session_usage`) when the log has one. Like every usage figure they come from the last 1 MiB of the log, so a longer run's turns and time may be undercounted.
-**R359** A database created by an older 10km (an older `user_version`) is refused by every command, with a message giving its version and saying to use the 10km it was created with, except a version 3 database, which `10km init` migrates to version 4: its issues get ids from 1 in the order they were created and keep their titles, and with them the `ESC<n>` labels agents gave escalations; notification keys naming an issue are renamed to its new id.
+**R359** A database created by an older 10km (an older `user_version`) is refused by every command, with a message giving its version and saying to use the 10km it was created with.
 **R360** An operator session's `kind` says how its agent is launched: `one_shot` (`10km session start --detach`) or `interactive` (`--terminal`); null for one started in a shell or without an agent, and for other roles. It is given to `session create` and never changes.
 
 ## Dispatcher
@@ -337,9 +338,9 @@ Notes:
 **R313** `msm loop resume` refuses with EPERM while a blocking issue assigned to the operator is open; an answered one doesn't count.
 
 ### Budget
-**R375** Each Dispatcher pass, after recording usage, checks the budget when one is set (R374), whether or not the loop is stopped. When spend has reached it, the Dispatcher stops the loop (`loop stop`, with a reason naming the budget; a stopped loop keeps its first reason, R382), and creates a blocking escalation to the operator, titled `Budget reached: <spent> of <total> <unit> spent`, unless one is open. It notifies the operator (critical) once for each such escalation. Only open issues assigned to the operator, without an `assigner_session` (the Dispatcher's) and titled `Budget reached:`, count as the budget's. The check never stops a pass: if it fails, the Dispatcher logs it, notifies once (critical) and launches as usual.
-**R376** When spend has reached 90% of the budget but not the budget, the Dispatcher creates a high escalation to the operator, `Budget nearly reached: <spent> of <total> <unit> spent (<n>%)`, once for each budget total, whatever becomes of it: raising the total allows a new one at its own 90%. It doesn't notify.
-**R377** The operator answers a reached budget by raising or removing it (`10km config set budget.total <amount>`, `10km config unset budget.total`), then answering or resolving the escalation, then resuming the loop, which R313 refuses while a blocking issue assigned to the operator is open. While spend still reaches the budget, each pass raises a new escalation when none is open, so the loop can't be resumed until the budget is raised or removed. Stopping the loop doesn't stop running agents, whose usage counts once they exit, so spend can pass the budget.
+**R375** Each Dispatcher pass, after recording usage, checks the budget when one is set (R374), whether or not the loop is stopped. When spend has reached it, the Dispatcher stops the loop (`loop stop`, with a reason naming the budget; a stopped loop keeps its first reason, R382), and creates a blocking escalation to the operator, titled `Budget reached: <spent> of <total> <unit> spent`, unless one is open. It notifies the operator (critical) once for each such escalation. An issue is the budget's when it is assigned to the operator, has no `assigner_session` (the Dispatcher's), and its title starts with `Budget reached:`. The check never stops a pass: if it fails, the Dispatcher logs it, notifies once (critical) and launches as usual.
+**R376** When spend has reached 90% of the budget but not the budget, the Dispatcher creates a high escalation to the operator, `Budget nearly reached: <spent> of <total> <unit> spent (<n>%)`, once for each budget total, whatever becomes of it: raising the total allows a new one at its own 90%; past ones are found as R375 finds the budget's, by the `Budget nearly reached:` title. It doesn't notify.
+**R377** The operator answers a reached budget by raising or removing it (`10km config set budget.total <amount>`, `10km config unset budget.total`), then resolving the escalation, then resuming the loop, which R313 refuses while a blocking issue assigned to the operator is open. While spend still reaches the budget, each pass raises a new escalation when none is open, so the loop can't be resumed until the budget is raised or removed. Stopping the loop doesn't stop running agents, whose usage counts once they exit, so spend can pass the budget.
 **R378** A `BUDGET_TOTAL` that isn't a number above 0 is not checked: the Dispatcher notifies the operator (critical) once, until the budget is valid or unset again, and the status report says so.
 **R379** The status report shows a budget line when a budget is set: spent, total, unit and the percentage spent, and, when credits are counted while some runs reported dollars, that the dollars are not counted.
 
@@ -356,9 +357,9 @@ Notes:
 
 
 ## Issues
-**R174** An issue's `type` is a label, never empty; msm treats every type alike. By convention, kept in the prompts, the loop uses two: `escalation`, a request for help or a decision (R9), and `backlog`, work for later.
-**R409** An issue's id is the loop's next number, from 1, never reused.
-**R411** Only escalations are assigned to the operator, so an issue assigned to the operator is an operator escalation. msm doesn't check this (R174); msm, the Dispatcher and the status report recognise operator escalations by their assignee.
+**R174** An issue's `type` is a label, never empty; msm treats every type alike. By convention the loop uses `escalation`, a request for help or a decision (R9), and `backlog`, work for later: the prompts say when agents use each, and 10km's own issues (R158, R375, R376, M61) follow it.
+**R409** An issue's id is the loop's next number, from 1, never reused. It is the issue's only number: agents and 10km refer to an issue by its id, in text as `issue<id>` (`issue12`), and titles carry no other number.
+**R411** An operator escalation is an issue assigned to the operator, whatever its type: by convention (R174) only escalations are assigned to the operator, and msm doesn't check this. msm, the Dispatcher and the status report recognise operator escalations only by their assignee.
 **R412** The common prompt tells every role how and when to create backlog items and escalations; each role's prompt says how it handles the issues assigned to it.
 **R175** Issues from unmerged work (expired, incomplete, or rejected) should reference its branch.
 **R314** An issue's status goes open, then answered, then resolved.
@@ -374,7 +375,7 @@ Notes:
 
 ## Backlog
 **R179** Agents and operators can create backlog items.
-**R410** Each backlog item is one scope with a Definition of Done. Once the work its title names is done, the item is resolved (R318, R406) and any remaining work goes into new backlog items.
+**R410** Each backlog item is one scope: its title names the work, and its description gives that work's Definition of Done. Once that is met, the item is resolved (R318, R406), and any work left over goes into new backlog items.
 **R181** If the backlog reaches a certain size, the planner shall prioritise backlog items or prune them.
 **R182** Backlog items should indicate under what conditions they become urgent.
 **R407** The Planner replaces a backlog item that holds more than one scope with one item per scope, and resolves the original.
@@ -390,9 +391,9 @@ Notes:
 **R191** It plans the cycle tasks.
 **R192** It may plan tasks from backlog items:
 - **R193** if the item has a branch, rebase it on the Planner branch and use as the task branch
-- **R194** name the item's id in the task's instructions, which links the task to the item, and leave the item open until its title's work is done (R406)
+- **R194** name the item in the task's instructions as `issue<id>` (R409), which links the task to the item, and leave the item open until it is done (R406, R410)
 **R195** It creates a new cycle with headline and tasks, or empty if there is no work to do, unless R404 applies.
-**R404** If no work can proceed, because the remaining work waits on open operator escalations or the project is done, it creates no cycle and changes no files: it creates one blocking operator escalation whose title starts with its reason, `blocked` or `done`, and lists what the loop waits for, by issue id, notifies the operator, stops the loop with that reason, and sets its session to done. It decides this before acting on answered issues, and leaves them unresolved for the next Planner. Work that can proceed is planned even while other work waits on the operator; an empty cycle is planned only if no work can proceed and nothing waits on the operator.
+**R404** If no work can proceed, because the remaining work waits on open operator escalations or the project is done, it creates no cycle and changes no files: it creates one blocking operator escalation whose title starts with its reason, `blocked` or `done`, and lists what the loop waits for, each as `issue<id>`, notifies the operator, stops the loop with that reason, and sets its session to done. It decides this before acting on answered issues, and leaves them unresolved for the next Planner. Work that can proceed is planned even while other work waits on the operator; an empty cycle is planned only if no work can proceed and nothing waits on the operator.
 **R196** It sets its session to done (sets phase = execute, or curate if there are no tasks; the phase stays plan if it created no cycle).
 
 ## Worker
@@ -451,7 +452,7 @@ If any gate fails:
 **R243** Step 8: Assess
 **R244** It evaluates milestones, goals and deliverables
 **R245** It may update the plan and backlog.
-**R406** It resolves each backlog item whose title's work a merged task has done, and files any remaining work as new backlog items (R410). An item whose title's work isn't done stays open.
+**R406** It resolves each backlog item a merged task names (R194) whose Definition of Done is met, filing any work left over as new backlog items (R410); an item not yet done stays open.
 **R246** It may answer or resolve issues assigned to it.
 **R247** If the project is done, or `Loop.empty_cycles` has reached the configured idle limit, create a blocking operator escalation. A Planner raises one too, and stops the loop itself, when the project is done or the remaining work waits on the operator (R404); the idle limit is the backstop for empty cycles.
 **R248** If there are open blocking operator escalations, notify the operator, once for each escalation, whichever role notifies: a Planner notifies the operator of the escalation it raises (R404).
@@ -460,7 +461,7 @@ If any gate fails:
 **R250** The script fast-forwards the curated branch onto the Curator branch in each project repo, then in the loop repo.
 If the selection includes a Planner session:
 - **R251** run `cycle curate` with the report and the task verdicts.
-**R252** The agent passes any task verdicts and the cycle report as arguments. **R253** It publishes even if nothing was selected, so that its own plan and backlog updates reach the curated branch.
+**R252** The agent passes any task verdicts and the cycle report as arguments. **R253** It publishes even if nothing was selected, so that its own plan updates reach the curated branch.
 
 **R254** Step 10: Cleanup (script `curate-cleanup`)
 **R255** It updates central worktrees.
