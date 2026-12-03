@@ -34,8 +34,9 @@ class BranchNotSet(GitError):
 
 
 def configured_branch(path):
-    """The branch a repo's tenkm.curatedBranch names, or None. One git call."""
-    rc, out, _ = run(path, "config", "--get", BRANCH_KEY)
+    """The branch a repo's own tenkm.curatedBranch names (not a global one), or None.
+    One git call."""
+    rc, out, _ = run(path, "config", "--local", "--get", BRANCH_KEY)
     return out if rc == 0 and out else None
 
 
@@ -50,10 +51,12 @@ def old_branch_keys(path):
     return found
 
 
-def branch_not_set(repo, path):
+def branch_not_set(repo, path, detached=False):
+    """What to say of a repo without tenkm.curatedBranch, and how to set it."""
     return (f"repo {repo}: {BRANCH_KEY} is not set in {path}: set it to the branch the "
-            f"loop merges into (`git -C {path} config {BRANCH_KEY} <branch>`), or run "
-            "10km init to set the branch checked out there")
+            f"loop merges into (`git -C {path} config {BRANCH_KEY} <branch>`)"
+            + (", since no branch is checked out there" if detached else
+               ", or run 10km init to set the branch checked out there"))
 
 
 def main_branch(cfg, repo):

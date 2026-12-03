@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
@@ -48,6 +49,16 @@ class TestCuratedBranch(unittest.TestCase):
         self.assertIn(f"git -C {self.repo} config tenkm.curatedBranch <branch>", str(e.exception))
         self.assertIsInstance(e.exception, gitutil.GitError)
 
+    def test_a_global_value_does_not_count(self):  # R19
+        home = tempfile.mkdtemp(prefix="10km-home-")
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        gitconfig = os.path.join(home, "gitconfig")
+        with open(gitconfig, "w") as f:
+            f.write("[tenkm]\n\tcuratedBranch = trunk\n")
+        with mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=gitconfig):
+            self.assertIsNone(gitutil.configured_branch(self.repo))
+            self.assertEqual(self.migrated(), ("trunk", None, None))  # set in the repo
+
     def test_not_a_repo(self):
         self.assertIsNone(gitutil.configured_branch(os.path.join(self.repo, "missing")))
         self.assertEqual(gitutil.old_branch_keys(os.path.join(self.repo, "missing")), {})
@@ -79,6 +90,19 @@ class TestCuratedBranch(unittest.TestCase):
 
     def test_init_sets_the_checked_out_branch_where_nothing_is_set(self):  # R405
         self.assertEqual(self.migrated(), ("trunk", None, None))
+
+    def test_init_replaces_an_empty_value(self):  # R405
+        self.config("tenkm.curatedBranch", "main")
+        self.config("--add", "tenkm.curatedBranch", "")  # the last value, empty: unset
+        self.assertEqual(self.migrated(), ("trunk", None, None))
+        self.assertEqual(self.config("--get-all", "tenkm.curatedBranch"), "trunk")
+
+    def test_init_says_what_to_do_on_a_detached_head(self):  # R405 R19
+        subprocess.run(["git", "-C", self.repo, "checkout", "-q", "--detach"], check=True)
+        with self.assertRaises(gitutil.BranchNotSet) as e:
+            init.record_branch(self.repo, "project")
+        self.assertIn("repo project: tenkm.curatedBranch is not set", str(e.exception))
+        self.assertIn("no branch is checked out", str(e.exception))
 
 
 if __name__ == "__main__":

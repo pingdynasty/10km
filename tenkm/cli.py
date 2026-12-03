@@ -49,8 +49,8 @@ import os
 import subprocess
 import sys
 
-from . import (config, control, dispatch, doctor, init, launchtest, metrics, msm, notify,
-               opsessions, sessions, status)
+from . import (config, control, dispatch, doctor, gitutil, init, launchtest, metrics, msm,
+               notify, opsessions, sessions, status)
 
 
 def _session(argv, cfg):
@@ -187,6 +187,9 @@ def _kickoff(argv, cfg):
     except msm.MSMError as e:
         print(f"{e.code}: {e.message}", file=sys.stderr)
         return e.code
+    except gitutil.GitError as e:
+        print(e, file=sys.stderr)
+        return 1
     loop = cfg.repo_path("loop")
     intro = (f"You are running the kickoff of a 10km loop, as the operator's agent, in the "
              f"central loop worktree {loop}. Read prompts/kickoff.md there and follow it.")
@@ -282,6 +285,9 @@ def main(argv=None):
         except msm.MSMError as e:
             print(f"{e.code}: {e.message}", file=sys.stderr)
             return e.code
+        except gitutil.GitError as e:
+            print(e, file=sys.stderr)
+            return 1
         return 0
     if command == "status":
         return _status(args, cfg)

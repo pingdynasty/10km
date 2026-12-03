@@ -135,6 +135,7 @@ MAP = {
         "test_an_unwritten_prompt_counts_as_a_quick_death",
         "test_a_launcher_failure_counts_as_a_quick_death",
         "test_failed_launches_and_quick_deaths_make_one_streak",
+        "test_a_long_streak_of_failed_launches_keeps_its_notice_key",
         "test_resume_or_a_long_lived_launch_ends_a_streak_of_failed_launches")],
     # Notes
     "R161": [DEAD_PLANNER, TIME_OUT,

@@ -307,7 +307,7 @@ def main(cfg, argv=()):
     if fixing:
         try:
             done = fix(cfg)
-        except (configcmd.ConfigError, msm.MSMError, OSError) as e:
+        except (configcmd.ConfigError, msm.MSMError, OSError, gitutil.GitError) as e:
             print(f"10km doctor --fix: {getattr(e, 'message', e)}", file=sys.stderr)
             return 1
         for line in done or ["nothing to fix"]:

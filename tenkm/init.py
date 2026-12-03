@@ -166,21 +166,25 @@ def register(cfg):
     report = {}
     for repo in cfg.repos():
         path = cfg.repo_path(repo)
-        record_branch(path)
+        record_branch(path, repo)
         install_hooks(path, hooks)
         report[repo] = gitutil.main_branch(cfg, repo)
     return report
 
 
-def record_branch(path):
+def record_branch(path, repo=None):
     """Set a repo's tenkm.curatedBranch, if unset, to its old name's value
     (tenkm.defaultBranch, else tenkm.mainBranch), else the checked-out branch; then
-    unset the old names. Idempotent."""
+    unset the old names. Idempotent. BranchNotSet if there is none to set."""
     old = gitutil.old_branch_keys(path)
     if not gitutil.configured_branch(path):
         branch = next((old[k] for k in gitutil.OLD_BRANCH_KEYS if old.get(k)), None)
-        gitutil.git(path, "config", gitutil.BRANCH_KEY,
-                    branch or gitutil.git(path, "symbolic-ref", "--short", "HEAD"))
+        if not branch:
+            rc, branch, _ = gitutil.run(path, "symbolic-ref", "--short", "HEAD")
+            if rc != 0 or not branch:  # detached: nothing to take it from
+                raise gitutil.BranchNotSet(gitutil.branch_not_set(
+                    repo or os.path.basename(path), path, detached=True))
+        gitutil.git(path, "config", "--local", "--replace-all", gitutil.BRANCH_KEY, branch)
     for key in old:
         gitutil.git(path, "config", "--unset-all", key)
 

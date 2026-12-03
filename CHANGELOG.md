@@ -29,6 +29,8 @@ The notable changes in each release of 10km. The format follows
   Before, only sessions that expired counted, so a launch failing every pass was
   retried every pass without end. They are recorded in
   `.10km/launch-failures.json`, and the hold's notice gives the last launch error.
+  A session still running past `LAUNCH_FAIL_WINDOW` now ends a streak too, as one
+  that ended after living that long does.
 
 ## [0.2.3] - 2026-12-02
 

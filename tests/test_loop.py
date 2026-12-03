@@ -700,6 +700,16 @@ class TestSessions(LoopCase):
         with self.m() as m:
             self.assertEqual(m.list("session"), [])
 
+    def test_read_views_show_an_unset_branch_setting(self):  # R19
+        from tenkm import metrics, status
+        subprocess.run(["git", "-C", self.cfg.repo_path("project"), "config", "--unset",
+                        "tenkm.curatedBranch"], check=True)
+        data = status.collect(self.cfg)
+        [project] = [r for r in data["repos"] if r["name"] == "project"]
+        self.assertEqual((project["branch"], project["commit"]), ("", None))
+        self.assertIn("(tenkm.curatedBranch not set)", status.text(data))
+        self.assertEqual({r for r, *_ in metrics.trailer_commits(self.cfg)}, {"loop"})
+
     def test_git_failure_rolls_back(self):
         subprocess.run(["git", "-C", self.cfg.repo_path("project"), "config",
                         "tenkm.curatedBranch", "no-such-branch"], check=True)

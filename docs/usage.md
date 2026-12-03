@@ -292,7 +292,7 @@ The JSON has the same content and cuts as the text report. Without a database, `
                "title": "...", "answered_at": "..."}],   answered: at most 4, as escalations
  "answered_more": {"blocking": 0, "high": 0, "low": 0},     the rest, by severity
  "audits": {"count": 0, "last_at": null},
- "repos": [{"name": "loop", "branch": "main", "commit": "47b55b0",   each repo's main branch;
+ "repos": [{"name": "loop", "branch": "main", "commit": "47b55b0",   each repo's main branch ("": unset);
             "committed_at": "2026-11-15T18:47:10Z",                 commit, committed_at and
             "subject": "Kickoff: goals, plan and settings"}]        subject null: no commits
 }

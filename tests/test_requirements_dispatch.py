@@ -654,6 +654,21 @@ class TestLaunchBackoff(LoopCase):
         self.assertEqual(len(dispatch.Pass(self.cfg, now=end).quick_deaths("curator")), 3)
         self.assert_held_with_error(end, "launcher: no such terminal")
 
+    def test_a_long_streak_of_failed_launches_keeps_its_notice_key(self):  # R401
+        keys = []
+        with mock.patch.object(dispatch, "KEPT_FAILURES", 4), redirect_stdout(StringIO()):
+            for i in range(10):  # more than are kept
+                p = dispatch.Pass(self.cfg, now=self.T0 + timedelta(hours=i))
+                p.held("curator")
+                keys += [n[3] for n in p.notices]
+                p.failed("curator", f"boom {i}")
+            self.assertEqual(len(dispatch.launch_failures(self.cfg, "curator")), 4)
+            p = dispatch.Pass(self.cfg, now=self.T0 + timedelta(hours=9, seconds=10))
+            self.assertTrue(p.held("curator"))
+            keys += [n[3] for n in p.notices]
+        self.assertEqual(set(keys), {"launch-held-curator-failed-20260105T120000Z"})
+        self.assertIn("boom 9", p.notices[0][1])
+
     def test_failed_launches_and_quick_deaths_make_one_streak(self):  # R401
         end = self.seed("curator", self.quick(2))
         dispatch.record_launch_failure(self.cfg, "curator", "boom", now=end + timedelta(seconds=60))
