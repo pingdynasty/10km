@@ -20,8 +20,8 @@ The notable changes in each release of 10km. The format follows
 - In the same session, search the loop's own adapted prompts and scripts for
   `tenkm.defaultBranch` and `tenkm.mainBranch`, and read the branch with
   `git config --get tenkm.curatedBranch` instead.
-- Once the Curator has merged the release, run `10km doctor --fix`: it removes the
-  old names, which `10km doctor` warns of until then.
+- Once the Curator has merged the release, run `10km doctor --fix` (the loop's own,
+  on `PATH`): it removes the old names, which `10km doctor` warns of until then.
 
 ### Changed
 
@@ -37,7 +37,8 @@ The notable changes in each release of 10km. The format follows
 ### Fixed
 
 - Failed launches count toward a role's launch hold (R401) as quick deaths, and
-  the hold's notice gives the latest launch error. Before, only sessions that
+  when the newest quick death is a failed launch, the hold's notice gives its
+  error. Before, only sessions that
   expired soon after launch counted, so a launch that failed every pass (a session
   that couldn't be created, say) was retried every pass without end. A session
   still running past `LAUNCH_FAIL_WINDOW` now ends a streak, as one that ended

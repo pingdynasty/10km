@@ -143,7 +143,7 @@ def check_main_branch(cfg, repo, name):
     old = gitutil.old_branch_keys(path)
     branch = gitutil.configured_branch(path)
     if not branch:
-        if old:
+        if any(old.values()):  # init takes it from there
             return False, name, (f"{gitutil.BRANCH_KEY} not set, only its old name "
                                  f"{', '.join(old)}; run 10km init")
         detached = not gitutil.ok(path, "symbolic-ref", "-q", "HEAD")
@@ -152,9 +152,10 @@ def check_main_branch(cfg, repo, name):
         return False, name, f"{branch}: no such branch"
     if old:
         unset = " && ".join(f"git -C {path} config --unset-all {k}" for k in old)
-        return WARN, name, (f"{branch}; the old name {', '.join(old)} is still set, for "
-                            f"agents on older prompts: once none runs, `{unset}`, or "
-                            "`10km doctor --fix`")
+        values = ", ".join(f"{k} = {v}" for k, v in old.items())
+        return WARN, name, (f"{branch}; the old name is still set ({values}), for agents on "
+                            "the previous release's prompts: once the Curator has merged "
+                            f"this release, remove it with `{unset}`, or `10km doctor --fix`")
     return True, name, branch
 
 
@@ -289,6 +290,7 @@ def fix(cfg):
                 configcmd._write(cfg, changed)
     if os.path.isdir(cfg.central) and shutil.which("git") \
             and os.path.exists(os.path.join(cfg.repo_path("loop"), ".git")):
+        had = {r for r in cfg.repos() if gitutil.configured_branch(cfg.repo_path(r))}
         unregistered = [name for good, name, detail in check_repos(cfg)
                         if not good and "run 10km init" in detail]
         missing_db = not os.path.exists(cfg.db)
@@ -309,11 +311,30 @@ def fix(cfg):
                             + ")")
             except gitutil.BranchNotSet as e:  # the rest is done; the check says how
                 done.append(f"repos: ran `10km init`, but {e}")
-        for repo in cfg.repos():
-            removed = init.unset_old_branch_keys(cfg.repo_path(repo))
-            if removed:
-                done.append(f"repo {repo}: removed {', '.join(removed)}, the old name of "
-                            f"{gitutil.BRANCH_KEY}")
+        done += remove_old_branch_keys(cfg, had)
+    return done
+
+
+def remove_old_branch_keys(cfg, had):
+    """Remove the old names of tenkm.curatedBranch from the repos in `had` (those
+    that had it before this --fix), but only when this is the loop's own 10km (its
+    central/loop): before the Curator has merged the upgrade, agents the previous
+    release launches still read them. What was done, as fix lines."""
+    own = os.path.realpath(config.CODE_ROOT) == os.path.realpath(cfg.repo_path("loop"))
+    done = []
+    for repo in cfg.repos():
+        path = cfg.repo_path(repo)
+        old = gitutil.old_branch_keys(path)
+        if not old or repo not in had:
+            continue
+        if not own:
+            done.append(f"repo {repo}: kept {', '.join(old)}, the old name of "
+                        f"{gitutil.BRANCH_KEY}, until the Curator has merged this release "
+                        "(then run the loop's own `10km doctor --fix`)")
+            continue
+        removed = init.unset_old_branch_keys(path)
+        done.append(f"repo {repo}: removed {', '.join(removed)}, the old name of "
+                    f"{gitutil.BRANCH_KEY}")
     return done
 
 

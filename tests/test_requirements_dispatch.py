@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 from unittest import mock
@@ -692,15 +692,18 @@ class TestLaunchBackoff(LoopCase):
         with self.m() as m:
             m.loop_start()
             m.loop_stop("operator")
-        order = []
-        real_reset = dispatch.reset_launches
-        with mock.patch("tenkm.dispatch.reset_launches",
-                        side_effect=lambda *a, **k: (order.append("reset"), real_reset(*a, **k))), \
-                mock.patch("tenkm.msm.MSM.loop_resume", autospec=True,
-                           side_effect=lambda self: order.append("resume")), \
+        resumed = []
+        with mock.patch("tenkm.msm.MSM.loop_resume", autospec=True,
+                        side_effect=msm.MSMError(msm.EPERM, "refused")), \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertEqual(control.resume(self.cfg), msm.EPERM)
+        self.assertIsNone(dispatch.launches_reset(self.cfg))  # refused: no reset
+        with mock.patch("tenkm.msm.MSM.loop_resume", autospec=True,
+                        side_effect=lambda self: resumed.append(datetime.now(timezone.utc))), \
                 redirect_stdout(StringIO()):
             self.assertEqual(control.resume(self.cfg), 0)
-        self.assertEqual(order, ["reset", "resume"])  # no launch runs before the reset
+        # The reset is as of before the loop resumed, so no launch after it is older.
+        self.assertLessEqual(dispatch.launches_reset(self.cfg), resumed[0])
         p = dispatch.Pass(self.cfg)
         p.now -= timedelta(hours=1)  # a pass that began before the resume
         p.failed("curator", "boom")  # stamped when it fails: not before the reset

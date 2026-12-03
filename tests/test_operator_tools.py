@@ -141,17 +141,20 @@ class TestDoctor(OperatorCase):
         ok, detail = self.lines(p)["repo project curated branch"]
         self.assertFalse(ok)
         self.assertIn("run 10km init", detail)
-        self.loop.ok("10km", "init")                       # takes the old value, keeps it
+        p = self.tenkm("doctor", "--fix")                  # runs init: takes the old value
         self.assertEqual(self.loop.git(project, "config", "tenkm.curatedBranch"), branch)
         self.assertEqual(self.loop.git(project, "config", "tenkm.defaultBranch"), branch)
-        p = self.tenkm("doctor")
-        self.assertExit(p, 0)                              # a warning doesn't fail
         ok, detail = self.lines(p)["repo project curated branch"]
-        self.assertEqual(ok, "warn")
+        self.assertEqual(ok, "warn")                       # kept, and a warning doesn't fail
+        self.assertExit(p, 0)
         self.assertIn(f"git -C {project} config --unset-all tenkm.defaultBranch", detail)
-        p = self.tenkm("doctor", "--fix")
-        self.assertIn("removed tenkm.defaultBranch", p.stdout)
-        self.assertEqual(self.lines(p)["repo project curated branch"], (True, branch))
+        p = self.tenkm("doctor", "--fix")                  # not the loop's own 10km: kept
+        self.assertIn("kept tenkm.defaultBranch", p.stdout)
+        self.assertEqual(self.loop.git(project, "config", "tenkm.defaultBranch"), branch)
+        own = subprocess.run([os.path.join(self.loop.repo("loop"), "bin", "10km"), "doctor",
+                              "--fix"], env=self.loop.env, capture_output=True, text=True)
+        self.assertIn("removed tenkm.defaultBranch", own.stdout, own.stderr)  # merged: removed
+        self.assertEqual(self.lines(own)["repo project curated branch"], (True, branch))
         self.assertEqual(gitutil.old_branch_keys(project), {})
 
     @testenv.slow
