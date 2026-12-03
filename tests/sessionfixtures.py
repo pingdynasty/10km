@@ -7,8 +7,8 @@ golden files were made from.
 make_loop(root) builds a loop root with .10km/loop.db and usage.jsonl, and central/
 with two repos, made as 10km makes them (deterministic, as mtvfixtures' repos):
 
-  central/loop   main branch `main` (tenkm.curatedBranch, as 10km init records it)
-  central/proj   main branch `trunk` (tenkm.curatedBranch), checked out
+  central/loop   curated branch `main` (tenkm.curatedBranch, as 10km init records it)
+  central/proj   curated branch `trunk` (tenkm.curatedBranch), checked out
 
 and these sessions:
 
@@ -21,7 +21,7 @@ and these sessions:
            (TERMINAL_LOG: text, colours, CR LF and a non-UTF-8 byte) for
            sessions.terminal_read (M97)
   REMOVED  operator, removed from loop.db: known from its usage line, with
-           Loop-Session trailer commits on both main branches
+           Loop-Session trailer commits on both curated branches
   TRAILERS operator, removed, known only from a trailer commit on proj's main
   ONESHOT  operator, active, one-shot, no worktrees: its agent exited 3 (agent.json, M110)
   CANCELLED operator, cancelled and closed (H6): its row in loop.db (status cancelled,

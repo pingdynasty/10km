@@ -5,7 +5,7 @@ Harness usage is tokens and cost (Claude Code) or credits (kiro-cli).
 Closed sessions stay in the sessions table with their times (H8); task and cycle
 rows add outcomes, usage.jsonl (tenkm.usage) the per-run figures, and the action
 log's session lines fill in what a row lacks. Commits are counted by Loop-Session
-trailer on each repo's main branch.
+trailer on each repo's curated branch.
 
     data = metrics.collect(cfg, cycle=None)   # {"sessions", "summary", "notes"}
     print(metrics.text(data))
@@ -43,7 +43,7 @@ def read_jsonl(path):
 
 
 def trailer_commits(cfg):
-    """Each commit on each repo's main branch, newest first per repo, as
+    """Each commit on each repo's curated branch, newest first per repo, as
     (repo, sha, epoch seconds or None, subject, {session names in its Loop-Session
     trailers}). Also behind sessions.get's `commits` (M85)."""
     for repo in cfg.repos():
@@ -73,7 +73,7 @@ def trailer_commits(cfg):
 
 def commits_by_session(cfg):
     """({session: {repo: count}}, {session: latest commit time}) from the
-    Loop-Session trailers on each repo's main branch."""
+    Loop-Session trailers on each repo's curated branch."""
     found, latest = {}, {}
     for repo, _, ct, _, names in trailer_commits(cfg):
         try:

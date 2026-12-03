@@ -144,7 +144,7 @@ class TestReadTools(ReadCase):
         self.assertIn("no worktree of proj", broken["content"][0]["text"])
         removed = c.tool("sessions.get", {"name": sessionfixtures.REMOVED})
         self.assertEqual(len(removed["structuredContent"]["commits"]), 3)
-        self.assertIn("3 commits on main", removed["content"][0]["text"])
+        self.assertIn("3 commits on the curated branches", removed["content"][0]["text"])
         # M110, M111: exit_code and cancelled, through the server and in the summary.
         oneshot = c.tool("sessions.get", {"name": sessionfixtures.ONESHOT})
         self.assertEqual((oneshot["structuredContent"]["exit_code"], oneshot["structuredContent"]["cancelled"]),

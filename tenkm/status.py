@@ -131,7 +131,7 @@ def _inactive(s):
 
 
 def _repos(cfg):
-    """Each repo's main branch and its latest commit."""
+    """Each repo's curated branch and its latest commit."""
     rows = []
     for repo in cfg.repos():
         path = cfg.repo_path(repo)

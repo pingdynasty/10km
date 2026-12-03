@@ -456,7 +456,7 @@ class TestPublish(CurateScriptCase):
         self.loop.git(central, "commit", "-q", "-m", "Hotfix")
         moved = self.main("project")
         args = ("--report", "r", "--accepted", w1, "--rejected", w2)
-        self.assertFails(self.step(cur, "publish", *args), 1, "main has moved")
+        self.assertFails(self.step(cur, "publish", *args), 1, "the curated branch has moved")
         self.assertEqual(self.main("project"), moved)
         self.step_ok(cur, "merge", self.loop.sessions("planner")[0]["name"], w1)
         self.step_ok(cur, "publish", *args)

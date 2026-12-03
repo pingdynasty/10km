@@ -60,9 +60,9 @@ done
 fail() { echo "FAIL: $1"; exit 1; }
 [ "$(msm cycle get 1 | jq -r .status)" = closed ] || fail "cycle 1 not closed"
 [ "$(msm cycle get 1 | jq -r '.tasks[0].status')" = accepted ] || fail "task not accepted"
-[ -f "$CENTRAL/project/hello.txt" ] || fail "worker output not on main"
+[ -f "$CENTRAL/project/hello.txt" ] || fail "worker output not on the curated branch"
 [ -f "$CENTRAL/loop/GOALS.md" ] || fail "kickoff goals missing"
-grep -q "smoke learning" "$CENTRAL/loop/LEARNINGS.md" || fail "auditor work not on main"
+grep -q "smoke learning" "$CENTRAL/loop/LEARNINGS.md" || fail "auditor work not on the curated branch"
 git -C "$CENTRAL/project" log --format=%B | grep -q '^Loop-Session: cycle1-worker1-' ||
   fail "no Loop-Session trailer"
 [ "$(msm audit list | jq length)" = 1 ] || fail "no audit"

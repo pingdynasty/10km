@@ -161,7 +161,7 @@ def run(cfg):
 
 def register(cfg):
     """Record each central repo's branch (tenkm.curatedBranch) and install the loop's
-    hooks, where not already set; the database isn't opened. {repo: main branch}."""
+    hooks, where not already set; the database isn't opened. {repo: curated branch}."""
     hooks = os.path.join(cfg.repo_path("loop"), "hooks")
     report = {}
     for repo in cfg.repos():

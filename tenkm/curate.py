@@ -113,7 +113,7 @@ def central_on_main(cfg, repo):
     branch = gitutil.main_branch(cfg, repo)
     rc, head, _ = gitutil.run(central, "symbolic-ref", "--short", "HEAD")
     if rc != 0 or head != branch:
-        raise CurateError(f"central/{repo} is not on its main branch {branch}")
+        raise CurateError(f"central/{repo} is not on its curated branch {branch}")
     return central
 
 
@@ -265,7 +265,7 @@ def merge(cfg, words):
 
 
 def behind_main(c, mains):
-    """True if main has moved past the Curator branch in some repo."""
+    """True if the curated branch has moved past the Curator branch in some repo."""
     return any(not gitutil.ok(c.worktree(r), "merge-base", "--is-ancestor", mains[r], "HEAD")
                for r in c.repos())
 
@@ -414,8 +414,8 @@ def _has_markers(path):
 
 
 def own_commits(c, state, repo, items, known, main):
-    """The Curator's own commits in a repo: not merges, not on main, not on an
-    included session branch, and not cherry-picked by curate-merge."""
+    """The Curator's own commits in a repo: not merges, not on the curated
+    branch, not on an included session branch, and not cherry-picked by curate-merge."""
     path = c.worktree(repo)
     exclude = [main] + [
         i.name for i in items if i.kind == "session" and i.name in known.get(repo, ())]
@@ -426,7 +426,7 @@ def own_commits(c, state, repo, items, known, main):
 
 
 def _rebuild(c, state, dropped, known, mains):
-    """Reset every repo to main, keeping the Curator's own commits for replay.
+    """Reset every repo to its curated branch, keeping the Curator's own commits for replay.
     Commits of the applied items and of the dropped ones are not own commits."""
     repos = c.repos()
     for repo in repos:
@@ -476,8 +476,8 @@ def publish(cfg, report="", accepted=(), rejected=()):
         if is_merged(central, c.name):
             continue  # already published
         if not gitutil.ok(central, "merge", "--ff-only", "-q", c.name):
-            raise CurateError(f"{repo}: main has moved; rerun curate-merge, validate, "
-                              "then publish")
+            raise CurateError(f"{repo}: the curated branch has moved; rerun curate-merge, "
+                              "validate, then publish")
         faults.point(f"publish:after-ff:{repo}")
     state = c.load()
     state["published"] = True
@@ -517,7 +517,7 @@ def _verdicts(cfg, selection, accepted, rejected):
 
 # --- Step 10: cleanup -------------------------------------------------------
 def cleanup(cfg):
-    """R256. Reports removed branches with commits that never reached main."""
+    """R256. Reports removed branches with commits that never reached the curated branch."""
     c = Curation(cfg)
     selection = c.selection()
     warnings = []

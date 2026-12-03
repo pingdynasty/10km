@@ -129,11 +129,11 @@ def check_config(cfg):
 
 
 def check_repo(cfg, repo):
-    """The central worktree, main branch and generated hooks of a repo."""
+    """The central worktree, curated branch and generated hooks of a repo."""
     path, name = cfg.repo_path(repo), f"repo {repo}"
     if not gitutil.ok(path, "rev-parse", "--is-inside-work-tree"):
         return [(False, name, f"{path}: not a git worktree")]
-    return [(True, name, path), check_main_branch(cfg, repo, f"{name} main branch"),
+    return [(True, name, path), check_main_branch(cfg, repo, f"{name} curated branch"),
             check_hooks(cfg, path, f"{name} hooks")]
 
 

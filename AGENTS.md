@@ -20,6 +20,26 @@ want to use `10km session start --no-agent` and close it with `10km session done
 Exceptions include creating backlog items and answering escalations, which can be 
 done directly with `msm issue`.
 
+## Upgrading the loop
+
+To upgrade a running loop to a new 10km release, in an operator session:
+
+1. `10km pause`, and let running agents finish (any still running keep the
+   prompts they were launched with).
+2. In the session's loop worktree, fetch 10km and merge the release tag or `main`
+   into the session branch, as `prompts/session.md` ("10km updates") says: keep the
+   loop's own adapted prompts and scripts, take 10km's code, and leave conflicts in
+   `docs/requirements.md` or in the operator's changes to the operator. Run the
+   tests through `scripts/isolated make test` (docs/contributing.md, "Testing").
+3. Read `CHANGELOG.md`'s entries since the loop's previous version (`10km version`
+   before the merge) and do their upgrade steps with the merged release's 10km,
+   `loop/bin/10km` in the session's directory: the `10km` on your `PATH` is the
+   loop's previous one until the Curator merges the session. Then run its
+   `10km doctor`.
+4. `10km session done`, then `10km resume`: the next Dispatcher pass launches a
+   Curator, which merges the session into the loop repo's curated branch (see
+   [docs/usage.md](docs/usage.md), "In an operator session").
+
 ## Settings
 
 `10km config list` shows every 10km setting and where it comes from, `config.json`

@@ -81,7 +81,8 @@ git clone <10km or your fork> ~/10km
 ```
 
 `10km create` clones 10km into `central/loop` on a branch of the loop's own (`myloop`;
-`--branch` to choose), so the loop's changes stay off `main`, and 10km's updates can be
+`--branch` to choose), the curated branch for the loop; `main` keeps following upstream
+10km, so the loop's changes stay off it, and 10km's updates can be
 merged from `origin` (where your 10km came from) or `local` (`~/10km`), both fetch
 only. It writes the loop's own settings (`central/loop/loop.env`: gates and project
 setup, changed through merges, which every agent gets in its environment at launch),

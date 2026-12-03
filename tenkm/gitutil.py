@@ -25,7 +25,7 @@ def ok(repo_dir, *args):
     return subprocess.run(["git", "-C", repo_dir, *args], capture_output=True).returncode == 0
 
 
-BRANCH_KEY = "tenkm.curatedBranch"  # the branch the loop curates into, its main (R19)
+BRANCH_KEY = "tenkm.curatedBranch"  # a repo's curated branch, which the loop merges into (R19)
 OLD_BRANCH_KEYS = ("tenkm.defaultBranch", "tenkm.mainBranch")  # renamed by 10km init
 
 
@@ -42,7 +42,8 @@ def configured_branch(path):
 
 def old_branch_keys(path):
     """{old key: value} for each old name of tenkm.curatedBranch in a repo's own config."""
-    rc, out, _ = run(path, "config", "--local", "--get-regexp", r"^tenkm\.(defaultbranch|mainbranch)$")
+    rc, out, _ = run(path, "config", "--local", "--get-regexp",
+                     r"^tenkm\.(defaultbranch|mainbranch)$")
     found = {}
     for line in (out.splitlines() if rc == 0 else []):
         key, _, value = line.partition(" ")
@@ -69,7 +70,7 @@ def main_branch(cfg, repo):
 
 
 def main_branches(cfg, repos):
-    """{repo: main_branch}, for a step to read once."""
+    """{repo: its curated branch (main_branch)}, for a step to read once."""
     return {repo: main_branch(cfg, repo) for repo in repos}
 
 

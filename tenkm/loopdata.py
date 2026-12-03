@@ -252,7 +252,7 @@ class LoopData:
         self.status_timeout = status_timeout
         self._repo_cache = {'t': 0, 'v': []}
         self._repo_lock = threading.Lock()
-        self.cfg = None  # tenkm Config (operator sessions' repos and main branches); see config
+        self.cfg = None  # tenkm Config (operator sessions' repos and curated branches); see config
 
     # ------------------------------------------------------------ database
     def check_db(self):
@@ -618,7 +618,7 @@ class LoopData:
         return self.cfg
 
     def trailer_commits(self, name):
-        """M85: the commits on each repo's main branch whose Loop-Session trailer names
+        """M85: the commits on each repo's curated branch whose Loop-Session trailer names
         the session, as `10km metrics` finds them: [{repo, sha, subject, time}], each
         repo's newest first."""
         from .metrics import trailer_commits
@@ -1189,16 +1189,17 @@ DESCRIPTIONS = {
                     'while it runs, before it has run, once closed, or when unknown); cancelled: true if '
                     'it was ended with `10km session cancel` (status cancelled), then with cancelled_at, '
                     'user and branches (each repo\'s kept branch and its last commit: the unmerged work); '
-                    'once closed, also commits: the commits on each repo\'s main branch whose '
+                    'once closed, also commits: the commits on each repo\'s curated branch whose '
                     'Loop-Session trailer names it.',
     'sessions.search': 'Sessions, open and closed (the loop\'s history), newest first, filtered by role, '
                        'cycle, status, closed, from/to (epoch seconds of started_at) and q (case-insensitive '
                        'substring of the name); one page (defaults: offset=0, limit=20, max 1000), each row with '
                        'its usage (runs, and summed agent time duration_ms, turns, input and output tokens), with '
                        'totals: cost_usd and credits summed over every matching session, kept apart.',
-    'sessions.worktrees': "A session's worktree of each repo: path, branch, the main branch and its commit, "
-                          'the commits on the branch not on main (newest first, at most max_commits, '
-                          'default 50; ahead counts them all), how many commits on main the branch lacks '
+    'sessions.worktrees': "A session's worktree of each repo: path, branch, the repo's curated branch "
+                          '(main_branch) and its commit, the commits on the branch not on the curated '
+                          'branch (newest first, at most max_commits, default 50; ahead counts them all), '
+                          'how many commits on the curated branch the branch lacks '
                           '(behind), uncommitted files as `git status --porcelain` lists them (at most '
                           'max_files, default 200) and a diffstat of the committed changes since the merge '
                           'base. Read-only.',

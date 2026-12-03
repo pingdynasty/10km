@@ -56,7 +56,7 @@ class TestDoctor(OperatorCase):
         checks = self.lines(p)
         for name in ("bash", "git", "python", "git version", "defaults.env", "loop.env",
                      "config.json", "repo loop",
-                     "repo project main branch", "repo project hooks", "database",
+                     "repo project curated branch", "repo project hooks", "database",
                      "launcher", "worker agent", "operator agent", "worker gate 1",
                      "worker gate 2"):
             self.assertIn(name, checks, p.stdout)
@@ -127,7 +127,7 @@ class TestDoctor(OperatorCase):
         checks = self.lines(p)
         self.assertFalse(checks["repo project hooks"][0])
         self.assertIn("run 10km init", checks["repo project hooks"][1])
-        self.assertEqual(checks["repo project main branch"], (False, "gone: no such branch"))
+        self.assertEqual(checks["repo project curated branch"], (False, "gone: no such branch"))
 
     @testenv.slow
     def test_an_old_branch_key_fails_until_init_renames_it(self):  # R405
@@ -137,13 +137,13 @@ class TestDoctor(OperatorCase):
         self.loop.git(project, "config", "tenkm.defaultBranch", branch)
         p = self.tenkm("doctor")
         self.assertExit(p, 1)
-        ok, detail = self.lines(p)["repo project main branch"]
+        ok, detail = self.lines(p)["repo project curated branch"]
         self.assertFalse(ok)
         self.assertIn("tenkm.defaultBranch", detail)
         self.assertIn("run 10km init", detail)
         self.loop.ok("10km", "init")                       # carries the old value over
         self.assertEqual(self.loop.git(project, "config", "tenkm.curatedBranch"), branch)
-        self.assertEqual(self.lines(self.tenkm("doctor"))["repo project main branch"],
+        self.assertEqual(self.lines(self.tenkm("doctor"))["repo project curated branch"],
                          (True, branch))
 
     def test_a_missing_branch_setting_fails_naming_the_repo_and_the_fix(self):  # R19
@@ -151,7 +151,7 @@ class TestDoctor(OperatorCase):
         self.loop.git(project, "config", "--unset", "tenkm.curatedBranch")
         p = self.tenkm("doctor")
         self.assertExit(p, 1)
-        ok, detail = self.lines(p)["repo project main branch"]
+        ok, detail = self.lines(p)["repo project curated branch"]
         self.assertFalse(ok)
         self.assertIn("repo project", detail)
         self.assertIn(f"git -C {project} config tenkm.curatedBranch <branch>", detail)

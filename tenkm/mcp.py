@@ -509,7 +509,7 @@ def _session_summary(d):
     where = (f"{s['role']}, {s['status']}" + (", closed" if s.get("closed") else "")
              if s else "record removed")
     return (f"sessions.get: {d['name']} ({where}), {_n(len(d['usage']), 'usage record')}"
-            + (f", {_n(len(d['commits']), 'commit')} on main" if "commits" in d else "")
+            + (f", {_n(len(d['commits']), 'commit')} on the curated branches" if "commits" in d else "")
             + (", cancelled" if d.get("cancelled") else "")
             + (f", agent exited {d['exit_code']}" if d.get("exit_code") is not None else ""))
 
@@ -580,7 +580,7 @@ def read_tools(cfg):
     from .loopdata import LoopData, Usage, read_tools as data_tools
     data = LoopData(cfg.root)
     data.db, data.usage = cfg.db, Usage(cfg.usage_log)  # MSM_DB and USAGE_LOG, as cfg
-    data.cfg = cfg  # repos and main branches for sessions.worktrees and commits (M84, M85)
+    data.cfg = cfg  # repos and curated branches for sessions.worktrees and commits (M84, M85)
     return [dict(t, summary=READ_SUMMARIES[t["name"]]) for t in data_tools(data)]
 
 
