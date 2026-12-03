@@ -7,6 +7,66 @@ The notable changes in each release of 10km. The format follows
 
 ## [Unreleased]
 
+### Upgrading
+
+- The database schema is now version 4, and every command but `10km init` refuses a
+  version 3 database, saying to run `10km init`. In the operator session that merges
+  this release, after `10km pause` and once every agent has finished (the migration
+  refuses while a Planner, Worker, Curator or Auditor session is active), run the
+  release's `loop/bin/10km init` in the session's directory (the `10km` on `PATH` is
+  the previous release until the Curator merges it), before `10km resume`. It
+  migrates the database, in one transaction, after a backup next to it,
+  `loop.db.v3-<UTC time>.bak`:
+  - each issue's uuid becomes a number, 1, 2, ..., by `created_at` (ties by insertion
+    order), and the loop's `last_issue` is the last one;
+  - each issue uuid in task instructions, issue descriptions and resolutions, and
+    cycle reports becomes `issue<id>`;
+  - titles are kept, agents' `ESC<n>` labels included, except the Dispatcher's own
+    budget escalations (no `assigner_session`), which lose their leading `ESC<n>: `;
+  - notification keys in `.10km/notices.json` that name an issue uuid
+    (`escalation-<uuid>`, `budget-reached-<uuid>`) name its number instead;
+  - the action log gets one `issue migrate` line per issue, mapping its uuid to its
+    number.
+  Rerunning it changes nothing. Until the Curator has merged the session, the
+  loop's previous 10km (the Curator's own scripts and `msm`) runs on the migrated
+  database and can't create issues: let that first Curator pass finish.
+- Adapted prompts: drop `ESCn` numbering from escalation titles (an issue's number is
+  its id: refer to issues as `issue<id>`, `issue12`), and drop `BACKLOG.md` (the
+  backlog is the open issues of type `backlog`; the file is no longer kept or read).
+  Read the issues assigned to a role by `assignee_role`, not by `type`. Compare the
+  loop's prompts with this release's `prompts/common.md` (which now says when and
+  how to create backlog items and escalations) and `prompts/escalation.md` (now only
+  how to write an escalation to the operator).
+- mtv needs a matching release: over MCP, issue ids are integers, and
+  `10km status --json` (and `status.get`) is format 2.
+
+### Changed
+
+- Generic issues (R174, R409-R412): an issue's `type` is any non-empty label (empty
+  or missing is EINVAL); msm, the Dispatcher and the status report treat every type
+  alike. `escalation` and `backlog` are the loop's conventions. An operator
+  escalation is any open issue assigned to the operator, whatever its type: it holds
+  `msm loop resume` when blocking (R313), counts for the budget (R375-R377), the
+  status report and notifications.
+- An issue's id is a number, `Loop.last_issue + 1`, never reused (R84, R85, R409):
+  `msm issue get 12` (or `issue12`). The Dispatcher no longer numbers escalations
+  `ESCn`: its titles carry no number (`Budget reached: ...`, `Agent may still be
+  running: ...`). `loop update` can't change `last_issue` (R61).
+- `10km status --json` is format 2 (R394): `escalations` lists the open issues
+  assigned to the operator, any type, each with its `type`; `other_escalations` and
+  `backlog_open` are replaced by `other_issues`, the other open issues counted by
+  `assignee_role` and `type`; issue ids are integers. The text report names issues
+  `issue<id>` and lists the other open issues per role and type.
+- MCP (M41, M43, M46, M47, M58, M59): issue ids are integers in every tool that
+  returns or takes one (`issues.list`, `issues.get`, `loop.live`'s `escalations` and
+  `backlog`, `status.get`, `issues.answer`, `issues.resolve`); `issues.list`'s `type`
+  is any label, matched exactly, or `all`; `loop.schema` reports version 4.
+- Prompts: `prompts/common.md` says, for every role, when and how to create backlog
+  items and escalations (search first; one scope per backlog item, with its
+  Definition of Done; only escalations go to the operator, and Workers escalate to
+  the Curator); each role reads the open issues assigned to it by assignee. No
+  prompt or doc keeps `BACKLOG.md` (R12, R180 removed).
+
 ## [0.3.0] - 2026-12-03
 
 ### Upgrading
