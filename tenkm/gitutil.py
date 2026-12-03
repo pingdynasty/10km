@@ -60,7 +60,7 @@ def branch_not_set(repo, path, detached=False):
                ", or run 10km init to set the branch checked out there"))
 
 
-def main_branch(cfg, repo):
+def curated_branch(cfg, repo):
     """The repo's tenkm.curatedBranch; BranchNotSet if it has none (no fallback)."""
     path = cfg.repo_path(repo)
     out = configured_branch(path)
@@ -69,9 +69,9 @@ def main_branch(cfg, repo):
     return out
 
 
-def main_branches(cfg, repos):
-    """{repo: its curated branch (main_branch)}, for a step to read once."""
-    return {repo: main_branch(cfg, repo) for repo in repos}
+def curated_branches(cfg, repos):
+    """{repo: its curated branch}, for a step to read once."""
+    return {repo: curated_branch(cfg, repo) for repo in repos}
 
 
 def branch_exists(cfg, repo, branch):

@@ -132,7 +132,7 @@ class TestReadTools(ReadCase):
         self.assertEqual(names.index("sessions.worktrees"), names.index("sessions.search") + 1)
         result = c.tool("sessions.worktrees", {"name": sessionfixtures.ACTIVE, "max_commits": 1})
         proj = result["structuredContent"]["repos"][1]
-        self.assertEqual((proj["repo"], proj["main_branch"], proj["ahead"], proj["behind"],
+        self.assertEqual((proj["repo"], proj["curated_branch"], proj["ahead"], proj["behind"],
                           len(proj["commits"]), proj["commits_truncated"], proj["files_total"]),
                          ("proj", "trunk", 2, 1, 1, True, 3))
         self.assertEqual(result["content"][0]["text"],

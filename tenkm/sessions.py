@@ -40,7 +40,7 @@ class SessionError(Exception):
 def repo_setup(cfg):
     """{repo: (base, hooks)}: the branch a new worktree starts from and the
     core.hooksPath it sets (init.session_hooks_path), for a step to read once."""
-    mains = gitutil.main_branches(cfg, cfg.repos())
+    mains = gitutil.curated_branches(cfg, cfg.repos())
     return {repo: (mains[repo], init.session_hooks_path(cfg.repo_path(repo)))
             for repo in cfg.repos()}
 

@@ -110,7 +110,7 @@ def conflicts(path):
 
 def central_on_main(cfg, repo):
     central = cfg.repo_path(repo)
-    branch = gitutil.main_branch(cfg, repo)
+    branch = gitutil.curated_branch(cfg, repo)
     rc, head, _ = gitutil.run(central, "symbolic-ref", "--short", "HEAD")
     if rc != 0 or head != branch:
         raise CurateError(f"central/{repo} is not on its curated branch {branch}")
@@ -222,7 +222,7 @@ def merge(cfg, words):
     c = Curation(cfg)
     selected = {s["name"] for s in c.load()["selection"] or []}
     known = heads(cfg)
-    mains = gitutil.main_branches(cfg, c.repos())
+    mains = gitutil.curated_branches(cfg, c.repos())
     empty = [w for w in words if w in selected and not branch_repos(cfg, w, known)]
     words = [w for w in words if w not in empty]  # selected sessions with nothing to merge
     items = resolve_items(cfg, words, known)
@@ -528,7 +528,7 @@ def cleanup(cfg):
         protected = sessions.protected_branches(m)
     removed, unpublished = [], []
     known = heads(cfg)
-    mains = gitutil.main_branches(cfg, cfg.repos())
+    mains = gitutil.curated_branches(cfg, cfg.repos())
     for s in selection:
         for repo in branch_repos(cfg, s["name"], known):
             count = gitutil.git(cfg.repo_path(repo), "rev-list", "--count",

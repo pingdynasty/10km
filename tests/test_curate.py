@@ -356,10 +356,10 @@ class TestEdgeCases(CurateCase):
             with self.assertRaises(curate.CurateError):
                 curate.merge(self.cfg, [planner, w1])
 
-    def test_main_branch_is_recorded_not_guessed(self):
+    def test_curated_branch_is_recorded_not_guessed(self):
         central = self.cfg.repo_path("project")
         subprocess.run(["git", "-C", central, "checkout", "-q", "-b", "elsewhere"], check=True)
-        self.assertEqual(gitutil.main_branch(self.cfg, "project"), "main")
+        self.assertEqual(gitutil.curated_branch(self.cfg, "project"), "main")
         with self.assertRaises(curate.CurateError):
             curate.central_on_main(self.cfg, "project")
 

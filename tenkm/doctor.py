@@ -133,11 +133,11 @@ def check_repo(cfg, repo):
     path, name = cfg.repo_path(repo), f"repo {repo}"
     if not gitutil.ok(path, "rev-parse", "--is-inside-work-tree"):
         return [(False, name, f"{path}: not a git worktree")]
-    return [(True, name, path), check_main_branch(cfg, repo, f"{name} curated branch"),
+    return [(True, name, path), check_curated_branch(cfg, repo, f"{name} curated branch"),
             check_hooks(cfg, path, f"{name} hooks")]
 
 
-def check_main_branch(cfg, repo, name):
+def check_curated_branch(cfg, repo, name):
     """The repo's curated branch: set and a branch; a leftover old name warns."""
     path = cfg.repo_path(repo)
     old = gitutil.old_branch_keys(path)
