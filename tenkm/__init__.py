@@ -19,4 +19,4 @@ if sys.version_info < (3, 9):
 
 # R396, R398: the version being worked on, or released at the tag v<this> with its
 # CHANGELOG.md section. docs/contributing.md, "Releases".
-__version__ = "0.2.3"
+__version__ = "0.3.0"
