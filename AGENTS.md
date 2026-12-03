@@ -36,7 +36,9 @@ To upgrade a running loop to a new 10km release, in an operator session:
    (`git log <previous commit>..<release>`), and do their upgrade steps with the
    merged release's 10km, `loop/bin/10km` in the session's directory: the `10km`
    on your `PATH` is the loop's previous one until the Curator merges the session.
-   Then run its `10km doctor`.
+   Do the steps in the order the CHANGELOG gives, leaving those it says come after
+   the merge. Then run its `10km doctor`, which may report what those later steps
+   fix (a database to migrate, say).
 4. `10km session done <name>`, then `10km resume`: the next Dispatcher pass
    launches a Curator, which merges the session into the loop repo's curated
    branch (see [docs/usage.md](docs/usage.md), "In an operator session"). Then do

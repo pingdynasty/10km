@@ -2,8 +2,10 @@
 
 Version 4 numbers issues: an issue's id is `Loop.last_issue + 1` (R84, R409), where
 version 3 gave it a uuid. Every other command refuses a version 3 database (R359);
-only `10km init` runs this. In one IMMEDIATE transaction, refused unless the loop is
-stopped and no agent session (any role but operator) is active, it:
+only `10km init` runs this, once the release is merged: until then the Dispatcher
+launches nothing on a version 3 database. In one IMMEDIATE transaction, refused while
+an agent session (any role but operator) is active and its agent may still run (one
+its launcher says has exited doesn't count), whether or not the loop is stopped, it:
 
 - backs up the database first, next to it, as `<name>.v3-<UTC time>.bak`;
 - numbers the issues 1, 2, ... by `created_at`, ties by rowid, and sets
@@ -28,7 +30,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-from . import msm, notify
+from . import launchers, msm, notify
 from .locks import lock
 
 FROM, TO = 3, 4
@@ -43,6 +45,20 @@ def table_sql(name):
         if re.match(rf"\s*CREATE TABLE {name} \(", statement):
             return statement.strip()
     raise KeyError(name)
+
+
+def agent_may_run(cfg, handle):
+    """Whether an active session's agent may still run: unless its launcher says it
+    has exited. The Curator that merges this release ends on it, its last `msm` calls
+    refused on version 3, its session left active: once its agent has exited, the
+    first pass after the migration expires it (R159)."""
+    launcher = launchers.for_handle(handle) if handle else None
+    if launcher is None:
+        return True
+    try:
+        return launcher.alive(cfg, handle) is not False
+    except Exception:  # noqa: BLE001: can't tell, so it may run
+        return True
 
 
 def backup_path(db_path, now):
@@ -96,17 +112,15 @@ def _migrate(cfg, db, path, now):
         return None
     if version != FROM:
         raise msm.MSMError(msm.EPERM, msm.older_version_message(version))
-    if not db.execute("SELECT stopped FROM loop WHERE id = 1").fetchone()["stopped"]:
-        raise msm.MSMError(msm.EPERM, "can't migrate the database while the loop runs: "
-                                      "`10km pause`, let running agents finish, then run "
-                                      "`10km init` again")
     active = [r["name"] for r in db.execute(
-        "SELECT name FROM sessions WHERE status = 'active' AND role != 'operator' "
-        "AND closed = 0 ORDER BY name")]
+        "SELECT name, handle FROM sessions WHERE status = 'active' AND role != 'operator' "
+        "AND closed = 0 ORDER BY name") if agent_may_run(cfg, r["handle"])]
     if active:
         raise msm.MSMError(msm.EPERM, "can't migrate the database while agent sessions are "
-                                      f"active ({', '.join(active)}): `10km pause`, let them "
-                                      "finish, then run `10km init` again")
+                                      f"active ({', '.join(active)}): let them finish, or stop "
+                                      "their agents' processes (on a version 3 database the "
+                                      "Dispatcher neither launches nor times out agents), then "
+                                      "run `10km init` again")
     backup = backup_path(path, now)
     reader, copy = sqlite3.connect(path, timeout=30), sqlite3.connect(backup)
     try:  # another connection: ours holds the write lock, readers still read

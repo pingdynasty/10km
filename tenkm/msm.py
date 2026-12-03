@@ -728,8 +728,8 @@ def older_version_message(version):
     text = (f"the database is version {version}, from an older 10km; this 10km needs "
             f"version {SCHEMA_VERSION}.")
     if version == MIGRATES:
-        return (text + " Run this 10km's `10km init` to migrate it (`10km pause` and let "
-                "running agents finish first), or use the 10km it was created with.")
+        return (text + " Run this 10km's `10km init` to migrate it, once no agent session "
+                "is active, or use the 10km it was created with.")
     return text + " Use the 10km it was created with."
 
 

@@ -14,11 +14,12 @@ import sys
 import unittest
 from unittest import mock
 import uuid
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from test_loop import LoopCase  # noqa: E402
-from tenkm import init, migrate, msm  # noqa: E402
+from tenkm import dispatch, init, migrate, msm  # noqa: E402
 
 V3_SCHEMA = """
 CREATE TABLE loop (
@@ -270,16 +271,47 @@ class TestMigration(MigrateCase):
         self.assertIn(f"escalation-{self.uuids['c']}", self.notices())
         self.assertFalse(os.path.exists(self.log) and self.log_lines())
 
-    def test_refused_while_the_loop_runs(self):
+    def test_runs_while_the_loop_runs(self):
+        """Once the release is merged the loop may be running: only active agent
+        sessions hold the migration."""
         with sqlite3.connect(self.cfg.db) as db:
             db.execute("UPDATE loop SET stopped = 0, reason = NULL")
-        with self.assertRaises(msm.MSMError) as e:
-            init.run(self.cfg, migrate=True)
-        self.assertEqual(e.exception.code, msm.EPERM)
-        self.assertIn("10km pause", e.exception.message)
+        self.assertEqual(init.run(self.cfg, migrate=True)["database"], "migrated")
+        with msm.transaction(self.cfg.db) as m:
+            self.assertFalse(m.loop_get()["stopped"])
+
+    def test_a_session_whose_agent_exited_doesnt_hold_it(self):
+        """The Curator that merged the release: its last msm calls were refused on
+        version 3, so its session is still active, its agent gone."""
+        name = "cycle3-curator-dddd"
+        # Past START_GRACE, well within the Curator's time-out: expired as not running.
+        started = (datetime.now(timezone.utc) - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
         with sqlite3.connect(self.cfg.db) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
-        self.assertEqual(self.backups(), [])
+            db.execute("INSERT INTO sessions (name, role, cycle, status, handle, started_at, "
+                       "working_directory) VALUES (?, 'curator', 3, 'active', "
+                       "'process:999999999:Sun Nov 15 19:00:00 2026', ?, '/x')",
+                       (name, started))
+            db.execute("UPDATE loop SET stopped = 0, reason = NULL")
+        self.assertEqual(init.run(self.cfg, migrate=True)["database"], "migrated")
+        dispatch.run_pass(self.reload(LOOP_AGENT=""))  # R159: expired as not running
+        with msm.transaction(self.cfg.db) as m:
+            self.assertEqual(m.get_row("session", name)["status"], "expired")
+        with open(self.log) as f:
+            self.assertIn('"reason": "not running"', f.read())
+
+    def test_a_session_whose_agent_may_run_holds_it(self):
+        """A handle its launcher can't check (no start time, a launch in progress) may
+        still run its agent."""
+        for handle in ("process:999999999:", "pending:1"):
+            with self.subTest(handle=handle):
+                with sqlite3.connect(self.cfg.db) as db:
+                    db.execute("DELETE FROM sessions WHERE role = 'curator'")
+                    db.execute("INSERT INTO sessions (name, role, cycle, status, handle, started_at, "
+                               "working_directory) VALUES ('cycle3-curator-eeee', 'curator', 3, "
+                               "'active', ?, '2026-11-05T00:00:00Z', '/x')", (handle,))
+                with self.assertRaises(msm.MSMError) as e:
+                    init.run(self.cfg, migrate=True)
+                self.assertIn("cycle3-curator-eeee", e.exception.message)
 
     def test_10km_init_migrates(self):
         env = dict(os.environ, LOOP_ROOT=self.root)
@@ -291,6 +323,7 @@ class TestMigration(MigrateCase):
         p = subprocess.run([os.path.join(testenv.BIN, "msm"), "issue", "get", "issue2"], env=env,
                            capture_output=True, text=True)
         self.assertEqual(json.loads(p.stdout)["title"], "ESC2: Which parser?")
+
 
 
 if __name__ == "__main__":

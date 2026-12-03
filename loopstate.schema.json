@@ -350,7 +350,7 @@
       ]
     },
     "Issue": {
-      "description": "Record (R99, R409, R174).",
+      "description": "Record (R99, R409).",
       "type": "object",
       "properties": {
         "id": {

@@ -9,28 +9,41 @@ The notable changes in each release of 10km. The format follows
 
 ### Upgrading
 
-- The database schema is now version 4, and every command but `10km init` refuses a
-  version 3 database, saying to run `10km init`. In the operator session that merges
-  this release, after `10km pause` and once every agent has finished (the migration
-  refuses unless the loop is stopped and no Planner, Worker, Curator or Auditor
-  session is active), run the
-  release's `loop/bin/10km init` in the session's directory (the `10km` on `PATH` is
-  the previous release until the Curator merges it), before `10km resume`. It
-  migrates the database, in one transaction, after a backup next to it,
-  `loop.db.v3-<UTC time>.bak`:
-  - each issue's uuid becomes a number, 1, 2, ..., by `created_at` (ties by insertion
-    order), and the loop's `last_issue` is the last one;
-  - each issue uuid in task instructions, issue descriptions and resolutions, and
-    cycle reports becomes `issue<id>`;
-  - titles are kept, agents' `ESC<n>` labels included, except the Dispatcher's own
-    budget escalations (no `assigner_session`), which lose their leading `ESC<n>: `;
-  - notification keys in `.10km/notices.json` that name an issue uuid
-    (`escalation-<uuid>`, `budget-reached-<uuid>`) name its number instead;
-  - the action log gets one `issue migrate` line per issue, mapping its uuid to its
-    number.
-  Rerunning it changes nothing. Until the Curator has merged the session, the
-  loop's previous 10km (the Curator's own scripts and `msm`) runs on the migrated
-  database and can't create issues: let that first Curator pass finish.
+The database schema is now version 4: every command but `10km init` refuses a
+version 3 database (R359), saying to run `10km init`. Upgrade in this order:
+
+1. In an operator session, merge the release and run the tests, without running
+   the new `10km init`, then mark the session done.
+2. `10km resume` if the loop was stopped or paused. The Curator merges the session
+   while the database is still version 3, so the previous release, that Curator
+   included, works unchanged until then.
+3. Once it has merged the session, and no agent session is active, run `10km init`
+   (this release's, on `PATH`). A session whose agent has exited, such as that
+   Curator's, doesn't count; stop a hung agent's process yourself. It migrates the
+   database, in one transaction, after a backup next to it,
+   `loop.db.v3-<UTC time>.bak`:
+   - each issue's uuid becomes a number, 1, 2, ..., by `created_at` (ties by
+     insertion order), and the loop's `last_issue` is the last one;
+   - each issue uuid in task instructions, issue descriptions and resolutions, and
+     cycle reports becomes `issue<id>`;
+   - titles are kept, agents' `ESC<n>` labels included, except the Dispatcher's own
+     budget escalations (no `assigner_session`), which lose their leading `ESC<n>: `;
+   - notification keys in `.10km/notices.json` that name an issue uuid
+     (`escalation-<uuid>`, `budget-reached-<uuid>`) name its number instead;
+   - the action log gets one `issue migrate` line per issue, mapping its uuid to its
+     number.
+
+   Rerunning it changes nothing. The first pass after it expires the sessions of
+   agents that ran across the merge, and the next Curator treats them as expired
+   sessions.
+
+Between steps 2 and 3 this release refuses the version 3 database, with R359's
+message: each Dispatcher pass launches nothing and notifies you once that the
+database is unreadable, giving that message; agents still running have their last
+`msm` calls refused; and the loop does nothing until `10km init` has run.
+
+Also:
+
 - Adapted prompts: drop `ESCn` numbering from escalation titles (an issue's number is
   its id: refer to issues as `issue<id>`, `issue12`), and drop `BACKLOG.md` (the
   backlog is the open issues of type `backlog`; the file is no longer kept or read).
