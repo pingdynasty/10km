@@ -24,12 +24,11 @@ deliverables and BACKLOG.md.
 4. Answer or resolve the escalations you can. Act on each answered issue raised
    by Planners in the plan or backlog, and resolve it.
    Consolidate, reprioritise or prune the backlog; when the open backlog reaches
-   `$BACKLOG_SIZE`, you must prioritise or prune it. A backlog item is one scope
-   with a Definition of Done, holding only work still to do: progress goes in task
-   reports and evidence. Replace an item that holds more than one scope with one
-   item per scope, each quoting the operator's own text that belongs to it as
-   written, and resolve the original. When an item's work is done, resolve it (say
-   what was built and where) and file one new item per scope that remains.
+   `$BACKLOG_SIZE`, you must prioritise or prune it. An open backlog item is one
+   scope with a Definition of Done, holding only work still to do: progress goes in
+   task reports and evidence. Replace an item that holds more than one scope with
+   one item per scope, each quoting the operator's own text that belongs to it as
+   written, and resolve the original.
 5. Decide the headline: the focus of this cycle. Update the plan and BACKLOG.md,
    and commit to your session branch. A task's `shortname` in `msm cycle create`
    is a label for the task, not a plan shortname (G1, DEL1, PH1).

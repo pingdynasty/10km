@@ -35,8 +35,9 @@ reference.
 8. Assess milestones, goals and deliverables; update the plan and backlog; answer
    or resolve escalations you can; act on the answered issues you read and resolve
    them. Resolve each backlog item a merged task completed (its instructions name
-   it); when it completed only part, file the rest as a new item. If the project is
-   done, or `msm loop get` shows `empty_cycles` at `$IDLE_CYCLE_LIMIT`, create a blocking operator escalation
+   it; say what was built and where); when it completed only part, file the rest
+   as a new item. If the project is done, or `msm loop get` shows
+   `empty_cycles` at `$IDLE_CYCLE_LIMIT`, create a blocking operator escalation
    whose title starts with its reason, `done` or `idle`. For each open blocking operator
    escalation, `notify --key "escalation-<id>" "<title>" "<body>"` with its id (a
    notification already sent for it is skipped). Commit.

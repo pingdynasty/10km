@@ -374,7 +374,7 @@ Notes:
 **R180** There may be a backlog summary in BACKLOG.md. Planner keeps it current.
 **R181** If the backlog reaches a certain size, the planner shall prioritise backlog items or prune them.
 **R182** Backlog items should indicate under what conditions they become urgent.
-**R407** A backlog item is one scope with a Definition of Done, holding only work still to do. The Planner replaces an item that holds more than one scope with one item per scope, each quoting the operator's own text that belongs to it as written, and resolves the original. It resolves an item whose work is done, saying what was built and where, and files a new item for each scope that remains.
+**R407** An open backlog item is one scope with a Definition of Done, holding only work still to do. The Planner replaces an item that holds more than one scope with one item per scope, each quoting the operator's own text that belongs to it as written, and resolves the original.
 **R183** Issues should not be created without first searching for existing, similar issues.
 
 ## Planner
