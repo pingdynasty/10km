@@ -5,7 +5,9 @@ The notable changes in each release of 10km. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). How to make a release:
 [docs/contributing.md](docs/contributing.md#releases).
 
-## [Unreleased] (0.3.0)
+## [Unreleased]
+
+## [0.3.0] - 2026-12-03
 
 ### Upgrading
 
@@ -30,7 +32,6 @@ The notable changes in each release of 10km. The format follows
   leaves it open; the Curator resolves the item once a merged task completes it, and
   files what remains as a new item. The Planner splits items that hold more than one
   scope.
-
 - Each repo's curated branch, the branch the loop merges into, is the git setting
   `tenkm.curatedBranch` (renamed from `tenkm.defaultBranch`, and before that
   `tenkm.mainBranch`); 10km reads only that name, from the repo's own config. It
@@ -43,19 +44,18 @@ The notable changes in each release of 10km. The format follows
   `main_commit`. mtv 0.2.1 and older read `main_branch`: for a loop on this release,
   where an operator session's *cancel session* confirmation, and the note after it,
   list a repo with commits not on its curated branch, they say "not on undefined";
-  the next mtv reads either name. `10km status --json` has neither field and keeps
+  mtv 0.2.2 reads either name. `10km status --json` has neither field and keeps
   format 1.
 
 ### Fixed
 
 - The commit hook skips the `Loop-Session` trailer on the repo's curated branch
   (`tenkm.curatedBranch`), not on a branch named `main`.
-
 - Failed launches count toward a role's launch hold (R401) as quick deaths, and
   when the newest quick death is a failed launch, the hold's notice gives its
-  error. Before, only sessions that
-  expired soon after launch counted, so a launch that failed every pass (a session
-  that couldn't be created, say) was retried every pass without end. A session
+  error. Before, only sessions that expired soon after launch counted, so a launch
+  that failed every pass (a session that couldn't be created, say) was retried every
+  pass without end. A session
   still running past `LAUNCH_FAIL_WINDOW` now ends a streak, as one that ended
   after living that long does.
 
