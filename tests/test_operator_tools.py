@@ -118,7 +118,7 @@ class TestDoctor(OperatorCase):
         self.assertIn("no-such-agent-cmd: not found", checks["worker agent"][1])
         self.assertTrue(checks["planner agent"][0])  # LOOP_AGENT still resolves
 
-    def test_missing_hooks_and_main_branch_are_reported(self):
+    def test_missing_hooks_and_curated_branch_are_reported(self):
         project = self.loop.repo("project")
         gen = self.loop.git(project, "rev-parse", "--absolute-git-dir")
         subprocess.run(["rm", "-rf", os.path.join(gen, "tenkm-hooks")], check=True)

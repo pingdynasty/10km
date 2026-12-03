@@ -15,7 +15,7 @@ from tenkm import gitutil, init  # noqa: E402
 
 
 class Cfg:
-    """The one thing gitutil.main_branch asks of a loop's config."""
+    """The one thing gitutil.curated_branch asks of a loop's config."""
     def __init__(self, path):
         self.path = path
 
@@ -41,11 +41,11 @@ class TestCuratedBranch(unittest.TestCase):
         self.assertIsNone(gitutil.configured_branch(self.repo))
         self.config("tenkm.curatedBranch", "trunk")
         self.assertEqual(gitutil.configured_branch(self.repo), "trunk")
-        self.assertEqual(gitutil.main_branch(Cfg(self.repo), "project"), "trunk")
+        self.assertEqual(gitutil.curated_branch(Cfg(self.repo), "project"), "trunk")
 
     def test_a_repo_without_it_is_an_error_not_a_guess(self):  # R19
         with self.assertRaises(gitutil.BranchNotSet) as e:
-            gitutil.main_branch(Cfg(self.repo), "project")  # trunk is checked out: not used
+            gitutil.curated_branch(Cfg(self.repo), "project")  # trunk is checked out: not used
         self.assertIn("repo project", str(e.exception))
         self.assertIn(f"git -C {self.repo} config tenkm.curatedBranch <branch>", str(e.exception))
         self.assertIsInstance(e.exception, gitutil.GitError)
