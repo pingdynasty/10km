@@ -108,7 +108,7 @@ def conflicts(path):
     return [line for line in out.splitlines() if line]
 
 
-def central_on_main(cfg, repo):
+def central_on_curated(cfg, repo):
     central = cfg.repo_path(repo)
     branch = gitutil.curated_branch(cfg, repo)
     rc, head, _ = gitutil.run(central, "symbolic-ref", "--short", "HEAD")
@@ -222,7 +222,7 @@ def merge(cfg, words):
     c = Curation(cfg)
     selected = {s["name"] for s in c.load()["selection"] or []}
     known = heads(cfg)
-    mains = gitutil.curated_branches(cfg, c.repos())
+    curated = gitutil.curated_branches(cfg, c.repos())
     empty = [w for w in words if w in selected and not branch_repos(cfg, w, known)]
     words = [w for w in words if w not in empty]  # selected sessions with nothing to merge
     items = resolve_items(cfg, words, known)
@@ -238,8 +238,8 @@ def merge(cfg, words):
             return done
         state = c.load()
     applied = state.get("applied", [])
-    if keys[:len(applied)] != applied or dropped or behind_main(c, mains):
-        _rebuild(c, state, dropped, known, mains)
+    if keys[:len(applied)] != applied or dropped or behind_curated(c, curated):
+        _rebuild(c, state, dropped, known, curated)
         state = c.load()
         applied = []
     report = {"applied": [], "no_branches": empty, "conflict": None}
@@ -264,9 +264,9 @@ def merge(cfg, words):
     return report
 
 
-def behind_main(c, mains):
+def behind_curated(c, curated):
     """True if the curated branch has moved past the Curator branch in some repo."""
-    return any(not gitutil.ok(c.worktree(r), "merge-base", "--is-ancestor", mains[r], "HEAD")
+    return any(not gitutil.ok(c.worktree(r), "merge-base", "--is-ancestor", curated[r], "HEAD")
                for r in c.repos())
 
 
@@ -425,7 +425,7 @@ def own_commits(c, state, repo, items, known, main):
     return [sha for sha in out.splitlines() if sha and sha not in picked]
 
 
-def _rebuild(c, state, dropped, known, mains):
+def _rebuild(c, state, dropped, known, curated):
     """Reset every repo to its curated branch, keeping the Curator's own commits for replay.
     Commits of the applied items and of the dropped ones are not own commits."""
     repos = c.repos()
@@ -438,12 +438,12 @@ def _rebuild(c, state, dropped, known, mains):
     for key in state.get("applied", []):
         kind, repo, name = key.split(":", 2)
         previous.append(Item(kind, name, repo or None))
-    own = [[r, sha] for r in repos for sha in own_commits(c, state, r, previous, known, mains[r])]
+    own = [[r, sha] for r in repos for sha in own_commits(c, state, r, previous, known, curated[r])]
     for repo in repos:
         path = c.worktree(repo)
         gitutil.ok(path, "merge", "--abort")
         gitutil.ok(path, "cherry-pick", "--abort")
-        gitutil.git(path, "reset", "-q", "--hard", mains[repo])
+        gitutil.git(path, "reset", "-q", "--hard", curated[repo])
     state = c.load()
     state.update(applied=[], picked=[], pending=None,
                  own_to_replay=state.get("own_to_replay", []) + own)
@@ -459,7 +459,7 @@ def publish(cfg, report="", accepted=(), rejected=()):
     order = [r for r in cfg.projects() if r in c.repos()] + ["loop"]
     warnings = []
     for repo in order:
-        central_on_main(cfg, repo)
+        central_on_curated(cfg, repo)
         if mid_merge(cfg.repo_path(repo)) or dirty(cfg.repo_path(repo)):
             raise CurateError(f"central/{repo} has uncommitted changes or a merge in progress")
         path = c.worktree(repo)
@@ -528,11 +528,11 @@ def cleanup(cfg):
         protected = sessions.protected_branches(m)
     removed, unpublished = [], []
     known = heads(cfg)
-    mains = gitutil.curated_branches(cfg, cfg.repos())
+    curated = gitutil.curated_branches(cfg, cfg.repos())
     for s in selection:
         for repo in branch_repos(cfg, s["name"], known):
             count = gitutil.git(cfg.repo_path(repo), "rev-list", "--count",
-                                f"{mains[repo]}..{s['name']}")
+                                f"{curated[repo]}..{s['name']}")
             if count != "0" and s["name"] not in protected:
                 unpublished.append({"session": s["name"], "repo": repo, "commits": int(count)})
         removed.append(s["name"])

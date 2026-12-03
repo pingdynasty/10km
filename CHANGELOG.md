@@ -32,11 +32,13 @@ The notable changes in each release of 10km. The format follows
   `main`, so launches fail, saying how to set it, and `10km doctor`'s
   `repo <name> curated branch` check fails, naming the repo and the fix. Prompts
   read it with `git config --get tenkm.curatedBranch`.
-- The MCP read tool `sessions.worktrees` (M84) gives each repo's curated branch as
-  `curated_branch`, renamed from `main_branch`. mtv 0.2.1 and older read
-  `main_branch`, so for a loop on this release their *cancel session* confirmation
-  names the branch as `undefined`; the next mtv reads either name. `10km status
-  --json` has no such field and keeps format 1.
+- The MCP read tool `sessions.worktrees` (M84) gives each repo's curated branch and
+  its commit as `curated_branch` and `curated_commit`, renamed from `main_branch` and
+  `main_commit`. mtv 0.2.1 and older read `main_branch`: for a loop on this release,
+  where an operator session's *cancel session* confirmation, and the note after it,
+  list a repo with commits not on its curated branch, they say "not on undefined";
+  the next mtv reads either name. `10km status --json` has neither field and keeps
+  format 1.
 
 ### Fixed
 

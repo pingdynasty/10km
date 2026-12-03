@@ -651,27 +651,27 @@ class LoopData:
         curated = configured_branch(cfg.repo_path(repo)) or ''  # '': not set (doctor fails)
         branch = (_gitout(path, 'rev-parse', '--abbrev-ref', 'HEAD') or '').strip() or None
         head = (_gitout(path, 'rev-parse', '--verify', '-q', 'HEAD') or '').strip() or None
-        main_commit = (curated and _gitout(path, 'rev-parse', '--verify', '-q',
-                                           f'refs/heads/{curated}^{{commit}}') or '').strip() or None
+        curated_commit = (curated and _gitout(path, 'rev-parse', '--verify', '-q',
+                                              f'refs/heads/{curated}^{{commit}}') or '').strip() or None
         commits, ahead, behind, diffstat = [], None, None, None
-        if head and main_commit:
-            counts = (_gitout(path, 'rev-list', '--left-right', '--count', f'{main_commit}...{head}')
+        if head and curated_commit:
+            counts = (_gitout(path, 'rev-list', '--left-right', '--count', f'{curated_commit}...{head}')
                       or '').split()
             if len(counts) == 2 and all(c.isdigit() for c in counts):
                 behind, ahead = int(counts[0]), int(counts[1])
             log = _gitout(path, 'log', f'--max-count={max_commits}', '--format=%H%x1f%ct%x1f%s',
-                          f'{main_commit}..{head}') or ''
+                          f'{curated_commit}..{head}') or ''
             for line in log.splitlines():
                 sha, ct, subject = (line.split('\x1f', 2) + ['', ''])[:3]
                 commits.append({'sha': sha, 'subject': subject, 'time': int(ct) if ct.isdigit() else None})
-            base = (_gitout(path, 'merge-base', main_commit, head) or '').strip()
+            base = (_gitout(path, 'merge-base', curated_commit, head) or '').strip()
             if base:
                 diffstat = _diffstat(_gitout(path, 'diff', '--no-ext-diff', '--no-color', '--numstat',
                                              base, head) or '', max_files)
         status = _gitout(path, 'status', '--porcelain') or ''
         files = [line for line in status.split('\n') if line.strip()]
         return {'repo': repo, 'path': path, 'branch': branch, 'head': head, 'curated_branch': curated,
-                'main_commit': main_commit, 'commits': commits, 'ahead': ahead,
+                'curated_commit': curated_commit, 'commits': commits, 'ahead': ahead,
                 'commits_truncated': ahead is not None and ahead > len(commits), 'behind': behind,
                 'files': files[:max_files], 'files_total': len(files),
                 'files_truncated': len(files) > max_files, 'diffstat': diffstat}
@@ -1087,7 +1087,7 @@ OUT = {
                              'totals': _obj({'cost_usd': N0, 'credits': N0}, ('cost_usd', 'credits'))},
                             ('total', 'offset', 'rows', 'totals')),
     'sessions.worktrees': _obj({'name': S, 'working_directory': S, 'repos': _arr(_obj({
-        'repo': S, 'path': S, 'branch': S0, 'head': S0, 'curated_branch': S, 'main_commit': S0,
+        'repo': S, 'path': S, 'branch': S0, 'head': S0, 'curated_branch': S, 'curated_commit': S0,
         'commits': _arr(_obj({'sha': S, 'subject': S, 'time': I0}, ('sha', 'subject', 'time'))),
         'ahead': I0, 'commits_truncated': B, 'behind': I0,
         'files': _arr(S), 'files_total': I, 'files_truncated': B,
@@ -1095,7 +1095,7 @@ OUT = {
                           'rows': _arr(_obj({'path': S, 'insertions': I0, 'deletions': I0},
                                             ('path', 'insertions', 'deletions')))},
                          ('files', 'insertions', 'deletions', 'rows', 'truncated'), null=True),
-    }, ('repo', 'path', 'branch', 'head', 'curated_branch', 'main_commit', 'commits', 'ahead',
+    }, ('repo', 'path', 'branch', 'head', 'curated_branch', 'curated_commit', 'commits', 'ahead',
         'commits_truncated', 'behind', 'files', 'files_total', 'files_truncated', 'diffstat')))},
         ('name', 'working_directory', 'repos')),
     'sessions.log': _obj({'exists': B, 'truncated': B, 'events': _arr(_obj(
@@ -1197,7 +1197,7 @@ DESCRIPTIONS = {
                        'its usage (runs, and summed agent time duration_ms, turns, input and output tokens), with '
                        'totals: cost_usd and credits summed over every matching session, kept apart.',
     'sessions.worktrees': "A session's worktree of each repo: path, branch, the repo's curated branch "
-                          '(curated_branch) and its commit, the commits on the branch not on the curated '
+                          '(curated_branch) and its commit (curated_commit), the commits on the branch not on the curated '
                           'branch (newest first, at most max_commits, default 50; ahead counts them all), '
                           'how many commits on the curated branch the branch lacks '
                           '(behind), uncommitted files as `git status --porcelain` lists them (at most '
