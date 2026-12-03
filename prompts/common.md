@@ -71,4 +71,5 @@ An issue goes open, then answered, then resolved:
   answer and what was done.
 - The assignee resolves directly, without answering, when nothing is left for
   another role: a backlog item it has done, or an issue its own role raised or
-  with no `assigner_session`.
+  with no `assigner_session`. Your role prompt may also tell you to resolve
+  backlog items assigned to others: do so.

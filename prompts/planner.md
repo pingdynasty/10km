@@ -24,7 +24,11 @@ deliverables and BACKLOG.md.
 4. Answer or resolve the escalations you can. Act on each answered issue raised
    by Planners in the plan or backlog, and resolve it.
    Consolidate, reprioritise or prune the backlog; when the open backlog reaches
-   `$BACKLOG_SIZE`, you must prioritise or prune it.
+   `$BACKLOG_SIZE`, you must prioritise or prune it. An open backlog item is one
+   scope with a Definition of Done, holding only work still to do: progress goes in
+   task reports and evidence. Replace an item that holds more than one scope with
+   one item per scope, each quoting the operator's own text that belongs to it as
+   written, and resolve the original.
 5. Decide the headline: the focus of this cycle. Update the plan and BACKLOG.md,
    and commit to your session branch. A task's `shortname` in `msm cycle create`
    is a label for the task, not a plan shortname (G1, DEL1, PH1).
@@ -32,8 +36,8 @@ deliverables and BACKLOG.md.
    For the full test suite, task instructions name `gate worker`, never a direct
    suite run. Each task's `branch` is the base its Worker rebases on: your session
    name for a new task. To continue a backlog item that has a branch, rebase that
-   branch on your session branch, use it as the task's `branch`, and resolve the
-   item.
+   branch on your session branch, use it as the task's `branch`. A task from a
+   backlog item names the item's id in its instructions; leave the item open.
 7. Before creating the cycle, rebase your session branch in each repo on that
    repo's curated branch in central (`git config --get tenkm.curatedBranch`): it may
    have moved while you planned, and Workers rebasing on a stale base replay its commits.

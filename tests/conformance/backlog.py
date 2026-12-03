@@ -9,6 +9,7 @@ MAP = {
                                    "must prioritise or prune it."),
     "R182": ("prompts/common.md", "`urgent_if`: for backlog items, the condition under which "
                                   "the item becomes urgent."),
+    "R407": ("prompts/planner.md", "An open backlog item is one scope"),
     "R183": ("prompts/common.md", "Before creating one, search for a similar open issue"),
 }
 

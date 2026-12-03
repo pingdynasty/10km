@@ -24,7 +24,7 @@ MAP = {
     "R192": (P, "To continue a backlog item"),
     "R193": (P, "To continue a backlog item that has a branch, rebase that branch on your "
                 "session branch, use it as the task's `branch`"),
-    "R194": (P, "and resolve the item."),
+    "R194": (P, "A task from a backlog item names the item's id in its instructions; leave the item open."),
     "R195": [(P, "Create the cycle, with `\"tasks\": []` if there is nothing to do"),
              (P, "stop the loop instead of creating a cycle"),
              M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate"],

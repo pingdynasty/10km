@@ -25,6 +25,12 @@ The notable changes in each release of 10km. The format follows
 
 ### Changed
 
+- Backlog items (R194, R242, R406, R407): an open item is one scope with a Definition
+  of Done, holding only work still to do. A task planned from an item names it and
+  leaves it open; the Curator resolves the item once a merged task completes it, and
+  files what remains as a new item. The Planner splits items that hold more than one
+  scope.
+
 - Each repo's curated branch, the branch the loop merges into, is the git setting
   `tenkm.curatedBranch` (renamed from `tenkm.defaultBranch`, and before that
   `tenkm.mainBranch`); 10km reads only that name, from the repo's own config. It
