@@ -1,7 +1,8 @@
 #!/bin/sh
-# Add a Loop-Session trailer to every commit, from LOOP_SESSION or the branch.
+# Add a Loop-Session trailer to every commit, from LOOP_SESSION or the branch; none for a
+# commit on the repo's curated branch outside a session.
 session=${LOOP_SESSION:-$(git symbolic-ref --quiet --short HEAD)}
-if [ -n "$session" ] && [ "$session" != main ]; then
+if [ -n "$session" ] && [ "$session" != "$(git config --get tenkm.curatedBranch)" ]; then
   git interpret-trailers --in-place --if-exists doNothing \
     --trailer "Loop-Session: $session" "$1" || exit 1
 fi
