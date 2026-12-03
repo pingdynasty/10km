@@ -371,6 +371,7 @@ Notes:
 
 ## Backlog
 **R179** Agents and operators can create backlog items.
+**R408** A backlog item is the loop's own work: agents assign it to a loop role, not to the operator unless the operator asks; what needs the operator is an escalation.
 **R180** There may be a backlog summary in BACKLOG.md. Planner keeps it current.
 **R181** If the backlog reaches a certain size, the planner shall prioritise backlog items or prune them.
 **R182** Backlog items should indicate under what conditions they become urgent.

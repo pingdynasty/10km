@@ -7,6 +7,12 @@ The notable changes in each release of 10km. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Agents don't assign backlog items to the operator unless asked (R408): what needs the
+  operator is an escalation, which `10km status` and mtv show as waiting for the
+  operator. A backlog item assigned to the operator wasn't.
+
 ## [0.3.0] - 2026-12-03
 
 ### Upgrading

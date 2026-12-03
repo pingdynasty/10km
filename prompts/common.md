@@ -52,7 +52,11 @@ read `prompts/escalation.md`.
 Create an issue with `msm issue create '<json>'`. Fields:
 
 - `type`: `backlog` or `escalation`; `title`: one line; `description`: the details.
-- `assignee_role`: `planner`, `curator`, `auditor` or `operator`.
+- `assignee_role`: `planner`, `curator`, `auditor` or `operator` (for an
+  escalation). A backlog item is the loop's own work: don't assign one to the
+  operator unless the operator asks you to. Anything that needs the operator is an
+  escalation, `blocking` only if it must stop the loop. A Worker escalates to the
+  Curator, which passes it on.
 - `severity`: `low`, `high` or `blocking`.
 - `urgent_if`: for backlog items, the condition under which the item becomes urgent.
 - `branch`: the branch holding unmerged work (expired, incomplete or rejected), if any.
