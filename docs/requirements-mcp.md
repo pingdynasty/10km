@@ -61,14 +61,14 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M40** agent.log and terminal.log are not in the token; clients read them with their own tools.
 
 ## Read Tools
-**M41** Each read tool returns the same data, in the same shape, as mtv 0.1 does for the same loop, except where stated below. mtv's golden files of 0.1's output are the reference. Where 0.1's value is not an object (MCP's `structuredContent` must be one), it is wrapped: `loop.schema` as `{user_version, supported, missing}`, `audits.list` as `{rows}`, `docs.get` as `{name, text}` and `repos.status` as `{repos}`. One field is added to 0.1's shapes: `imported` (boolean, always present) on every `cycles.list` row and on `cycles.get` (M73). Sessions have 10km's fields (requirements.md R96): `started_at` and `ended_at` (null while active) where 0.1 had `created_at` and `updated_at`, and `kind`, `closed`, `cost_usd` and `credits`; never `agent_log`. `loop.schema` reports version 3, the one this 10km reads (R359).
+**M41** Each read tool returns the same data, in the same shape, as mtv 0.1 does for the same loop, except where stated below. mtv's golden files of 0.1's output are the reference. Where 0.1's value is not an object (MCP's `structuredContent` must be one), it is wrapped: `loop.schema` as `{user_version, supported, missing}`, `audits.list` as `{rows}`, `docs.get` as `{name, text}` and `repos.status` as `{repos}`. Two fields are added to 0.1's shapes: `imported` (boolean, always present) on every `cycles.list` row and on `cycles.get` (M73), and `number` (requirements.md R409) on every issue. Sessions have 10km's fields (requirements.md R96): `started_at` and `ended_at` (null while active) where 0.1 had `created_at` and `updated_at`, and `kind`, `closed`, `cost_usd` and `credits`; never `agent_log`. `loop.schema` reports version 4, the one this 10km reads (R359).
 **M42** Paging and size parameters have defaults that suit agents; clients may pass explicit limits.
 **M112** A paging or size parameter above its cap is reduced to the cap, not refused: `limit` 500 for `cycles.list` and `issues.list` and 3000 for `sessions.timeline`, `tail_bytes` 2,000,000 for `sessions.log`, `max_commits` 1000 and `max_files` 5000 for `sessions.worktrees`, `limit` 1000 for `sessions.search` (M113), and `max_bytes` 1 MB for `sessions.terminal_read` (M97).
 **M43** `loop.live()`: the live summary of the loop, as mtv 0.1's live view. Its `sessions` are the open ones; closed sessions are history, read with `sessions.search` (M113). Its `counts` add `sessions`: every session in loop.db, open and closed (`sessions.search`'s total).
 **M44** `loop.schema()`: the database schema, as mtv 0.1 reports it.
 **M45** `cycles.list(q?, offset=0, limit=20)`: one page of cycles, newest first, as mtv 0.1's cycles page.
-**M46** `cycles.get(id)`, `tasks.get(id)`, `issues.get(id)`, `audits.get(id)`: one record, as mtv 0.1. An unknown id (or, for `sessions.get` and `sessions.worktrees`, an unknown name) is `isError: true`.
-**M47** `issues.list(type?, status?, severity?, assignee_role?, assigner_role?, q?, offset=0, limit=20)`: one page of issues, filtered.
+**M46** `cycles.get(id)`, `tasks.get(id)`, `issues.get(id)` (an issue's id or number, requirements.md R409), `audits.get(id)`: one record, as mtv 0.1. An unknown id (or, for `sessions.get` and `sessions.worktrees`, an unknown name) is `isError: true`.
+**M47** `issues.list(type?, status?, severity?, assignee_role?, assigner_role?, q?, offset=0, limit=20)`: one page of issues, filtered; `type` matches any label, or `all`.
 **M48** `q` is a case-insensitive substring match on the fields mtv 0.1 matches.
 **M49** `audits.list(limit=20)`: the latest audits, as mtv 0.1.
 **M50** `sessions.get(name)`: one session, open or closed, as mtv 0.1, including sessions known only from usage.jsonl (M71). For operator sessions it adds `kind` and `commits` (see Operator Sessions).
@@ -85,8 +85,8 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M57** Each read tool but `status.get`, called with its default parameters, returns under 16 KB on the largest fixture loop. `status.get`, which grows with the loop, is exempt.
 
 ## Write Tools
-**M58** `issues.answer(id, resolution, operator?)` runs `msm issue update <id>` setting status `answered` and the resolution.
-**M59** `issues.resolve(id, resolution, operator?)` runs `msm issue update <id>` setting status `resolved` and the resolution.
+**M58** `issues.answer(id, resolution, operator?)`, with `id` an issue's id or number (requirements.md R409), runs `msm issue update <id>` setting status `answered` and the resolution.
+**M59** `issues.resolve(id, resolution, operator?)`, with `id` an issue's id or number, runs `msm issue update <id>` setting status `resolved` and the resolution.
 **M60** When `operator` is given, `(by <operator> via <client>)` is appended to the resolution after a blank line (`\n\n(by <operator> via <client>)`, as mtv 0.1 did), `<client>` being the request's `clientInfo` name, or `unknown` without one.
 **M61** `issues.create_backlog(title, description?, severity=low|high|blocking)` runs `msm issue create` for a backlog item assigned to the Planner (default severity `low`).
 **M62** `resolution` and `title` must be non-empty (after trimming whitespace); otherwise nothing is run.
