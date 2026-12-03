@@ -258,9 +258,11 @@ class TestMigration(MigrateCase):
         self.assertEqual(sorted(self.issues()), [1, 2, 3, 4, 5, 6])
 
     def test_refused_while_an_agent_session_is_active(self):
+        self.cfg = self.reload(WORKER_TIMEOUT="3600")
+        started = (datetime.now(timezone.utc) - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
         with sqlite3.connect(self.cfg.db) as db:
             db.execute("INSERT INTO sessions (name, role, cycle, status, started_at, working_directory) "
-                       "VALUES ('cycle3-worker1-bbbb', 'worker', 3, 'active', '2026-11-05T00:00:00Z', '/x')")
+                       "VALUES ('cycle3-worker1-bbbb', 'worker', 3, 'active', ?, '/x')", (started,))
         with self.assertRaises(msm.MSMError) as e:
             init.run(self.cfg, migrate=True)
         self.assertEqual(e.exception.code, msm.EPERM)
@@ -284,6 +286,7 @@ class TestMigration(MigrateCase):
         """The Curator that merged the release: its last msm calls were refused on
         version 3, so its session is still active, its agent gone."""
         name = "cycle3-curator-dddd"
+        self.cfg = self.reload(START_GRACE="180", CURATOR_TIMEOUT="3600")
         # Past START_GRACE, well within the Curator's time-out: expired as not running.
         started = (datetime.now(timezone.utc) - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
         with sqlite3.connect(self.cfg.db) as db:
@@ -293,7 +296,8 @@ class TestMigration(MigrateCase):
                        (name, started))
             db.execute("UPDATE loop SET stopped = 0, reason = NULL")
         self.assertEqual(init.run(self.cfg, migrate=True)["database"], "migrated")
-        dispatch.run_pass(self.reload(LOOP_AGENT=""))  # R159: expired as not running
+        dispatch.run_pass(self.reload(LOOP_AGENT="", START_GRACE="180",
+                                      CURATOR_TIMEOUT="3600"))  # R159: expired as not running
         with msm.transaction(self.cfg.db) as m:
             self.assertEqual(m.get_row("session", name)["status"], "expired")
         with open(self.log) as f:
@@ -302,16 +306,28 @@ class TestMigration(MigrateCase):
     def test_a_session_whose_agent_may_run_holds_it(self):
         """A handle its launcher can't check (no start time, a launch in progress) may
         still run its agent."""
-        for handle in ("process:999999999:", "pending:1"):
+        self.cfg = self.reload(CURATOR_TIMEOUT="3600")
+        started = (datetime.now(timezone.utc) - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for handle in ("process:999999999:", "pending:999999999", None):
             with self.subTest(handle=handle):
                 with sqlite3.connect(self.cfg.db) as db:
                     db.execute("DELETE FROM sessions WHERE role = 'curator'")
                     db.execute("INSERT INTO sessions (name, role, cycle, status, handle, started_at, "
                                "working_directory) VALUES ('cycle3-curator-eeee', 'curator', 3, "
-                               "'active', ?, '2026-11-05T00:00:00Z', '/x')", (handle,))
+                               "'active', ?, ?, '/x')", (handle, started))
                 with self.assertRaises(msm.MSMError) as e:
                     init.run(self.cfg, migrate=True)
                 self.assertIn("cycle3-curator-eeee", e.exception.message)
+
+    def test_a_session_past_its_time_out_doesnt_hold_it(self):
+        """On version 3 nothing times sessions out: one a crash left without a handle
+        would hold the migration for ever. The first pass after it expires it (R155)."""
+        self.cfg = self.reload(CURATOR_TIMEOUT="3600")
+        with sqlite3.connect(self.cfg.db) as db:
+            db.execute("INSERT INTO sessions (name, role, cycle, status, handle, started_at, "
+                       "working_directory) VALUES ('cycle3-curator-ffff', 'curator', 3, 'active', "
+                       "'pending:999999999', '2026-11-05T00:00:00Z', '/x')")
+        self.assertEqual(init.run(self.cfg, migrate=True)["database"], "migrated")
 
     def test_10km_init_migrates(self):
         env = dict(os.environ, LOOP_ROOT=self.root)
@@ -323,7 +339,6 @@ class TestMigration(MigrateCase):
         p = subprocess.run([os.path.join(testenv.BIN, "msm"), "issue", "get", "issue2"], env=env,
                            capture_output=True, text=True)
         self.assertEqual(json.loads(p.stdout)["title"], "ESC2: Which parser?")
-
 
 
 if __name__ == "__main__":

@@ -19,8 +19,8 @@ version 3 database (R359), saying to run `10km init`. Upgrade in this order:
    included, works unchanged until then.
 3. Once it has merged the session, and no agent session is active, run `10km init`
    (this release's, on `PATH`). A session whose agent has exited, such as that
-   Curator's, doesn't count; stop a hung agent's process yourself. It migrates the
-   database, in one transaction, after a backup next to it,
+   Curator's, or that has run past its role's time-out, doesn't count. It
+   migrates the database, in one transaction, after a backup next to it,
    `loop.db.v3-<UTC time>.bak`:
    - each issue's uuid becomes a number, 1, 2, ..., by `created_at` (ties by
      insertion order), and the loop's `last_issue` is the last one;
