@@ -20,7 +20,6 @@ PUBLISH = CS + "TestPublish.test_fast_forwards_main_and_closes_the_cycle_with_ve
 CLEANUP = CS + "TestCleanup.test_removes_selected_sessions_and_reports_unpublished_work"
 SELECT = CS + "TestSelect.test_contributions_first_then_the_cycle"
 SM = "tests/test_scenarios_more.py:"
-IDLE = SM + "TestIdleStop.test_idle_limit_of_empty_cycles_stops_the_loop"
 OFF_PHASE = SM + "TestOffPhaseCurator.test_done_auditor_and_operator_work_is_curated_outside_the_curate_phase"
 STOPS = ("tests/test_requirements_roles.py:TestPlannerStops."
          "test_planner_stops_the_loop_without_a_cycle_until_the_operator_answers")
@@ -119,10 +118,10 @@ MAP = {
                 "Done is met, saying what was built and where; file any work left over as new "
                 "items; an item not yet done stays open."),
     "R246": (P, "answer or resolve the issues assigned to you that you can"),
-    "R247": [(P, "create a blocking operator escalation whose title starts with its reason"),
-             (P, "`empty_cycles` at `$IDLE_CYCLE_LIMIT`"),
-             RC + "TestIdleLimit.test_defaults_set_the_idle_limit_the_prompt_names",
-             IDLE, ("prompts/planner.md", "stop the loop instead of creating a cycle"), STOPS],
+    "R247": [(P, "If the project is done, create a blocking operator escalation whose title "
+                 "starts with `done`."),
+             RC + "TestNoIdleCycles.test_no_setting_or_prompt_counts_empty_cycles",
+             ("prompts/planner.md", "stop the loop instead of creating a cycle"), STOPS],
     "R248": [(P, "For each blocking one (`msm issue list '{\"status\":\"open\",\"severity\":\"blocking\","
                  "\"assignee_role\":\"operator\"}'`), `notify --key \"escalation-<id>\""),
              ("prompts/planner.md", "`notify --key \"escalation-<id>\" \"<title>\" \"<body>\"` "
@@ -139,12 +138,18 @@ MAP = {
     # Step 10: Cleanup
     "R254": [STEPS, CLEANUP],
     "R255": [CLEANUP, CS + "TestCleanup.test_warns_about_a_dirty_central_repo", TWO_REPOS],
+    "R413": [(P, "in one command with step 10"),
+             (P, "--rejected <worker>... && curate-cleanup`"),
+             (P, "If either step exits 1, fix the cause and run that step again"),
+             (P, "Exit, once both have succeeded (at once if you publish nothing, step 7)"),
+             STEPS],
     "R256": [CLEANUP, CS + "TestCleanup.test_rerun_after_a_crash_mid_cleanup_finishes",
              OFF_PHASE, TWO_REPOS,
              C + "TestGitCalls.test_merge_and_cleanup_read_branches_once_per_repo"],
     # Step 11: Exit
-    "R257": (P, "Exit: if there are open blocking operator escalations"),
-    "R258": [(P, "if there are open blocking operator escalations, `msm loop stop <reason>` with the escalation's reason"), IDLE],
+    "R257": (P, "Exit, once both have succeeded (at once if you publish nothing, step 7): if "
+                "there are open blocking operator escalations"),
+    "R258": (P, "if there are open blocking operator escalations, `msm loop stop <reason>` with the escalation's reason"),
     "R259": [(P, "`msm session done $LOOP_SESSION`"), CLEANUP],
     "R321": (P, "answered issues raised by Curators (`msm issue list '{\"status\":\"answered\",\"assigner_role\":\"curator\"}'`)"),
 }

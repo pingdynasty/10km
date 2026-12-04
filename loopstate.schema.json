@@ -26,12 +26,6 @@
             "null"
           ]
         },
-        "empty_cycles": {
-          "type": [
-            "number",
-            "null"
-          ]
-        },
         "phase": {
           "enum": [
             "plan",
@@ -64,7 +58,6 @@
         "current_cycle",
         "last_audit",
         "last_issue",
-        "empty_cycles",
         "phase",
         "stopped",
         "reason",

@@ -35,7 +35,7 @@ class TestStatus(LoopCase):
                          "Answered, for the operator to resolve: 1",
                          "[low escalation] which way  answered ", "\nproject "):
             self.assertIn(expected, text)
-        self.assertNotIn("empty cycles in a row", text)
+        self.assertNotIn("empty cycle", text)
 
     @testenv.slow
     def test_report_durations(self):  # R361
@@ -69,7 +69,6 @@ class TestStatus(LoopCase):
                          "ended_at = '2026-11-14T22:05:00Z' WHERE name = ?", (op,))
             m.db.execute("UPDATE audits SET created_at = '2025-11-14T22:05:00Z' WHERE id = ?",
                          (audit["id"],))
-            m.db.execute("UPDATE loop SET empty_cycles = 1")
         project = self.cfg.repo_path("project")
         env = dict(os.environ, GIT_COMMITTER_DATE="2026-11-15T17:53:10Z",
                    GIT_AUTHOR_DATE="2026-11-15T17:53:10Z")
@@ -79,8 +78,7 @@ class TestStatus(LoopCase):
                              tz=timezone(timedelta(hours=1), "CET"))
         lines = text.splitlines()
         self.assertEqual(lines[0], "project loop, Nov 15 19:47 CET")
-        self.assertEqual(lines[1], "Loop: running, phase plan, cycle 1, "
-                                   "1 empty cycle in a row")
+        self.assertEqual(lines[1], "Loop: running, phase plan, cycle 1")
         self.assertIn("Cycle 1 (open, planned 19:35, 12m ago):\n  PH1: DEL2 and DEL3\n"
                       "  waiting  msm-fixes", text)
         self.assertRegex(text, rf"\n  {planner}\s+started 19:47\s+running for 10s of 1h\s+pid 20940\n")
@@ -105,13 +103,6 @@ class TestStatus(LoopCase):
         self.assertIn("red ?[31m?", text)
         self.assertIn("clear ?[2J", text)
         self.assertNotIn("\x1b", text)
-
-    def test_empty_cycles_plural(self):  # R10
-        self.start_loop()
-        with self.m() as m:
-            m.db.execute("UPDATE loop SET empty_cycles = 3")
-        self.assertIn("cycle 0, 3 empty cycles in a row", status.report(self.cfg))
-
 
 class TestCentralConfig(LoopCase):
     def test_launches_source_loop_env_from_the_central_loop_worktree(self):  # R14 R15

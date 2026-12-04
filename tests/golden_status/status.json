@@ -87,7 +87,6 @@
  "generated_at": "2026-11-15T18:47:10Z",
  "loop": {
   "cycle": 1,
-  "empty_cycles": 1,
   "phase": "execute",
   "reason": null,
   "stopped": false

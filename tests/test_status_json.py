@@ -101,7 +101,7 @@ class TestCollect(LoopCase):
         with self.m() as m:
             m.loop_start()
             db = m.db
-            db.execute("UPDATE loop SET current_cycle = 1, phase = 'execute', empty_cycles = 1")
+            db.execute("UPDATE loop SET current_cycle = 1, phase = 'execute'")
             db.execute("INSERT INTO cycles (id, status, planned_at, headline) VALUES "
                        "(1, 'open', '2026-11-15T18:35:00Z', 'PH1: DEL2 and DEL3')")
             for seq, (short, task_status, session) in enumerate(
@@ -186,15 +186,15 @@ class TestCollect(LoopCase):
         writer = sqlite3.connect(self.cfg.db, isolation_level=None)
         self.addCleanup(writer.close)
         writer.execute("BEGIN IMMEDIATE")   # as an msm call in progress
-        writer.execute("UPDATE loop SET empty_cycles = 7")
+        writer.execute("UPDATE loop SET current_cycle = 7")
         data = status.collect(self.cfg, now=NOW)
-        self.assertEqual(data["loop"]["empty_cycles"], 1)   # the last committed state
+        self.assertEqual(data["loop"]["cycle"], 1)   # the last committed state
         writer.execute("ROLLBACK")
         with msm.reading(self.cfg.db) as m:
             with self.assertRaises(sqlite3.OperationalError):
-                m.db.execute("UPDATE loop SET empty_cycles = 9")
+                m.db.execute("UPDATE loop SET current_cycle = 9")
         with msm.reading(self.cfg.db) as m:
-            self.assertEqual(m.loop_get()["empty_cycles"], 1)
+            self.assertEqual(m.loop_get()["current_cycle"], 1)
 
     def test_dispatch_interval_as_run_loop_reads_it(self):  # R337
         self.build()

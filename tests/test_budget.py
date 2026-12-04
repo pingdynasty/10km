@@ -192,11 +192,14 @@ class TestStore(LoopCase):
             json.dump(data, f)
 
     def test_precedence_and_nothing_exported(self):  # R14 R338
-        self.store({"MAX_TASKS_PER_CYCLE": "5", "IDLE_CYCLE_LIMIT": 8, "LOOP_ROOT": "/elsewhere"})
+        self.store({"MAX_TASKS_PER_CYCLE": "5", "BACKLOG_SIZE": 8, "LOOP_ROOT": "/elsewhere",
+                    "IDLE_CYCLE_LIMIT": "3"})
         before = dict(os.environ)
         cfg = config.load()
         self.assertEqual(cfg.int("MAX_TASKS_PER_CYCLE", 0), 5)
-        self.assertEqual(cfg.int("IDLE_CYCLE_LIMIT", 0), 8)  # over the default 3
+        self.assertEqual(cfg.int("BACKLOG_SIZE", 0), 8)  # over the default 50
+        self.assertNotIn("IDLE_CYCLE_LIMIT", cfg)  # no longer a setting: ignored
+        self.assertIn("IDLE_CYCLE_LIMIT", cfg.store_ignored)
         self.assertEqual(cfg.root, self.root)  # config.json can't move the loop
         self.assertEqual((cfg.source("MAX_TASKS_PER_CYCLE"), cfg.source("AUDIT_TIME"),
                           cfg.source("NO_SUCH")), ("config.json", "defaults.env", None))
@@ -292,7 +295,7 @@ class TestStore(LoopCase):
                             SESSION_TIMEOUT="", WORKER_TIMEOUT="60")
         got = config.shown_settings(cfg)
         self.assertEqual((got["BACKLOG_SIZE"], got["MAX_TASKS_PER_CYCLE"], got["SESSION_TIMEOUT"],
-                          got["WORKER_TIMEOUT"], got["PLANNER_TIMEOUT"], got["IDLE_CYCLE_LIMIT"]),
+                          got["WORKER_TIMEOUT"], got["PLANNER_TIMEOUT"], got["BUDGET_TOTAL"]),
                          ("9", "0", "3600", "60", "3600", ""))  # unset: empty
 
     def test_a_change_applies_to_the_next_load(self):  # R371

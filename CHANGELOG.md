@@ -31,7 +31,8 @@ version 3 database (R359), saying to run `10km init`. Upgrade in this order:
    - notification keys in `.10km/notices.json` that name an issue uuid
      (`escalation-<uuid>`, `budget-reached-<uuid>`) name its number instead;
    - the action log gets one `issue migrate` line per issue, mapping its uuid to its
-     number.
+     number;
+   - the loop record's `empty_cycles` column is dropped.
 
    Rerunning it changes nothing. The first pass after it expires the sessions of
    agents that ran across the merge, and the next Curator treats them as expired
@@ -51,11 +52,32 @@ Also:
   loop's prompts with this release's `prompts/common.md` (which now says when and
   how to create backlog items and escalations) and `prompts/escalation.md` (now only
   how to write an escalation to the operator).
-- mtv needs a matching release: over MCP, issue ids are integers, and
-  `10km status --json` (and `status.get`) is format 2.
+- mtv needs a matching release: over MCP, issue ids are integers, `loop.live`'s
+  `loop` has no `empty_cycles`, and `10km status --json` (and `status.get`) is
+  format 2, whose `loop` has no `empty_cycles` either.
+- `IDLE_CYCLE_LIMIT` is no longer a setting. If the loop's `config.json` sets it,
+  `10km doctor` warns that it is ignored; `10km doctor --fix` removes it.
+- In adapted prompts, replace empty-cycle planning with `prompts/planner.md` step 3,
+  remove the Curator's `idle` escalation and stop reason, and take the new commands
+  of the Planner's step 8 and the Curator's steps 9-11.
 
 ### Changed
 
+- The Planner creates the cycle and ends its session in one command,
+  `msm cycle create '<json>' && msm session done <session>`, so a failed create
+  leaves its session open, to fix and run again (R196). Before, a Planner that ran
+  the two one after the other ended its session after a failed create, the phase
+  stayed plan, and a second Planner redid the work.
+- The Curator runs `curate-publish ... && curate-cleanup` as one command and exits
+  only once both have succeeded (or once it decided to publish nothing), fixing the
+  cause and rerunning the step that failed (R413).
+- No empty cycles: whenever no work can proceed, the Planner stops the loop with a
+  blocking operator escalation, `blocked: ...` or `done: ...`, saying what the
+  loop waits for: the operator's answers to open escalations, something outside
+  the loop (and what to check), or nothing, the project being done (R404, R195).
+  The Curator still raises `done` when it finds the project done (R247). `msm cycle
+  create` still accepts `"tasks": []` (the phase goes to curate, R109), but no
+  prompt plans one.
 - The Planner turns an issue of another type that asks for work (a feature request,
   say) into backlog items, and answers it with their ids.
 
@@ -83,6 +105,15 @@ Also:
   Definition of Done; only escalations go to the operator, and Workers escalate to
   the Curator); each role reads the open issues assigned to it by assignee. No
   prompt or doc keeps `BACKLOG.md` (R12, R180 removed).
+
+### Removed
+
+- Empty-cycle counting and the idle stop: `Loop.empty_cycles` (schema version 4,
+  `msm loop get`), its count in `cycle create` and reset in `loop resume`, the
+  `IDLE_CYCLE_LIMIT` setting, the Curator's `idle` escalation and stop reason, the
+  status report's `N empty cycles in a row`, `empty_cycles` in `10km status
+  --json` (format 2) and in the MCP `loop.live` `loop` row (M41) (R32, R72, R324
+  removed; R85, R247).
 
 ## [0.3.0] - 2026-12-03
 

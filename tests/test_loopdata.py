@@ -165,11 +165,16 @@ def to_mtv01(tool, out):
     - M110's `exit_code` and M111's `cancelled` (with cancelled_at, user, branches) on
       operator sessions' sessions.get, present exactly with `kind`, removed;
     - H4's session fields (loop.live's sessions, sessions.get's session) back to 0.1's;
-    - M41's integer issue ids (R409) back to the fixtures' 0.1 ids (MTV01_ISSUE_IDS).
+    - M41's integer issue ids (R409) back to the fixtures' 0.1 ids (MTV01_ISSUE_IDS);
+    - M41's loop.live `loop` without `empty_cycles`, checked absent and given back as 0,
+      its value in every fixture loop.
     """
     if tool == 'loop.live':
         counts = {k: v for k, v in out['counts'].items() if k != 'sessions'}       # M43's count is new
-        return {**out, 'counts': counts, 'sessions': [_session_to_mtv01(r) for r in out['sessions']],
+        if out['loop'] and 'empty_cycles' in out['loop']:
+            raise AssertionError('loop.live: loop has empty_cycles (M41)')
+        loop = {**out['loop'], 'empty_cycles': 0} if out['loop'] else out['loop']
+        return {**out, 'counts': counts, 'loop': loop, 'sessions': [_session_to_mtv01(r) for r in out['sessions']],
                 'escalations': [_issue_to_mtv01(r) for r in out['escalations']],
                 'backlog': [_issue_to_mtv01(r) for r in out['backlog']]}
     if tool == 'issues.list':

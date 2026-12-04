@@ -14,13 +14,15 @@
 # FAKE_<KEY's first word> also applies, e.g. FAKE_OPERATOR for every operator session.
 # As OPERATOR_AGENT, it commits operator.txt (FIRST_MESSAGE) in every project repo and
 # marks its session done.
-# FAKE_TASKS: the Planner's task shortnames, space-separated (default "hello";
-# set but empty plans an empty cycle). A Worker commits in every project repo.
+# FAKE_TASKS: the Planner's task shortnames, space-separated (default "hello").
+# Set but empty, no work can proceed: the Planner raises a blocking operator
+# escalation, `<reason>: no work can proceed`, stops the loop with FAKE_NO_WORK as
+# the reason (blocked or done, default blocked) and ends its session, creating no
+# cycle (R404). A Worker commits in every project repo.
 # FAKE_USAGE=1: on exit, print a Claude-like JSON result (as --output-format json).
 # The Curator merges done sessions one by one, rejects a Worker whose merge
 # conflicts or fails `gate validation`, and backlogs rejected and expired Workers
-# with their branch. At Assess it escalates `idle` once `empty_cycles` reaches
-# IDLE_CYCLE_LIMIT, and at Exit stops the loop if a blocking escalation is open,
+# with their branch. At Exit it stops the loop if a blocking escalation is open,
 # with that escalation's reason (the first word of its title), else `blocked`.
 set -euo pipefail
 # `10km launch-test`: no loop state to work on; answer the one-line prompt.
@@ -90,11 +92,21 @@ fi
 case $s in
   *-planner-*)
     give_up
-    "$MSM" cycle create "$(jq -n --arg s "$s" --arg names "${FAKE_TASKS-hello}" \
+    names=${FAKE_TASKS-hello}
+    if [ -z "${names// /}" ]; then  # no work can proceed (R404)
+      reason=${FAKE_NO_WORK:-blocked}
+      "$MSM" issue create "$(jq -n --arg r "$reason" \
+        '{type: "escalation", title: "\($r): no work can proceed",
+          description: "nothing to plan", assignee_role: "operator", severity: "blocking"}')" >/dev/null
+      "$MSM" loop stop "$reason" >/dev/null
+      "$MSM" session done "$s" >/dev/null
+      exit 0
+    fi
+    "$MSM" cycle create "$(jq -n --arg s "$s" --arg names "$names" \
       '{planner_session: $s, headline: "smoke",
         tasks: [$names | split(" ")[] | select(. != "")
-                | {shortname: ., instructions: "add \(.)", branch: $s}]}')" >/dev/null
-    "$MSM" session done "$s" >/dev/null ;;
+                | {shortname: ., instructions: "add \(.)", branch: $s}]}')" >/dev/null \
+      && "$MSM" session done "$s" >/dev/null ;;
   *-worker*)
     task=$("$MSM" task get --session "$s")
     name=$(jq -r .shortname <<<"$task")
@@ -150,20 +162,14 @@ case $s in
     for w in $(names '.role == "worker" and .status == "expired"'); do
       backlog "$w" Expired
     done
-    empty=$("$MSM" loop get | jq .empty_cycles)
-    if [ -n "${IDLE_CYCLE_LIMIT-}" ] && [ "$empty" -ge "$IDLE_CYCLE_LIMIT" ]; then
-      "$MSM" issue create "$(jq -n --arg n "$empty" \
-        '{type: "escalation", title: "idle: \($n) empty cycles", description: "idle",
-          assignee_role: "operator", severity: "blocking"}')" >/dev/null
-    fi
     # shellcheck disable=SC2086
-    curate-publish --report smoke --accepted $accepted --rejected $rejected >/dev/null
-    curate-cleanup >/dev/null
-    # Stop reason: none without a blocking operator escalation, else done or idle
-    # if a title starts with it, else blocked.
+    curate-publish --report smoke --accepted $accepted --rejected $rejected >/dev/null \
+      && curate-cleanup >/dev/null || exit 1  # Exit only once both have succeeded
+    # Stop reason: none without a blocking operator escalation, else done if a
+    # title starts with it, else blocked.
     reason=$("$MSM" issue list '{"status": "open", "severity": "blocking", "assignee_role": "operator"}' \
       | jq -r 'if length == 0 then "" else
-          ([.[].title | split(":")[0] | select(. == "done" or . == "idle")][0] // "blocked") end')
+          ([.[].title | split(":")[0] | select(. == "done")][0] // "blocked") end')
     [ -n "$reason" ] && "$MSM" loop stop "$reason" >/dev/null
     "$MSM" session done "$s" >/dev/null ;;
 esac

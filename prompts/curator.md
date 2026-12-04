@@ -38,19 +38,22 @@ reference.
    you read and resolve them. Resolve each backlog item a merged task names (as
    `issue<id>`) whose Definition of Done is met, saying what was built and where;
    file any work left over as new items; an item not yet done stays open. If the
-   project is done, or `msm loop get` shows `empty_cycles` at `$IDLE_CYCLE_LIMIT`,
-   create a blocking operator escalation whose title starts with its reason, `done`
-   or `idle`. Operator escalations are the open issues assigned to the operator,
+   project is done, create a blocking operator escalation whose title starts with
+   `done`. Operator escalations are the open issues assigned to the operator,
    whatever their type. For each blocking one
    (`msm issue list '{"status":"open","severity":"blocking","assignee_role":"operator"}'`),
    `notify --key "escalation-<id>" "<title>" "<body>"` with its id (a
    notification already sent for it is skipped). Commit.
-9. Publish: write the report, shortnames spelled out on first use, then
-   `curate-publish --report-file <file> --accepted <worker>... --rejected <worker>...`.
+9. Publish: write the report, shortnames spelled out on first use, then, in one
+   command with step 10,
+   `curate-publish --report-file <file> --accepted <worker>... --rejected <worker>... && curate-cleanup`.
    It fast-forwards the curated branches and, if a Planner session was selected,
    closes the cycle with your verdicts. Every done Worker needs a verdict.
-10. Clean up: `curate-cleanup`. Its `unpublished_removed` must be work you dropped.
-11. Exit: if there are open blocking operator escalations, `msm loop stop <reason>`
-    with the escalation's reason (the first word of its title). If there are
-    several, use the `done` or `idle` one you raised this run, else `blocked`; use
-    `blocked` too if the title names no reason. Then `msm session done $LOOP_SESSION`.
+10. Clean up: `curate-cleanup`'s `unpublished_removed` must be work you dropped.
+    If either step exits 1, fix the cause and run that step again (only
+    `curate-cleanup` if `curate-publish` succeeded).
+11. Exit, once both have succeeded (at once if you publish nothing, step 7): if
+    there are open blocking operator escalations, `msm loop stop <reason>` with the
+    escalation's reason (the first word of its title). If there are several, use
+    the `done` one you raised this run, else `blocked`; use `blocked` too if the
+    title names no reason. Then `msm session done $LOOP_SESSION`.

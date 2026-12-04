@@ -196,7 +196,7 @@ msm issue update <id> '{"status": "resolved", "resolution": "Budget raised to 20
 
 An agent that can't start (lapsed credentials, a broken agent command) dies soon after each launch, or its launch fails (say, on a repo without its curated branch), and the Dispatcher would relaunch it every pass. Instead, after `LAUNCH_FAIL_LIMIT` (default 3) quick deaths of a role in a row (a session that expired within `LAUNCH_FAIL_WINDOW` seconds of its launch, default 900, or a launch that failed), it holds that role's launches: for `LAUNCH_BACKOFF` seconds (default 180) after the newest one ended, doubling with each further quick death, up to `LAUNCH_BACKOFF_MAX` (default 1800), then it launches one session of the role at a time until one outlives the window (a trial, so a burst of Workers can't all die at once). The other roles launch as usual. A session of the role that is done or outlives the window ends the streak, and so do `10km resume` and `pause --now` or `stop --now`. It notifies you (critical) once per streak, with the launch error when the newest quick death is a failed launch, and logs `launch <role> held: <n> quick deaths, retry after <time>` in `.10km/run-loop.log` each pass it holds. The window must be longer than `START_GRACE` (an agent that dies is expired only after it) and shorter than the roles' time-outs (else every time-out is a quick death). Fix the cause (the notice's error, or the newest session's `agent.log`) and the next launch after the wait goes ahead; `10km config set launch.fail.limit 0` turns the backoff off.
 
-The other settings, each described in `defaults.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `IDLE_CYCLE_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `LAUNCHER`, `HISTORY_LOGS`, `HISTORY_LOG_MAX`, `BUDGET_TOTAL` and the launch backoff's `LAUNCH_FAIL_LIMIT`, `LAUNCH_FAIL_WINDOW`, `LAUNCH_BACKOFF` and `LAUNCH_BACKOFF_MAX` (`10km config set`); `GATE_WAIT` (how long `gate` waits before exiting 3, default 540; keep it under the agent's tool-call limit; `loop.env`); `MSM_DB`, `MSM_LOG` and `USAGE_LOG` (where the state is, not settings: the environment).
+The other settings, each described in `defaults.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `LAUNCHER`, `HISTORY_LOGS`, `HISTORY_LOG_MAX`, `BUDGET_TOTAL` and the launch backoff's `LAUNCH_FAIL_LIMIT`, `LAUNCH_FAIL_WINDOW`, `LAUNCH_BACKOFF` and `LAUNCH_BACKOFF_MAX` (`10km config set`); `GATE_WAIT` (how long `gate` waits before exiting 3, default 540; keep it under the agent's tool-call limit; `loop.env`); `MSM_DB`, `MSM_LOG` and `USAGE_LOG` (where the state is, not settings: the environment).
 
 ## Interacting with a loop
 
@@ -218,7 +218,7 @@ Loop: running, phase curate, cycle 1
 Dispatcher: last pass 19:46, 40s ago (ok); run-loop running (pid 4120)
 
 Cycle 1 (open, planned 19:35, 12m ago):
-  PH1: DEL2 (resume resets the idle count) and DEL3 (small bugs)
+  PH1: DEL2 (status report) and DEL3 (small bugs)
   done  msm-fixes       cycle1-worker1-uru425rs
   done  dispatch-fixes  cycle1-worker2-bhuva5n5
 
@@ -256,11 +256,11 @@ The JSON has the same content and cuts as the text report. Without a database, `
 
 ```
 {
- "format": 2,                       the shape's version (2: escalations by assignee, other_issues)
+ "format": 2,                       the shape's version (2: escalations by assignee, other_issues, no empty_cycles)
  "project": "proj",                 PROJECT_NAME, else the first project repo
  "generated_at": "2026-11-15T18:47:10Z",
  "version": {"tenkm": "0.2.0", "commit": "e6075ca"},   as `10km version`; commit null: unknown
- "loop": {"stopped": false, "reason": null, "phase": "curate", "cycle": 1, "empty_cycles": 0},
+ "loop": {"stopped": false, "reason": null, "phase": "curate", "cycle": 1},
  "dispatcher": {
   "last_pass": {"finished_at": "2026-11-15T18:46:30Z", "result": "ok"},   null: none recorded
   "run_loop": {"running": true, "pid": 4120},                             pid null: not known yet
@@ -616,7 +616,7 @@ Each session directory holds the agent's `agent.log` and its `prompt.txt` until 
 
 ## Recovering from a stop
 
-The Curator stops the loop when there is an open blocking operator escalation: a decision only you can make (reason `blocked`), the project is done (`done`), or the loop has been idle for `IDLE_CYCLE_LIMIT` empty cycles (`idle`). A Planner that finds no work can proceed, because the remaining work waits on your answers to open escalations or the project is done, stops the loop itself, without planning a cycle: it raises one blocking escalation, `blocked: ...` or `done: ...`, listing what the loop waits for, notifies you and stops the loop (reason `blocked` or `done`). Once you have answered it and resumed, the next Planner plans. The Dispatcher stops it when it reaches its budget (`budget reached: ...`; see [Budget](#budget)). A stopped loop launches nothing, but its state and worktrees stay as they were. Inspect it:
+The Curator stops the loop when there is an open blocking operator escalation: a decision only you can make (reason `blocked`), or the project is done (`done`). A Planner that finds no work can proceed stops the loop itself, without planning a cycle: it raises one blocking escalation, `blocked: ...` or `done: ...`, saying what the loop waits for (your answers to open escalations, each as `issue<id>`; something outside the loop, and what to check; or nothing, the project being done), notifies you and stops the loop (reason `blocked` or `done`). The loop never plans a cycle without tasks. Once you have answered it and resumed, the next Planner plans. The Dispatcher stops it when it reaches its budget (`budget reached: ...`; see [Budget](#budget)). A stopped loop launches nothing, but its state and worktrees stay as they were. Inspect it:
 
 ```sh
 10km status

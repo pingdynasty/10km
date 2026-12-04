@@ -18,7 +18,7 @@ MAP = {
     "R117": [CREATES, TWO_REPOS],
     "R118": [CREATES, TWO_REPOS],
     # Agents set their own session done as their last step.
-    "R119": [("prompts/worker.md", DONE), ("prompts/planner.md", DONE),
+    "R119": [("prompts/worker.md", DONE), ("prompts/planner.md", "&& msm session done <session>`"),
              ("prompts/auditor.md", DONE),
              ("prompts/curator.md", "`msm session done $LOOP_SESSION`")],
     "R120": RD + "TestSessionScriptRules.test_done_or_expired_sessions_are_inactive",
