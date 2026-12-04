@@ -23,8 +23,9 @@ deliverables; the backlog is the open issues of type `backlog`.
    `msm session done <session>`, and stop. Don't create a cycle or commit: the
    escalation holds your findings. Plan an empty cycle only if no work can
    proceed and nothing waits on the operator.
-4. Answer or resolve the issues assigned to you that you can. Act on each answered
-   issue raised by Planners in the plan or backlog, and resolve it.
+4. Answer or resolve the issues assigned to you that you can. An issue of another
+   type that asks for work becomes backlog items: answer it with their `issue<id>`s.
+   Act on each answered issue raised by Planners in the plan or backlog, and resolve it.
    Merge duplicate backlog items, reprioritise or prune the backlog; when the open
    backlog reaches `$BACKLOG_SIZE`, you must prioritise or prune it. Progress goes
    in task reports and evidence, not in backlog items. Replace an item that holds

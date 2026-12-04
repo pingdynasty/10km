@@ -56,6 +56,9 @@ Also:
 
 ### Changed
 
+- The Planner turns an issue of another type that asks for work (a feature request,
+  say) into backlog items, and answers it with their ids.
+
 - Generic issues (R174, R409-R412): an issue's `type` is any non-empty label (empty
   or missing is EINVAL); msm, the Dispatcher and the status report treat every type
   alike. `escalation` and `backlog` are the loop's conventions. An operator
