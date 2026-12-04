@@ -6,8 +6,8 @@ MAP = {
              "prompts/auditor.md", "prompts/kickoff.md",
              ("prompts/session.md", "You are the operator's agent in a 10km operator session"),
              ("prompts/status.md", "You write a status report on this 10km loop"),
-             ("prompts/escalation.md", "An escalation asks another role, or the operator, "
-                                       "for help or a decision"),
+             ("prompts/escalation.md", "How to write an escalation to the operator"),
+             ("prompts/common.md", "# Working in a 10km loop"),
              "tests/test_requirements_dispatch.py:TestSessionScriptRules."
              "test_operator_sessions_are_interactive_or_one_shot"],
     "R284": [("prompts/kickoff.md", "Adapt `prompts/*.md` to the project"),

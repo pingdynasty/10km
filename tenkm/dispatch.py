@@ -9,7 +9,6 @@ ended and how in <state dir>/dispatch.json, the heartbeat `10km status` reports
 """
 import json
 import os
-import re
 import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
@@ -27,18 +26,8 @@ def log(message):
     print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M:%S%z} {message}", flush=True)
 
 
-ESC = re.compile(r"ESC(\d{1,9})\b")
-
-
 class DatabaseUnreadable(Exception):
     """The database can't be read, or holds no loop record."""
-
-
-def next_escalation(m):
-    """The next free escalation shortname (ESCn), as agents number them."""
-    numbers = [int(x.group(1)) for i in m.list("issue", '{"type": "escalation"}')
-               for x in [ESC.match(i.get("title") or "")] if x]
-    return f"ESC{max(numbers, default=0) + 1}"
 
 
 class Pass:
@@ -96,7 +85,7 @@ class Pass:
         with msm.transaction(self.cfg.db) as m:
             m.create("issue", {
                 "type": "escalation",
-                "title": f"{next_escalation(m)}: Agent may still be running: {s['name']}",
+                "title": f"Agent may still be running: {s['name']}",
                 "description": f"Session {s['name']} {what} and was expired, but its "
                                f"launcher could not confirm the agent stopped (handle "
                                f"{handle}). Stop it by hand if it is still running.",

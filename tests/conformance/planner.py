@@ -13,18 +13,19 @@ MAP = {
             "test_launches_agent_with_prompt_handle_and_environment",
     "R185": (P, "Read your session (`msm session get <session>`)"),
     "R186": [(P, "the plan and goals, and the last curator report"),
-             (P, "escalations assigned to the planner, and backlog items")],
-    "R187": (P, "Read open issues (`msm issue list '{\"status\": \"open\"}'`): escalations "
-                "assigned to the planner"),
-    "R188": [(P, "Answer or resolve the escalations you can."),
-             (P, "you may answer or resolve escalations that need no file edits")],
-    "R189": (P, "Consolidate, reprioritise or prune the backlog"),
+             (P, "the other open backlog items (`msm issue list '{\"status\": \"open\", \"type\": \"backlog\"}'`)")],
+    "R187": (P, "Read the open issues assigned to Planners, whatever their type (`msm issue list "
+                "'{\"status\": \"open\", \"assignee_role\": \"planner\"}'`)"),
+    "R188": [(P, "Answer or resolve the issues assigned to you that you can."),
+             (P, "you may answer or resolve issues assigned to you that need no file edits")],
+    "R189": (P, "Merge duplicate backlog items, reprioritise or prune the backlog"),
     "R190": (P, "Decide the headline: the focus of this cycle. Update the plan"),
     "R191": (P, "Plan the tasks."),
     "R192": (P, "To continue a backlog item"),
     "R193": (P, "To continue a backlog item that has a branch, rebase that branch on your "
                 "session branch, use it as the task's `branch`"),
-    "R194": (P, "A task from a backlog item names the item's id in its instructions; leave the item open."),
+    "R194": (P, "A task from a backlog item names the item as `issue<id>` in its instructions; leave "
+                "the item open until it is done."),
     "R195": [(P, "Create the cycle, with `\"tasks\": []` if there is nothing to do"),
              (P, "stop the loop instead of creating a cycle"),
              M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate"],
@@ -37,14 +38,15 @@ MAP = {
                  "or the project is done, stop the loop instead of creating a cycle"),
              (P, "edit no files, and leave answered issues unresolved for the next Planner"),
              (P, "Create one blocking operator escalation whose title starts with its reason, "
-                 "`blocked: ...` or `done: ...`, and lists what the loop waits for"),
+                 "`blocked: ...` or `done: ...`, and lists what the loop waits for, each as "
+                 "`issue<id>`"),
              (P, "`notify --key \"escalation-<id>\" \"<title>\" \"<body>\"` with its id; "
                  "`msm loop stop <reason>`"),
              (P, "Don't create a cycle or commit"),
              (P, "Plan an empty cycle only if no work can proceed and nothing waits on the "
                  "operator."),
              STOPS, NEXT_CURATION],
-    "R320": (P, "Read answered issues raised by Planners (`msm issue list '{\"status\": \"answered\", \"assigner_role\": \"planner\"}'`)"),
+    "R320": (P, "answered issues raised by Planners (`msm issue list '{\"status\": \"answered\", \"assigner_role\": \"planner\"}'`)"),
 }
 
 PENDING = set()

@@ -70,8 +70,8 @@ class TestPlannerStops(CurateCase):
         """Planner step 3: the blocking escalation, the stop, done. Returns the issue."""
         with msm.transaction(self.cfg.db, caller=planner) as m:
             esc = m.create("issue", {
-                "type": "escalation", "title": "blocked: waiting on ESC1",
-                "description": "Waits on ESC1.", "assignee_role": "operator",
+                "type": "escalation", "title": "blocked: waiting on issue1",
+                "description": "Waits on issue1.", "assignee_role": "operator",
                 "severity": "blocking"})
             m.loop_stop("blocked")
             m.session_status(planner, "done")
@@ -103,7 +103,7 @@ class TestPlannerStops(CurateCase):
 
         self.empty_cycle_curated()
         with self.m() as m:
-            m.create("issue", {"type": "escalation", "title": "ESC1: which API?",
+            m.create("issue", {"type": "escalation", "title": "Which API?",
                                "assignee_role": "operator", "severity": "high"})
             planner = m.session_create("planner")["name"]
         esc = self.stopping_planner(planner)
@@ -243,19 +243,22 @@ class IssueCase(MsmCase):
 
     def as_ok(self, name, *args):
         rc, out = self.as_session(name, *args)
-        self.assertEqual(rc, 0, f"msm {' '.join(args)} as {name} failed with {rc}")
+        self.assertEqual(rc, 0, f"msm {' '.join(map(str, args))} as {name} failed with {rc}")
         return out
 
 
 class TestIssueTypes(IssueCase):
-    def test_issues_are_escalations_or_backlog_items(self):  # R174
-        for kind in ("escalation", "backlog"):
+    def test_an_issue_type_is_any_label_never_empty(self):  # R174 R84
+        for kind in ("escalation", "backlog", "question"):
             issue = self.ok("issue", "create", json.dumps({"type": kind, "title": kind}))
             self.assertEqual(issue["type"], kind)
-        for kind in ("bug", "", None):
+        for kind in ("", "  ", None, 3):
             self.fails(1, "issue", "create", json.dumps({"type": kind, "title": "t"}))
+        self.fails(1, "issue", "create", '{"title": "no type"}')
+        self.fails(1, "issue", "update", "1", '{"type": "backlog"}')
         self.assertEqual(sorted(i["type"] for i in self.ok("issue", "list")),
-                         ["backlog", "escalation"])
+                         ["backlog", "escalation", "question"])
+        self.assertEqual([i["id"] for i in self.ok("issue", "list", '{"type": "question"}')], [3])
 
     def test_agents_and_operators_create_backlog_items(self):  # R179
         self.ok("loop", "start")

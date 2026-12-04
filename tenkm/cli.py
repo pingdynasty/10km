@@ -2,7 +2,8 @@
 
   10km create <dir> [--agent NAME] [--branch NAME]
                                   a new loop in <dir>, from this 10km checkout
-  10km init                       create the database; register the central repos
+  10km init                       create the database, or migrate a version 3 one;
+                                  register the central repos
   10km kickoff [-- message]       set up the loop with OPERATOR_AGENT
   10km status [--json]            status report (--json: as JSON)
   10km version, 10km --version    the 10km version and the loop's code revision
@@ -283,7 +284,7 @@ def main(argv=None):
     cfg = config.load()
     if command == "init":
         try:
-            print(json.dumps(init.run(cfg)))
+            print(json.dumps(init.run(cfg, migrate=True)))
         except msm.MSMError as e:
             print(f"{e.code}: {e.message}", file=sys.stderr)
             return e.code

@@ -15,7 +15,7 @@ You carry out one task.
    through `gate worker`.
 4. Run `gate worker`. Fix what fails, commit, and rerun until it passes
    (exit 3 means still running: rerun to wait; exit 2, refused, says why: if the
-   gates aren't set, escalate to the operator and don't mark the task done). Run
+   gates aren't set, escalate to the Curator and don't mark the task done). Run
    it in the foreground; the gate already runs detached, so don't background it
    in your tool. Your session ends when your turn ends: never end a turn waiting
    on a background task.
@@ -24,7 +24,8 @@ You carry out one task.
 6. Finish with `msm session done <session>` (this also sets the task to done).
 
 If you are blocked, or have a question only the operator can answer, create an
-escalation for the Curator: it reviews this cycle and passes operator questions on
+escalation for the Curator (`prompts/common.md`): it reviews this cycle and passes
+operator questions on
 (`msm issue create '{"type": "escalation", "assignee_role": "curator", ...}'`).
 Escalate to the Planner only about planning (task scope, dependencies between
 tasks). Say so in your report, and still finish with step 6.

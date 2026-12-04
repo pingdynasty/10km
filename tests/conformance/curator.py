@@ -87,8 +87,9 @@ MAP = {
     "R227": [(P, "backlog or discard the rest"), EXPIRED,
              CS + "TestPublish.test_expired_task_needs_no_verdict"],
     # Step 5: Read
-    "R228": (P, "Read the plan, goals, open escalations"),
-    "R229": (P, "Read the plan, goals, open escalations (`msm issue list '{\"status\":\"open\"}'`), "
+    "R228": (P, "Read the plan, goals, the open issues assigned to Curators"),
+    "R229": (P, "Read the plan, goals, the open issues assigned to Curators, whatever their type "
+                "(`msm issue list '{\"status\":\"open\",\"assignee_role\":\"curator\"}'`), "
                 "the cycle (`msm cycle get`) and audits since it was planned"),
     # Step 6: Evaluate
     "R230": (P, "Evaluate each included Worker session's commits and diffs"),
@@ -114,13 +115,16 @@ MAP = {
     "R243": (P, "Assess milestones, goals and deliverables"),
     "R244": (P, "Assess milestones, goals and deliverables"),
     "R245": (P, "update the plan and backlog"),
-    "R406": (P, "Resolve each backlog item a merged task completed"),
-    "R246": (P, "answer or resolve escalations you can"),
+    "R406": (P, "Resolve each backlog item a merged task names (as `issue<id>`) whose Definition of "
+                "Done is met, saying what was built and where; file any work left over as new "
+                "items; an item not yet done stays open."),
+    "R246": (P, "answer or resolve the issues assigned to you that you can"),
     "R247": [(P, "create a blocking operator escalation whose title starts with its reason"),
              (P, "`empty_cycles` at `$IDLE_CYCLE_LIMIT`"),
              RC + "TestIdleLimit.test_defaults_set_the_idle_limit_the_prompt_names",
              IDLE, ("prompts/planner.md", "stop the loop instead of creating a cycle"), STOPS],
-    "R248": [(P, "For each open blocking operator escalation, `notify --key \"escalation-<id>\""),
+    "R248": [(P, "For each blocking one (`msm issue list '{\"status\":\"open\",\"severity\":\"blocking\","
+                 "\"assignee_role\":\"operator\"}'`), `notify --key \"escalation-<id>\""),
              ("prompts/planner.md", "`notify --key \"escalation-<id>\" \"<title>\" \"<body>\"` "
                                     "with its id")],
     # Step 9: Publish
@@ -130,7 +134,8 @@ MAP = {
              OFF_PHASE, TWO_REPOS],
     "R251": [PUBLISH, CS + "TestPublish.test_bad_verdicts_are_errors_and_publish_nothing"],
     "R252": [PUBLISH, CS + "TestPublish.test_bad_verdicts_are_errors_and_publish_nothing"],
-    "R253": CS + "TestPublish.test_publishes_own_commits_with_nothing_selected",
+    "R253": [CS + "TestPublish.test_publishes_own_commits_with_nothing_selected",
+             (P, "If it is empty, skip to step 8.")],
     # Step 10: Cleanup
     "R254": [STEPS, CLEANUP],
     "R255": [CLEANUP, CS + "TestCleanup.test_warns_about_a_dirty_central_repo", TWO_REPOS],

@@ -14,11 +14,11 @@ import os
 from . import budget, control, dispatch, gitutil, msm, runloop, timefmt, version
 from .metrics import table
 
-FORMAT = 1
+FORMAT = 2  # 2: operator escalations by assignee (R411), other open issues by role and type
 # Free text agents, the operator or git wrote is cut to these characters, ending in
 # CUT (R394), so the text report stays about a page and status.get small (M57).
 LIMITS = {"reason": 120, "headline": 120, "report": 300, "shortname": 40, "title": 80,
-          "subject": 72}
+          "subject": 72, "type": 40}
 CUT = "..."
 
 
@@ -37,6 +37,17 @@ def _top(items, when):
         if i.get("severity") in more:
             more[i["severity"]] += 1
     return ordered[:SHOWN], more
+
+
+def _other(issues):
+    """R394: the open issues not assigned to the operator, counted by assignee role and
+    type: [{assignee_role (null for none), type, count}], by role, then type."""
+    counts = {}
+    for i in issues:
+        key = (i.get("assignee_role"), _cut(i["type"], "type"))
+        counts[key] = counts.get(key, 0) + 1
+    return [{"assignee_role": role, "type": kind, "count": n}
+            for (role, kind), n in sorted(counts.items(), key=lambda kv: (kv[0][0] or "", kv[0][1]))]
 
 
 def _cut(text, field):
@@ -165,8 +176,7 @@ def collect(cfg, now=None):
         issues = m.list("issue", '{"status": "open"}')
         answered = m.list("issue", '{"status": "answered"}')
         audits = m.list("audit")
-    escalations = [i for i in issues if i["type"] == "escalation"]
-    mine = [i for i in escalations if i.get("assignee_role") == "operator"]  # as R313
+    mine = [i for i in issues if i.get("assignee_role") == "operator"]  # R411, as R313
     shown, more = _top(mine, "created_at")
     answers, answers_more = _top([i for i in answered if i.get("assigner_role") == "operator"],
                                  "answered_at")
@@ -183,16 +193,15 @@ def collect(cfg, now=None):
                      "inactive": [_inactive(s) for s in inactive]},
         # R394: the open escalations to the operator: the SHOWN of highest severity,
         # the most recent first; the rest counted by severity
-        "escalations": [{"id": i["id"], "severity": i["severity"],
+        "escalations": [{"id": i["id"], "type": _cut(i["type"], "type"), "severity": i["severity"],
                          "title": _cut(i["title"], "title"),
                          "created_at": timefmt.iso(i["created_at"]),
                          "open_secs": timefmt.seconds(i["created_at"], now)} for i in shown],
         "escalations_more": more,
-        "other_escalations": len(escalations) - len(mine),  # open, to other roles
-        "backlog_open": sum(1 for i in issues if i["type"] == "backlog"),
+        "other_issues": _other(i for i in issues if i.get("assignee_role") != "operator"),
         # R394: the issues the operator raised that are answered, for the operator to
         # act on and resolve: as the escalations, by the most recent answer
-        "answered": [{"id": i["id"], "type": i["type"], "severity": i["severity"],
+        "answered": [{"id": i["id"], "type": _cut(i["type"], "type"), "severity": i["severity"],
                       "title": _cut(i["title"], "title"),
                       "answered_at": timefmt.iso(i.get("answered_at"))} for i in answers],
         "answered_more": answers_more,
@@ -298,15 +307,23 @@ def text(data, tz=None):
     lines.append(f"\nOpen escalations to the operator: "
                  f"{len(data['escalations']) + sum(data['escalations_more'].values())}")
     for i in data["escalations"]:
-        lines.append(f"  [{i['severity']}] {i['title']}"
+        kind = "" if i["type"] == "escalation" else f" {i['type']}"
+        lines.append(f"  issue{i['id']} [{i['severity']}{kind}] {i['title']}"
                      f"  raised {clock(i['created_at'])}, open for {_duration(i['open_secs'])}")
     lines += more(data["escalations_more"])
-    lines.append(f"Open escalations to other roles: {data['other_escalations']}")
-    lines.append(f"Open backlog items: {data['backlog_open']}")
+    other = data["other_issues"]
+    lines.append(f"Other open issues: {sum(r['count'] for r in other)}")
+    roles = []
+    for r in other:
+        if not roles or roles[-1][0] != r["assignee_role"]:
+            roles.append((r["assignee_role"], []))
+        roles[-1][1].append(f"{r['count']} {r['type']}")
+    for role, counts in roles:
+        lines.append(f"  {role or 'unassigned'}: {', '.join(counts)}")
     lines.append(f"Answered, for the operator to resolve: "
                  f"{len(data['answered']) + sum(data['answered_more'].values())}")
     for i in data["answered"]:
-        lines.append(f"  [{i['severity']} {i['type']}] {i['title']}  answered {when(i['answered_at'])}")
+        lines.append(f"  issue{i['id']} [{i['severity']} {i['type']}] {i['title']}  answered {when(i['answered_at'])}")
     lines += more(data["answered_more"])
     audits = data["audits"]
     lines.append(f"Audits: {audits['count']}"

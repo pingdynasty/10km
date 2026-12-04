@@ -31,7 +31,7 @@ class TestStatus(LoopCase):
         self.assertRegex(text, r"\[blocking\] help  raised \S+, open for \S+\n")  # R10
         for expected in ("Loop: running, phase plan, cycle 0",
                          "Open escalations to the operator: 1", "[blocking] help",
-                         "Open escalations to other roles: 0",
+                         "Other open issues: 0", "issue1 [blocking] help",
                          "Answered, for the operator to resolve: 1",
                          "[low escalation] which way  answered ", "\nproject "):
             self.assertIn(expected, text)

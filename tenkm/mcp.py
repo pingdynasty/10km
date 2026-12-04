@@ -537,7 +537,7 @@ READ_SUMMARIES = {
     "cycles.get": _cycle_summary,
     "tasks.get": lambda d: f"tasks.get: task {d.get('shortname')} of cycle {d['cycle']}, {d['status']}",
     "issues.list": _page_summary("issues.list", "issue"),
-    "issues.get": lambda d: (f"issues.get: {d['type']} {d['id']}, {d['status']}"
+    "issues.get": lambda d: (f"issues.get: issue{d['id']} ({d['type']}), {d['status']}"
                              f"{', ' + d['severity'] if d.get('severity') else ''}: {d.get('title')}"),
     "audits.list": lambda d: f"audits.list: {_n(len(d['rows']), 'audit')}",
     "audits.get": lambda d: f"audits.get: audit {d['id']} of {d.get('created_at')}",

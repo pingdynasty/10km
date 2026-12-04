@@ -177,10 +177,10 @@ A key is a setting's name (`BUDGET_TOTAL`) or its dotted lower-case form (`budge
 
 Each Dispatcher pass checks it:
 
-- At 90% of the budget, it raises a high escalation to you, `ESCn: Budget nearly reached: 108 of 120 credits spent (90%)`, once for each budget total: resolving it doesn't bring it back, and raising the total allows one at the new total's 90%.
-- At the budget, it stops the loop (reason `budget reached: ...`; a loop already stopped keeps its first reason), raises a blocking escalation to you, `ESCn: Budget reached: 123.4 of 120 credits spent`, unless one is open, and notifies you (critical) once for it. This happens whether or not the loop is stopped, and `10km resume` is refused while the escalation is open.
+- At 90% of the budget, it raises a high escalation to you, `Budget nearly reached: 108 of 120 credits spent (90%)`, once for each budget total: resolving it doesn't bring it back, and raising the total allows one at the new total's 90%.
+- At the budget, it stops the loop (reason `budget reached: ...`; a loop already stopped keeps its first reason), raises a blocking escalation to you, `Budget reached: 123.4 of 120 credits spent`, unless one is open, and notifies you (critical) once for it. This happens whether or not the loop is stopped, and `10km resume` is refused while the escalation is open.
 
-Only escalations the Dispatcher raised (no `assigner_session`) count. If the check itself fails, the pass goes on and the Dispatcher notifies you once.
+Only issues assigned to you that the Dispatcher raised (no `assigner_session`), with those titles, count. If the check itself fails, the pass goes on and the Dispatcher notifies you once.
 
 To go on, raise or remove the budget first, then resolve the escalation and resume (resolving it while spend still reaches the budget only brings a new one):
 
@@ -230,9 +230,10 @@ Waiting to be curated or closed: 3
   cycle1-worker2-bhuva5n5  started 19:36  ran 10m  done
 
 Open escalations to the operator: 1
-  [blocking] Pick a licence  raised 19:35, open for 12m
-Open escalations to other roles: 2
-Open backlog items: 0
+  issue3 [blocking] Pick a licence  raised 19:35, open for 12m
+Other open issues: 3
+  curator: 1 escalation
+  planner: 2 backlog
 Answered, for the operator to resolve: 0
 Audits: 0
 
@@ -243,9 +244,9 @@ loop        myloop  47b55b0  0s ago   Kickoff: goals, plan and settings
 10km 0.2.0 (e6075ca)
 ```
 
-Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. It lists four of the open escalations to you: the highest severity first (blocking, high, low), then the most recent, with the rest counted by severity (`and 6 more: 2 blocking, 3 high, 1 low`), and counts those to other roles; it lists four of the issues you raised that are answered, for you to act on and resolve (`"status": "resolved"`), the same way by their answer, and counts open backlog items. `msm issue list` has the rest. Free text is cut with `...` to keep the report about a page: stop reasons and cycle headlines at 120 characters, cycle reports at 300, task names at 40, issue titles at 80, commit subjects at 72. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that the loop repo's curated branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`; code on a branch `main` hasn't merged shows only the commit where it left `main`, so unmerged changes aren't visible in it. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one), or when the checkout has no `main` (local or a remote's).
+Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. It lists four of the open escalations to you, the open issues assigned to you whatever their type: the highest severity first (blocking, high, low), then the most recent, with the rest counted by severity (`and 6 more: 2 blocking, 3 high, 1 low`); it counts the other open issues by the role they are assigned to and their type; and it lists four of the issues you raised that are answered, for you to act on and resolve (`"status": "resolved"`), the same way by their answer. Issues are named by their number, `issue3`. `msm issue list` has the rest. Free text is cut with `...` to keep the report about a page: stop reasons and cycle headlines at 120 characters, cycle reports at 300, task names at 40, issue titles at 80, commit subjects at 72. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that the loop repo's curated branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`; code on a branch `main` hasn't merged shows only the commit where it left `main`, so unmerged changes aren't visible in it. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one), or when the checkout has no `main` (local or a remote's).
 
-Agents raise escalations as issues for the Planner, Curator, Auditor or you. The loop notifies you only of blocking escalations and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
+Agents raise escalations as issues for the Planner, Curator, Auditor or you; any open issue assigned to you is an escalation to you. The loop notifies you only of blocking escalations to you and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
 
 ### Status as JSON
 
@@ -255,7 +256,7 @@ The JSON has the same content and cuts as the text report. Without a database, `
 
 ```
 {
- "format": 1,                       the shape's version
+ "format": 2,                       the shape's version (2: escalations by assignee, other_issues)
  "project": "proj",                 PROJECT_NAME, else the first project repo
  "generated_at": "2026-11-15T18:47:10Z",
  "version": {"tenkm": "0.2.0", "commit": "e6075ca"},   as `10km version`; commit null: unknown
@@ -282,14 +283,16 @@ The JSON has the same content and cuts as the text report. Without a database, `
   "inactive": [{"name": "cycle1-planner-48y3tkot", "role": "planner", "cycle": 1,
                 "status": "done", "started_at": "2026-11-15T18:33:00Z",
                 "ended_at": "2026-11-15T18:37:00Z", "ran_secs": 240}]},   waiting to be curated or closed
- "escalations": [{"id": "...", "severity": "blocking",   open, to the operator:
-                  "title": "Pick a licence",             at most 4: highest severity,
-                  "created_at": "2026-11-15T18:35:00Z",  then most recent, first
+ "escalations": [{"id": 3, "type": "escalation",   open, assigned to the operator, any type:
+                  "severity": "blocking",                at most 4: highest severity,
+                  "title": "Pick a licence",             then most recent, first;
+                  "created_at": "2026-11-15T18:35:00Z",  id: the issue's number
                   "open_secs": 730}],
  "escalations_more": {"blocking": 0, "high": 0, "low": 0},   the rest, by severity
- "other_escalations": 2,            open, to other roles or none: how many
- "backlog_open": 0,                 open backlog items: how many
- "answered": [{"id": "...", "type": "escalation", "severity": "low",   raised by the operator,
+ "other_issues": [{"assignee_role": "curator", "type": "escalation", "count": 1},   the other open
+                  {"assignee_role": "planner", "type": "backlog", "count": 2}],    issues, counted by
+                                    assignee_role (null: none) and type, sorted by both
+ "answered": [{"id": 2, "type": "escalation", "severity": "low",   raised by the operator,
                "title": "...", "answered_at": "..."}],   answered: at most 4, as escalations
  "answered_more": {"blocking": 0, "high": 0, "low": 0},     the rest, by severity
  "audits": {"count": 0, "last_at": null},
@@ -312,6 +315,8 @@ msm issue get <id>
 msm issue update <id> '{"status": "answered", "resolution": "<your decision>"}'
 ```
 
+Every open issue assigned to you is an escalation to you, whatever its type; a blocking one stops the loop until you answer it. An issue's id is its number, `12`; the loop writes it as `issue12`, and `msm issue get issue12` takes that too.
+
 Write the resolution as an instruction: what you decided, and what the loop should do now. An issue goes open, answered, resolved: the role that raised it (its `assigner_role`) reads your answer, acts on it (a plan change, a backlog item, a task) and resolves it. An escalation with no `assigner_session`, such as the Dispatcher's, has no role to follow up: resolve it yourself (`"status": "resolved"`).
 
 **Create a backlog item.** The Planner turns open backlog items into tasks:
@@ -322,7 +327,7 @@ msm issue create '{"type": "backlog", "title": "<one line>",
   "severity": "low|high|blocking", "urgent_if": "<when it becomes urgent>"}'
 ```
 
-Search first (`msm issue list '{"status": "open"}'`) and update a similar item instead of adding another. Say in the description if you approve a change that would otherwise need you, such as a change to `docs/requirements.md`.
+Search first (`msm issue list '{"status": "open"}'`) and update a similar item instead of adding another. Give each item one scope: the title names the work, the description says when it is done (its Definition of Done); the Curator resolves it once a merged task has done that. An issue's `type` is a free label, never empty; the loop's prompts use `backlog` and `escalation`. Say in the description if you approve a change that would otherwise need you, such as a change to `docs/requirements.md`.
 
 **Start, pause, resume and stop.**
 
@@ -518,8 +523,8 @@ context, and clients may pass larger limits):
 | `cycles.list` | `q?, offset=0, limit=20` | a page of cycles, newest first |
 | `cycles.get` | `id` | one cycle, its report, tasks and usage |
 | `tasks.get` | `id` | one task, its instructions and report |
-| `issues.list` | `type?, status?, severity?, assignee_role?, assigner_role?, q?, offset=0, limit=20` | a page of issues, newest first |
-| `issues.get` | `id` | one issue |
+| `issues.list` | `type?, status?, severity?, assignee_role?, assigner_role?, q?, offset=0, limit=20` | a page of issues, newest first; `type` matched exactly, `all` for any |
+| `issues.get` | `id` | one issue; ids are integers |
 | `audits.list` | `limit=20` | `{rows}`: the latest audits |
 | `audits.get` | `id` | one audit |
 | `sessions.get` | `name` | one session: its record, usage and task; for an operator session, its `kind` (`one_shot`, `interactive`, or null without a detached agent), `exit_code` (the agent's last exit code; null while it runs, before it has run, or when unknown), `cancelled` (true after `session cancel`, with `cancelled_at`, `user` and `branches`: each repo's kept branch and its last commit) and, once closed, `commits`: those on each curated branch whose `Loop-Session:` trailer names it |

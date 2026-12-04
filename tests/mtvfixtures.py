@@ -5,7 +5,7 @@ the golden files in tests/golden_mtv/full/; 'fresh', 'basic' and 'mixed' are as 
 commit 72234c6, which made the others): the golden files are its output, so its loops
 must stay byte-for-byte the same. Standard library only: tests/sdk_conformance.py may
 import it under the MCP SDK's Python. Used by tests/test_loopdata.py (M41, M54, M55,
-M68-M76).
+M68-M76). The loops are brought to 10km's schema by to_v3 and to_v4.
 
 make_loop(root, kind) builds a loop root with .10km/loop.db (WAL mode),
 usage.jsonl and dispatch.json. Kinds cover what real loops showed:
@@ -134,7 +134,39 @@ PRAGMA user_version = 3;
     con.commit()
 
 
-def make_loop(root, kind='basic'):
+# R409: an issue's id is its number (schema 4). to_v4 numbers the fixtures' issues by
+# created_at, as `10km init` migrates a loop; mtv 0.1's golden files have these ids.
+MTV01_ISSUE_IDS = {1: 'b2-0000', 2: 'e1-0000', 3: 'b1-0000', 4: 'e2-0000'}
+
+
+def to_v4(con):
+    """The loop database as 10km creates it now (schema 4): issues numbered 1, 2, ... by
+    created_at (ties by rowid) where they had text ids, and the loop's last_issue."""
+    con.executescript("""
+CREATE TABLE issues_v4 (id INTEGER PRIMARY KEY, type TEXT NOT NULL, title TEXT NOT NULL, description TEXT,
+  assigner_session TEXT, assigner_role TEXT NOT NULL, assignee_role TEXT, severity TEXT NOT NULL DEFAULT 'low',
+  urgent_if TEXT, status TEXT NOT NULL, branch TEXT, created_at TEXT NOT NULL, answered_at TEXT,
+  resolved_at TEXT, resolution TEXT);
+INSERT INTO issues_v4 SELECT (SELECT count(*) FROM issues o WHERE o.created_at < i.created_at
+                              OR (o.created_at = i.created_at AND o.rowid <= i.rowid)),
+  type, title, description, assigner_session, assigner_role, assignee_role, severity, urgent_if, status,
+  branch, created_at, answered_at, resolved_at, resolution FROM issues i;
+DROP TABLE issues;
+ALTER TABLE issues_v4 RENAME TO issues;
+CREATE TABLE loop_v4 (id INTEGER PRIMARY KEY CHECK (id = 1), current_cycle INTEGER NOT NULL,
+  last_audit INTEGER NOT NULL, last_issue INTEGER NOT NULL DEFAULT 0, empty_cycles INTEGER NOT NULL,
+  phase TEXT NOT NULL, stopped INTEGER NOT NULL, reason TEXT, updated_at TEXT NOT NULL);
+INSERT INTO loop_v4 SELECT id, current_cycle, last_audit, (SELECT count(*) FROM issues), empty_cycles, phase,
+  stopped, reason, updated_at FROM loop;
+DROP TABLE loop;
+ALTER TABLE loop_v4 RENAME TO loop;
+PRAGMA user_version = 4;
+""")
+    con.commit()
+
+
+def make_loop(root, kind='basic', schema=4):
+    """schema 3: the loop as 10km 0.3 had it, before to_v4 (for the migration's tests)."""
     dot = os.path.join(root, '.10km')
     os.makedirs(dot, exist_ok=True)
     con = sqlite3.connect(os.path.join(dot, 'loop.db'))
@@ -214,6 +246,8 @@ def make_loop(root, kind='basic'):
           "'/nonexistent/elsewhere/cycle12-worker1-k', '2026-11-22T08:06:00Z', '2026-11-22T08:06:00Z')")
     con.commit()
     to_v3(con)
+    if schema >= 4:
+        to_v4(con)
     con.close()
     _write_usage(dot, usage)
     if kind == 'full':

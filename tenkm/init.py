@@ -1,6 +1,7 @@
 """tenkm.init: prepare a loop directory.
 
-    10km init      create the database if there is none, and register the
+    10km init      create the database if there is none (or migrate a version 3
+                   one to version 4, tenkm.migrate), and register the
                    central repos: record each one's curated branch
                    (tenkm.curatedBranch, from an old tenkm.defaultBranch or
                    tenkm.mainBranch, which are kept) and install the loop's
@@ -25,7 +26,7 @@ import shlex
 import shutil
 import subprocess
 
-from . import gitutil, msm
+from . import gitutil, migrate as migration, msm
 from .config import CODE_ROOT, LOOP_TEMPLATE
 
 
@@ -138,10 +139,11 @@ def record_db(cfg):
                                       f"{e.strerror or e}") from None
 
 
-def run(cfg):
+def run(cfg, migrate=False):
     """Create the database if needed and register the central repos. Safe to rerun.
     Refuses (ENOENT) to create the database of a loop that has run before: a new,
-    empty one would split its state."""
+    empty one would split its state. With migrate (`10km init`), a version 3
+    database is migrated to version 4 first (tenkm.migrate)."""
     loop = cfg.repo_path("loop")
     if not os.path.exists(os.path.join(loop, ".git")):
         raise msm.MSMError(msm.ENOENT, f"no loop repo at {loop}; run 10km from a loop "
@@ -149,12 +151,16 @@ def run(cfg):
     if not os.path.exists(cfg.db) and not never_ran(cfg):
         raise msm.MSMError(msm.ENOENT, has_run_message(cfg))
     report = {}
+    migrated = migration.run(cfg) if migrate else None
     with msm.transaction(cfg.db, create=True) as m:
         if m.one("SELECT name FROM sqlite_master WHERE name = 'loop'"):
             report["database"] = "existing"
         else:
             m.init()
             report["database"] = "created"
+    if migrated:
+        report["database"] = "migrated"
+        report["migration"] = migrated
     record_db(cfg)
     report.update(register(cfg))
     return report

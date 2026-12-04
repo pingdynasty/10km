@@ -27,13 +27,14 @@ from . import config
 EINVAL, EPERM, ENOENT = 1, 2, 3
 
 ROLES = ("planner", "worker", "curator", "auditor", "operator")
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE loop (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   current_cycle INTEGER NOT NULL,
   last_audit INTEGER NOT NULL,
+  last_issue INTEGER NOT NULL DEFAULT 0,
   empty_cycles INTEGER NOT NULL,
   phase TEXT NOT NULL CHECK (phase IN ('plan','execute','curate')),
   stopped INTEGER NOT NULL,
@@ -77,8 +78,8 @@ CREATE TABLE tasks (
   done_at TEXT,
   curated_at TEXT);
 CREATE TABLE issues (
-  id TEXT PRIMARY KEY,
-  type TEXT NOT NULL CHECK (type IN ('escalation','backlog')),
+  id INTEGER PRIMARY KEY,
+  type TEXT NOT NULL CHECK (length(trim(type)) > 0),
   title TEXT NOT NULL,
   description TEXT,
   assigner_session TEXT,
@@ -262,7 +263,9 @@ class MSM:
             if statement.strip():
                 self.db.execute(statement)
         self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        self.db.execute("INSERT INTO loop VALUES (1, 0, 0, 0, 'curate', 1, NULL, ?)", (now(),))
+        self.db.execute("INSERT INTO loop (id, current_cycle, last_audit, last_issue, empty_cycles, "
+                        "phase, stopped, reason, updated_at) VALUES (1, 0, 0, 0, 0, 'curate', 1, NULL, ?)",
+                        (now(),))
         return to_dict(self.loop())
 
     def loop_get(self):
@@ -290,11 +293,11 @@ class MSM:
         return to_dict(self.loop())
 
     def check_no_blocking_escalation(self):
-        """R313."""
-        row = self.one("SELECT id FROM issues WHERE type = 'escalation' AND status = 'open' "
-                       "AND severity = 'blocking' AND assignee_role = 'operator' LIMIT 1")
+        """R313: an open blocking issue assigned to the operator, whatever its type (R411)."""
+        row = self.one("SELECT id FROM issues WHERE status = 'open' AND severity = 'blocking' "
+                       "AND assignee_role = 'operator' ORDER BY id LIMIT 1")
         if row is not None:
-            raise MSMError(EPERM, f"blocking operator escalation {row['id']} is open: "
+            raise MSMError(EPERM, f"blocking operator escalation issue{row['id']} is open: "
                                   "answer it before resuming")
 
     def loop_stop(self, reason):
@@ -617,9 +620,14 @@ class MSM:
             raise MSMError(EINVAL, f"missing fields: {', '.join(missing)}")
         t = now()
         if res == "issue":
+            kind = data["type"]
+            if not isinstance(kind, str) or not kind.strip():  # R84, R174: any label but empty
+                raise MSMError(EINVAL, "an issue's type must be a non-empty string")
             s = self.caller_session()
-            row = dict(data, id=str(uuid.uuid4()), assigner_session=self.caller,
+            issue_id = self.loop()["last_issue"] + 1  # R84, R409: never reused
+            row = dict(data, id=issue_id, assigner_session=self.caller,
                        assigner_role=s["role"] if s else "operator", status="open", created_at=t)
+            self.set_loop(last_issue=issue_id)
         else:
             if not isinstance(data["period"], dict) or set(data["period"]) != {"from", "to"}:
                 raise MSMError(EINVAL, "period must be {from, to}")
@@ -696,21 +704,43 @@ class MSM:
         return rows
 
 
+def issue_id(text):
+    """An issue's id from the command line: `12`, or `issue12` as text names it (R409)."""
+    text = str(text).strip()
+    if text.startswith("issue"):
+        text = text[len("issue"):]
+    if not (text.isascii() and text.isdigit()):
+        raise MSMError(EINVAL, f"an issue id is a number, e.g. 12 or issue12, not {text!r}")
+    return int(text)
+
+
 def db_path():
     """The database path: MSM_DB (relative to LOOP_ROOT), or <LOOP_ROOT>/.10km/loop.db."""
     root = os.environ.get("LOOP_ROOT", "/loop")
     return os.path.join(root, os.environ.get("MSM_DB") or os.path.join(".10km", "loop.db"))
 
 
+MIGRATES = 3  # the older version `10km init` migrates (tenkm.migrate)
+
+
+def older_version_message(version):
+    """R359: why a database of an older `version` is refused, and what to do."""
+    text = (f"the database is version {version}, from an older 10km; this 10km needs "
+            f"version {SCHEMA_VERSION}.")
+    if version == MIGRATES:
+        return (text + " Run this 10km's `10km init` to migrate it, once no agent session "
+                "is active, or use the 10km it was created with.")
+    return text + " Use the 10km it was created with."
+
+
 def check_version(db):
-    """H9: refuse a database an older 10km created. There is no migration."""
+    """H9, R359: refuse a database an older 10km created; `10km init` migrates version 3
+    (tenkm.migrate), and nothing else does."""
     if not db.execute("SELECT name FROM sqlite_master WHERE name = 'loop'").fetchone():
         return
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if version < SCHEMA_VERSION:
-        raise MSMError(EPERM, f"the database is version {version}, from an older 10km; this "
-                              f"10km needs version {SCHEMA_VERSION}. Use the 10km it was "
-                              "created with.")
+        raise MSMError(EPERM, older_version_message(version))
 
 
 def connect(path=None, create=False):
@@ -810,7 +840,8 @@ USAGE = """usage: msm <command>
 
 A filter is a JSON object of field values, e.g. answered issues raised by Planners:
   issue list '{"status":"answered","assigner_role":"planner"}'
-An unknown field is EINVAL; an unknown value matches nothing.
+An unknown field is EINVAL; an unknown value matches nothing. An issue's id is a
+number (12; issue12 is taken too), its type any non-empty label.
 Issue status goes open, answered, resolved, or open to resolved (R314, R318);
 other changes are EPERM. msm sets assigner_session
 and assigner_role from the caller's session (R317)."""
@@ -899,7 +930,7 @@ def run(m, argv):
             need(1)
             return m.cycle_remove(args[0])
     if res in ("issue", "audit"):
-        key = (lambda k: int(k)) if res == "audit" else (lambda k: k)
+        key = issue_id if res == "issue" else int
         if verb == "create":
             need(1)
             return m.create(res, parse_json(args[0]))

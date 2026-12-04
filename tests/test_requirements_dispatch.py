@@ -359,7 +359,7 @@ class TestLoopControl(ScriptCase):
     @testenv.slow
     def test_resume_is_refused_while_a_blocking_escalation_is_open(self):  # R334 R313
         self.loop.start()
-        self.loop.msm("issue", "create", '{"type": "escalation", "title": "ESC1: help", '
+        self.loop.msm("issue", "create", '{"type": "escalation", "title": "help", '
                       '"assignee_role": "operator", "severity": "blocking"}')
         self.loop.msm("loop", "stop", "blocked")
         self.assertExit(self.loop.run("10km", "resume"), 2)  # EPERM

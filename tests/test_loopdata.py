@@ -24,7 +24,7 @@ TESTS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TESTS)
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 sys.path.insert(0, os.path.dirname(TESTS))
-from mtvfixtures import make_loop  # noqa: E402
+from mtvfixtures import MTV01_ISSUE_IDS, make_loop  # noqa: E402
 import sessionfixtures  # noqa: E402
 from tenkm import loopdata  # noqa: E402
 from tenkm.launchers import process  # noqa: E402
@@ -145,6 +145,13 @@ def _session_to_mtv01(r):
     return {k: r[k] for k in order if k in r}
 
 
+def _issue_to_mtv01(r):
+    """M41, R409: an issue's integer id back to the fixture's 0.1 id."""
+    if not isinstance(r.get('id'), int) or isinstance(r['id'], bool):
+        raise AssertionError(f'issue id {r.get("id")!r} is not an integer (M41, R409)')
+    return {**r, 'id': MTV01_ISSUE_IDS[r['id']]}
+
+
 def to_mtv01(tool, out):
     """A read tool's structuredContent back to mtv 0.1's value: the one place that undoes
     10km's stated differences from 0.1 (M41), for the golden comparison and PH4's parity test.
@@ -157,11 +164,18 @@ def to_mtv01(tool, out):
     - M85's `commits` on sessions.get (removed operator sessions), removed;
     - M110's `exit_code` and M111's `cancelled` (with cancelled_at, user, branches) on
       operator sessions' sessions.get, present exactly with `kind`, removed;
-    - H4's session fields (loop.live's sessions, sessions.get's session) back to 0.1's.
+    - H4's session fields (loop.live's sessions, sessions.get's session) back to 0.1's;
+    - M41's integer issue ids (R409) back to the fixtures' 0.1 ids (MTV01_ISSUE_IDS).
     """
     if tool == 'loop.live':
         counts = {k: v for k, v in out['counts'].items() if k != 'sessions'}       # M43's count is new
-        return {**out, 'counts': counts, 'sessions': [_session_to_mtv01(r) for r in out['sessions']]}
+        return {**out, 'counts': counts, 'sessions': [_session_to_mtv01(r) for r in out['sessions']],
+                'escalations': [_issue_to_mtv01(r) for r in out['escalations']],
+                'backlog': [_issue_to_mtv01(r) for r in out['backlog']]}
+    if tool == 'issues.list':
+        return {**out, 'rows': [_issue_to_mtv01(r) for r in out['rows']]}
+    if tool == 'issues.get':
+        return _issue_to_mtv01(out)
     if tool == 'sessions.get':
         out = {**out, 'session': _session_to_mtv01(out['session'])}
         outcome = ('exit_code', 'cancelled')
@@ -173,8 +187,8 @@ def to_mtv01(tool, out):
         return {**out, 'rows': [_drop_imported(tool, r) for r in out['rows']]}
     if tool == 'cycles.get':
         return _drop_imported(tool, out)
-    if tool == 'loop.schema':     # H9: schema 3 is 0.1's 2 with closed sessions
-        return [2 if out['user_version'] == 3 else out['user_version'], out['supported'], out['missing']]
+    if tool == 'loop.schema':     # H9: schema 3 is 0.1's 2 with closed sessions; 4 numbers issues (R409)
+        return [2 if out['user_version'] in (3, 4) else out['user_version'], out['supported'], out['missing']]
     if tool == 'audits.list':
         return out['rows']
     if tool == 'docs.get':
@@ -196,6 +210,8 @@ def golden_call(stem):
                    'docs.get': 'name'}[tool]
             if tool in ('cycles.get', 'audits.get'):
                 arg = int(arg)
+            if tool == 'issues.get':      # M41, R409: 0.1's id to the issue's number
+                arg = {v: k for k, v in MTV01_ISSUE_IDS.items()}.get(arg, 999999)
             return tool, {key: arg}
     raise AssertionError(f'no tool for golden file {stem}')
 
@@ -425,11 +441,45 @@ class TestToolDefinitions(Base):
     def test_unknown_ids(self):
         """M46: an unknown id is a tool error naming it."""
         _, data = self.loop('basic')
-        for tool, key, v in (('cycles.get', 'id', 999), ('tasks.get', 'id', 'nope'), ('issues.get', 'id', 'nope'),
+        for tool, key, v in (('cycles.get', 'id', 999), ('tasks.get', 'id', 'nope'), ('issues.get', 'id', 999),
                              ('audits.get', 'id', 999), ('sessions.get', 'name', 'nope')):
             with self.assertRaises(ToolError) as cm:
                 self.call(data, tool, **{key: v})
             self.assertIn(str(v), str(cm.exception))
+
+
+class TestIssueIds(Base):
+    """M41, M46, M47, R409: issue ids are integers; the type filter is exact."""
+
+    def test_fixture_issues_are_numbered_by_creation(self):  # R409, as the migration numbers them
+        _, data = self.loop('basic')
+        rows = data.q('select id, created_at from issues order by id')
+        self.assertEqual([r['id'] for r in rows], sorted(MTV01_ISSUE_IDS))
+        self.assertEqual([r['created_at'] for r in rows], sorted(r['created_at'] for r in rows))
+
+    def test_ids_are_integers_in_and_out(self):  # M41 M46
+        _, data = self.loop('basic')
+        rows = self.call(data, 'issues.list', status='all')['rows']
+        self.assertTrue(rows and all(type(r['id']) is int for r in rows))
+        self.assertEqual(self.call(data, 'issues.get', id=rows[0]['id'])['id'], rows[0]['id'])
+        live = self.call(data, 'loop.live')
+        self.assertTrue(all(type(r['id']) is int for r in live['escalations'] + live['backlog']))
+        self.assertNotIn('last_issue', live['loop'])  # M41: 0.1's loop row
+        with self.assertRaises(ToolError):
+            self.call(data, 'issues.get', id='2')
+
+    def test_type_is_any_label_matched_exactly(self):  # M47 R174
+        root, data = self.loop('basic')
+        con = sqlite3.connect(os.path.join(root, '.10km', 'loop.db'))
+        con.execute("insert into issues (id, type, title, assigner_role, severity, status, created_at) "
+                    "values (5, 'question', 'A free label', 'operator', 'low', 'open', '2026-11-20T00:00:00Z')")
+        con.commit()
+        con.close()
+        ids = lambda **a: [r['id'] for r in self.call(data, 'issues.list', status='all', **a)['rows']]
+        self.assertEqual(ids(type='question'), [5])
+        self.assertEqual(ids(type='quest'), [])
+        self.assertEqual(sorted(ids(type='all')), [1, 2, 3, 4, 5])
+        self.assertEqual(sorted(ids()), [1, 2, 3, 4, 5])
 
 
 class TestOutputSchemas(Base):
@@ -905,7 +955,7 @@ class TestStatusReport(Base):
                 root, data = self.loop(kind)
                 out = self.call(data, 'status.get')
                 self.assertEqual(validate(out, loopdata.OUT['status.get']), [])
-                self.assertEqual(out['format'], 1)
+                self.assertEqual(out['format'], 2)
 
     def test_timeout(self):
         """M56: killed after the time-out (120 s by default)."""
@@ -1252,7 +1302,7 @@ class TestDataRules(Base):
                 self.assertIn('No loop database', str(cm.exception))
                 continue
             args = {'cycles.get': {'id': 1}, 'audits.get': {'id': 1}, 'tasks.get': {'id': 'x'},
-                    'issues.get': {'id': 'x'}, 'sessions.get': {'name': 'x'}, 'sessions.log': {'name': 'x'},
+                    'issues.get': {'id': 1}, 'sessions.get': {'name': 'x'}, 'sessions.log': {'name': 'x'},
                     'sessions.worktrees': {'name': 'x'}, 'sessions.terminal_read': {'name': 'x'}, 'docs.get': {'name': 'PLAN'}}.get(t['name'], {})
             with self.subTest(tool=t['name']):
                 try:

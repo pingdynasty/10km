@@ -8,15 +8,18 @@ WIRE = R + "test_every_read_tool_conforms_on_every_fixture"
 LIMITS = R + "test_limits_are_honoured_through_the_server"
 
 MAP = {
-    "M41": [GOLDEN, D + "TestGolden.test_golden_tools_cover_spec_reads", WIRE],
+    "M41": [GOLDEN, D + "TestGolden.test_golden_tools_cover_spec_reads", WIRE,
+            D + "TestIssueIds.test_ids_are_integers_in_and_out",
+            D + "TestIssueIds.test_fixture_issues_are_numbered_by_creation"],
     "M42": [D + "TestToolDefinitions.test_defaults", LIMITS],
     "M112": [D + "TestToolDefinitions.test_caps", D + "TestSessionWorktrees.test_limits",
              D + "TestSessionSearch.test_paging"],
     "M43": [GOLDEN, WIRE],
     "M44": [GOLDEN, WIRE],
     "M45": [GOLDEN, D + "TestToolDefinitions.test_defaults", LIMITS],
-    "M46": [D + "TestToolDefinitions.test_unknown_ids", R + "test_unknown_ids_are_tool_errors"],
-    "M47": [GOLDEN, LIMITS, WIRE],
+    "M46": [D + "TestToolDefinitions.test_unknown_ids", R + "test_unknown_ids_are_tool_errors",
+            D + "TestIssueIds.test_ids_are_integers_in_and_out"],
+    "M47": [GOLDEN, LIMITS, WIRE, D + "TestIssueIds.test_type_is_any_label_matched_exactly"],
     "M48": [GOLDEN, LIMITS],
     "M49": [GOLDEN, LIMITS],
     "M51": [GOLDEN, D + "TestToolDefinitions.test_defaults", D + "TestDataRules.test_agent_log_formats",
@@ -38,7 +41,8 @@ MAP["M113"] = [D + "TestSessionSearch.test_open_and_closed_newest_first_with_tot
                D + "TestSessionSearch.test_a_default_page_of_many_sessions_is_under_16k",
                D + "TestSessionSearch.test_filters", D + "TestSessionSearch.test_paging",
                "tests/test_mcp_read.py:TestReadTools.test_every_read_tool_conforms_on_every_fixture"]
-MAP["M43"] = MAP["M43"] + [D + "TestSessionSearch.test_open_sessions_only_in_loop_live"]
+MAP["M43"] = MAP["M43"] + [D + "TestSessionSearch.test_open_sessions_only_in_loop_live",
+                          D + "TestIssueIds.test_ids_are_integers_in_and_out"]
 MAP["M51"] = MAP["M51"] + [D + "TestSessionSearch.test_a_closed_sessions_kept_log",
                           D + "TestDataRules.test_kiro_acp_log_shows_only_its_summary",
                           D + "TestSessionSearch.test_a_closed_kiro_sessions_kept_summary"]

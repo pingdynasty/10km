@@ -20,6 +20,12 @@
             "null"
           ]
         },
+        "last_issue": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "empty_cycles": {
           "type": [
             "number",
@@ -57,6 +63,7 @@
       "required": [
         "current_cycle",
         "last_audit",
+        "last_issue",
         "empty_cycles",
         "phase",
         "stopped",
@@ -343,21 +350,19 @@
       ]
     },
     "Issue": {
-      "description": "Record (R99).",
+      "description": "Record (R99, R409).",
       "type": "object",
       "properties": {
         "id": {
           "type": [
-            "string",
+            "number",
             "null"
-          ],
-          "format": "uuid"
+          ]
         },
         "type": {
-          "enum": [
-            "escalation",
-            "backlog",
-            null
+          "type": [
+            "string",
+            "null"
           ]
         },
         "title": {

@@ -15,7 +15,7 @@ MAP = {
            "test_auditor_is_launched_with_its_session_name_and_prompt"],
     "R7": S + "TestSessionScript.test_creates_record_directory_branch_and_worktree_per_repo",
     "R8": L + "TestNotify.test_default_appends_to_notifications_file",
-    "R9": [("prompts/common.md", "Issues are escalations (a request for help or a decision)"),
+    "R9": [("prompts/common.md", "Issues are escalations (`type: escalation`, a request for help or a decision)"),
            "tests/test_msm.py:MsmTest.test_issues"],
     "R10": [RL + "TestStatus.test_report_shows_loop_cycle_sessions_and_issues",
             RL + "TestStatus.test_report_times_are_local_and_elapsed",

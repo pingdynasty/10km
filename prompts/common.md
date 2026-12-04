@@ -35,19 +35,35 @@ own worktrees; never commit in `$LOOP_ROOT/central/`.
 
 ## Shortnames
 
-Goals, deliverables, escalations and plan phases have numbered shortnames: G1,
-G2, ...; DEL1, ...; ESC1, ...; PH1, .... Use them consistently in `GOALS.md`,
-`PLAN.md`, escalations and reports; never renumber. When writing to the operator
-(escalations, notifications, cycle and status reports), spell out what each
-shortname means on first use: "DEL2 (status report)".
+Goals, deliverables and plan phases have numbered shortnames: G1, G2, ...; DEL1,
+...; PH1, .... Use them consistently in `GOALS.md`, `PLAN.md`, issues and reports;
+never renumber. When writing to the operator (escalations, notifications, cycle and
+status reports), spell out what each shortname means on first use: "DEL2 (status
+report)".
 
 ## Issues
 
-Issues are escalations (a request for help or a decision) or backlog items (work
-for later). Before creating one, search for a similar open issue
-(`msm issue list '{"status":"open"}'`) and update it instead if one exists
-(`msm issue update <id> '<json>'`). Before you create or answer an escalation,
-read `prompts/escalation.md`.
+Issues are escalations (`type: escalation`, a request for help or a decision) and
+backlog items (`type: backlog`, work for later). Each has a number, its `id`: refer
+to it as `issue<id>` (`issue12`) in titles, descriptions, reports and task
+instructions, and put no other number in a title.
+
+- Search first: `msm issue list '{"status":"open"}'`. If a similar issue is open,
+  update it (`msm issue update <id> '<json>'`) instead of creating another.
+- A backlog item is one scope: its title names the work, its description gives
+  that work's Definition of Done. Assign it to the `planner`. Resolve it once its
+  Definition of Done is met, and put any work left over in new backlog items. When
+  you split an item, quote the operator's own text that belongs to each new item
+  as written.
+- Escalate when you need an answer or a decision you can't make yourself, after
+  trying a workaround, a smaller step or a backlog item. Assign it to the role that
+  can answer: `planner`, `curator` or `auditor`. Only escalations go to the
+  operator, and only from the Planner, Curator and Auditor, for what the loop can't
+  settle: a change to the goals or requirements, a decision only the operator can
+  make, missing access or resources, or a blocker the loop failed to clear twice.
+  A Worker escalates to the Curator, which passes operator questions on (or to the
+  Planner, about planning). Before you
+  write an escalation to the operator, read `prompts/escalation.md`.
 
 Create an issue with `msm issue create '<json>'`. Fields:
 
@@ -57,7 +73,8 @@ Create an issue with `msm issue create '<json>'`. Fields:
 - `urgent_if`: for backlog items, the condition under which the item becomes urgent.
 - `branch`: the branch holding unmerged work (expired, incomplete or rejected), if any.
 
-msm records your session and role as `assigner_session` and `assigner_role`.
+msm records your session and role as `assigner_session` and `assigner_role`. Your
+role prompt says how you handle the open issues assigned to your role.
 
 An issue goes open, then answered, then resolved:
 
@@ -66,10 +83,10 @@ An issue goes open, then answered, then resolved:
   answer or decision.
 - The role that raised it follows up. Read the answered issues your role raised
   (the list command is in your role prompt), act on each answer (a plan change, a
-  backlog item, a task), then resolve it:
+  backlog item, a task; anything lasting goes in the plan), then resolve it:
   `msm issue update <id> '{"status":"resolved","resolution":"..."}'`, with the
   answer and what was done.
-- The assignee resolves directly, without answering, when nothing is left for
-  another role: a backlog item it has done, or an issue its own role raised or
-  with no `assigner_session`. Your role prompt may also tell you to resolve
-  backlog items assigned to others: do so.
+- The assignee resolves directly, without answering, when no other role has a
+  follow-up: the issue asked for work and the work is done, or its own role raised
+  it, or it has no `assigner_session`. Your role prompt may also tell you to
+  resolve backlog items assigned to others: do so.

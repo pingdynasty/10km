@@ -177,10 +177,10 @@ class WriteCase(unittest.TestCase):
 class TestArgv(WriteCase):
     def test_each_tool_runs_its_command(self):  # M58 M59 M61 M63 M66 M83 M89 M96 M32
         calls = [
-            ("issues.answer", {"id": "i-1", "resolution": "yes"},
-             ["msm", "issue", "update", "i-1", {"status": "answered", "resolution": "yes"}]),
-            ("issues.resolve", {"id": "i-2", "resolution": "done"},
-             ["msm", "issue", "update", "i-2", {"status": "resolved", "resolution": "done"}]),
+            ("issues.answer", {"id": 1, "resolution": "yes"},
+             ["msm", "issue", "update", "1", {"status": "answered", "resolution": "yes"}]),
+            ("issues.resolve", {"id": 2, "resolution": "done"},
+             ["msm", "issue", "update", "2", {"status": "resolved", "resolution": "done"}]),
             ("issues.create_backlog", {"title": "T", "description": "D", "severity": "high"},
              ["msm", "issue", "create", {"type": "backlog", "title": "T", "description": "D",
                                          "assignee_role": "planner", "severity": "high"}]),
@@ -253,7 +253,7 @@ class TestArgv(WriteCase):
 class TestIdentity(WriteCase):
     def test_loop_session_passed_through(self):  # M30
         self.server(env=dict(self.env, LOOP_SESSION="cycle1-worker1-abcdefgh"))
-        self.ok("issues.answer", {"id": "i", "resolution": "r"})
+        self.ok("issues.answer", {"id": 7, "resolution": "r"})
         self.ok("loop.resume")
         for run in self.runs():
             self.assertEqual(run["LOOP_SESSION"], "cycle1-worker1-abcdefgh")
@@ -262,7 +262,7 @@ class TestIdentity(WriteCase):
         env = dict(self.env)
         env.pop("LOOP_SESSION", None)
         self.server(env=env)
-        self.ok("issues.answer", {"id": "i", "resolution": "r"})
+        self.ok("issues.answer", {"id": 7, "resolution": "r"})
         self.assertIsNone(self.runs()[0]["LOOP_SESSION"])
 
     def test_server_environment_by_default(self):  # M28
@@ -276,7 +276,7 @@ class TestIdentity(WriteCase):
         with msm's code and output; the server adds no check of its own."""
         self.plan(exit=3, stdout="", stderr='{"code": 3, "message": "not yours"}\n')
         self.server(env=dict(self.env, LOOP_SESSION="cycle1-worker1-abcdefgh"))
-        result = self.error("issues.answer", {"id": "i", "resolution": "r"})
+        result = self.error("issues.answer", {"id": 7, "resolution": "r"})
         self.assertEqual(result["structuredContent"]["code"], 3)
         self.assertIn("not yours", result["structuredContent"]["stderr"])
         self.assertIn("exited 3", result["content"][0]["text"])
@@ -285,7 +285,7 @@ class TestIdentity(WriteCase):
     def test_read_only_hides_the_write_tools(self):  # M31
         srv = self.server(read_only=True)
         self.assertEqual(srv.tools, [])
-        reply = self.reply(self.send("issues.answer", {"id": "i", "resolution": "r"}))
+        reply = self.reply(self.send("issues.answer", {"id": 7, "resolution": "r"}))
         self.assertEqual(reply["error"]["code"], -32602)
         self.assertIn("Unknown tool", reply["error"]["message"])
         listed = self.reply(self.send(None, method="tools/list"))["result"]["tools"]
@@ -345,10 +345,12 @@ class TestResults(WriteCase):
         self.assertEqual(mcpwrite.Runner(self.cfg).timeout, 120)
 
     def test_empty_arguments_run_nothing(self):  # M62 M19
-        cases = [("issues.answer", {"id": "i", "resolution": "  \n"}, "resolution"),
-                 ("issues.resolve", {"id": "i", "resolution": ""}, "resolution"),
+        cases = [("issues.answer", {"id": 7, "resolution": "  \n"}, "resolution"),
+                 ("issues.resolve", {"id": 7, "resolution": ""}, "resolution"),
                  ("issues.create_backlog", {"title": " "}, "title"),
-                 ("issues.answer", {"id": "", "resolution": "r"}, "id"),
+                 ("issues.answer", {"id": 0, "resolution": "r"}, "id"),
+                 ("issues.answer", {"id": "3", "resolution": "r"}, "id"),  # M41: ids are integers
+                 ("issues.answer", {"id": True, "resolution": "r"}, "id"),
                  ("sessions.done", {"name": ""}, "name"),
                  ("sessions.stop_agent", {"name": " "}, "name"),
                  ("sessions.cancel", {}, "name"),
@@ -360,7 +362,7 @@ class TestResults(WriteCase):
                  ("sessions.restart_interactive", {"name": ""}, "name"),
                  ("sessions.terminal_write", {"name": "", "data": "eA=="}, "name"),
                  ("sessions.terminal_resize", {"name": " ", "cols": 1, "rows": 1}, "name"),
-                 ("issues.answer", {"id": "i"}, "resolution"),
+                 ("issues.answer", {"id": 7}, "resolution"),
                  ("issues.create_backlog", {}, "title")]
         for name, arguments, argument in cases:
             result = self.error(name, arguments)
@@ -373,7 +375,7 @@ class TestResults(WriteCase):
         with open(db, "rb") as f:
             before = f.read()
         with mock.patch("sqlite3.connect", side_effect=AssertionError("opened loop.db")):
-            self.ok("issues.answer", {"id": "i", "resolution": "r"})
+            self.ok("issues.answer", {"id": 7, "resolution": "r"})
             self.ok("loop.kill", {"reason": "x"})
             self.ok("sessions.done", {"name": "s"})
         with open(db, "rb") as f:
@@ -383,11 +385,11 @@ class TestResults(WriteCase):
 
 class TestOperator(WriteCase):
     def test_operator_and_client_appended(self):  # M60
-        self.ok("issues.answer", {"id": "i", "resolution": "go", "operator": "ann"})
-        self.ok("issues.resolve", {"id": "i", "resolution": "done", "operator": "ann"},
+        self.ok("issues.answer", {"id": 7, "resolution": "go", "operator": "ann"})
+        self.ok("issues.resolve", {"id": 7, "resolution": "done", "operator": "ann"},
                 client=False)
-        self.ok("issues.answer", {"id": "i", "resolution": "plain"})
-        self.ok("issues.answer", {"id": "i", "resolution": "blank", "operator": " "})
+        self.ok("issues.answer", {"id": 7, "resolution": "plain"})
+        self.ok("issues.answer", {"id": 7, "resolution": "blank", "operator": " "})
         got = [json.loads(r["argv"][3])["resolution"] for r in self.runs()]
         # After a blank line, as mtv 0.1 did (cycle 4 Planner decision).
         self.assertEqual(got, ["go\n\n(by ann via mtv)", "done\n\n(by ann via unknown)", "plain",
