@@ -318,10 +318,10 @@ class TestAgentEnvironment(LoopCase):
             shown = config.shown_settings(cfg)  # what `10km config show` prints
             self.assertEqual({k: env[k] for k in shown}, shown)
             self.assertEqual({k: env[k] for k in (
-                "BACKLOG_SIZE", "MAX_TASKS_PER_CYCLE", "IDLE_CYCLE_LIMIT", "HISTORY_LOGS",
+                "BACKLOG_SIZE", "MAX_TASKS_PER_CYCLE", "HISTORY_LOGS",
                 "SESSION_TIMEOUT", "PLANNER_TIMEOUT", "WORKER_TIMEOUT", "BUDGET_TOTAL",
                 "AUDIT_TIME")}, {
-                "BACKLOG_SIZE": "7", "MAX_TASKS_PER_CYCLE": "0", "IDLE_CYCLE_LIMIT": "3",
+                "BACKLOG_SIZE": "7", "MAX_TASKS_PER_CYCLE": "0",
                 "HISTORY_LOGS": "off", "SESSION_TIMEOUT": "600", "PLANNER_TIMEOUT": "600",
                 "WORKER_TIMEOUT": "60", "BUDGET_TOTAL": "10", "AUDIT_TIME": "07:00"})
             for name in ("NOTIFY_CMD", "WORKER_AGENT", "LOOP_AGENT", "LAUNCHER"):

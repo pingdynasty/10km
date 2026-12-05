@@ -35,7 +35,6 @@ CREATE TABLE loop (
   current_cycle INTEGER NOT NULL,
   last_audit INTEGER NOT NULL,
   last_issue INTEGER NOT NULL DEFAULT 0,
-  empty_cycles INTEGER NOT NULL,
   phase TEXT NOT NULL CHECK (phase IN ('plan','execute','curate')),
   stopped INTEGER NOT NULL,
   reason TEXT,
@@ -263,8 +262,8 @@ class MSM:
             if statement.strip():
                 self.db.execute(statement)
         self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        self.db.execute("INSERT INTO loop (id, current_cycle, last_audit, last_issue, empty_cycles, "
-                        "phase, stopped, reason, updated_at) VALUES (1, 0, 0, 0, 0, 'curate', 1, NULL, ?)",
+        self.db.execute("INSERT INTO loop (id, current_cycle, last_audit, last_issue, "
+                        "phase, stopped, reason, updated_at) VALUES (1, 0, 0, 0, 'curate', 1, NULL, ?)",
                         (now(),))
         return to_dict(self.loop())
 
@@ -281,14 +280,14 @@ class MSM:
         return to_dict(self.loop())
 
     def loop_resume(self):
-        """Resume a stopped loop (R75, R313); the idle count starts again (R324)."""
+        """Resume a stopped loop (R75, R313)."""
         self.check_caller()
         self.check_loop_record()
         loop = self.loop()
         if not loop["stopped"]:
             raise MSMError(EPERM, "loop is not stopped")
         self.check_no_blocking_escalation()
-        self.set_loop(stopped=0, reason=None, empty_cycles=0)
+        self.set_loop(stopped=0, reason=None)
         self.log("loop resume")
         return to_dict(self.loop())
 
@@ -557,10 +556,6 @@ class MSM:
                             "status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?)",
                             (str(uuid.uuid4()), seq, cycle_id, task["shortname"],
                              task["instructions"], task["branch"], t))
-        # R72: the cycles since the last one with tasks.
-        empty = self.one("SELECT COUNT(*) FROM cycles WHERE id > "
-                         "(SELECT COALESCE(MAX(cycle), 0) FROM tasks)")[0]
-        self.set_loop(empty_cycles=empty)
         self.log("cycle create", cycle=cycle_id, tasks=[t["shortname"] for t in tasks])
         return self.cycle_get(cycle_id)
 

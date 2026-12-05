@@ -5,6 +5,8 @@ P = "prompts/planner.md"
 M = "tests/test_msm.py:MsmTest."
 STOPS = ("tests/test_requirements_roles.py:TestPlannerStops."
          "test_planner_stops_the_loop_without_a_cycle_until_the_operator_answers")
+NO_WORK = "tests/test_scenarios_more.py:TestPlannerStop.test_a_planner_with_no_work_stops_the_loop"
+R = "tests/test_requirements_roles.py:"
 NEXT_CURATION = ("tests/test_requirements_roles.py:TestPlannerStops."
                  "test_the_next_cycles_curation_sees_only_its_own_planner")
 
@@ -26,26 +28,28 @@ MAP = {
                 "session branch, use it as the task's `branch`"),
     "R194": (P, "A task from a backlog item names the item as `issue<id>` in its instructions; leave "
                 "the item open until it is done."),
-    "R195": [(P, "Create the cycle, with `\"tasks\": []` if there is nothing to do"),
+    "R195": [(P, "Create the cycle and finish"),
              (P, "stop the loop instead of creating a cycle"),
-             M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate"],
-    "R196": [(P, "Finish with `msm session done <session>`. This sets the phase to execute, or "
-                 "to curate if the cycle has no tasks."),
-             M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate", STOPS],
+             M + "test_full_cycle"],
+    "R196": [(P, "Create the cycle and finish, in one command, so that your session stays open "
+                 "if the create fails"),
+             (P, "&& msm session done <session>`. This sets the phase to execute. If it fails, "
+                 "fix the cause and run it again"),
+             R + "TestPlannerFinish.test_a_failed_create_leaves_the_planner_session_open",
+             M + "test_full_cycle", STOPS],
     "R404": [(P, "Decide whether any work can proceed. If some can, plan it, even if other "
-                 "work waits on the operator."),
-             (P, "If none can, because the remaining work waits on open operator escalations "
-                 "or the project is done, stop the loop instead of creating a cycle"),
+                 "work waits. If none can, stop the loop instead of creating a cycle"),
              (P, "edit no files, and leave answered issues unresolved for the next Planner"),
              (P, "Create one blocking operator escalation whose title starts with its reason, "
-                 "`blocked: ...` or `done: ...`, and lists what the loop waits for, each as "
-                 "`issue<id>`"),
+                 "`blocked: ...` or `done: ...`, and that says what the loop waits for: the "
+                 "operator's answers to open escalations, each as `issue<id>`; something outside "
+                 "the loop (a service, access, another project), and what the operator should "
+                 "check; or nothing, the project being done."),
              (P, "`notify --key \"escalation-<id>\" \"<title>\" \"<body>\"` with its id; "
                  "`msm loop stop <reason>`"),
              (P, "Don't create a cycle or commit"),
-             (P, "Plan an empty cycle only if no work can proceed and nothing waits on the "
-                 "operator."),
-             STOPS, NEXT_CURATION],
+             STOPS, R + "TestPlannerStops.test_waiting_outside_the_loop_stops_it_blocked",
+             R + "TestPlannerStops.test_a_done_project_stops_it_done", NO_WORK, NEXT_CURATION],
     "R320": (P, "answered issues raised by Planners (`msm issue list '{\"status\": \"answered\", \"assigner_role\": \"planner\"}'`)"),
 }
 

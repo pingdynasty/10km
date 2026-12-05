@@ -8,13 +8,11 @@ S = "tests/test_scripts.py:"
 
 FIELDS = RM + "TestResults.test_records_have_the_fields_of_the_state_block"
 LIST_UPDATE_REMOVE = RM + "TestCycles.test_list_update_and_remove"
-REPLACED = ("tests/test_requirements_roles.py:TestReplacedCycleCount."
-            "test_a_replaced_cycle_does_not_count_as_an_idle_cycle")
 SCHEMA = ["tests/test_schema.py:TestSchema.test_committed_schema_is_current",
           "tests/test_schema.py:TestSchema.test_schema_has_every_state_entry_and_its_types"]
 SESSION_CALLS = RM + "TestSessions.test_update_get_and_list_with_a_filter"
 SM = "tests/test_scenarios_more.py:"
-IDLE = SM + "TestIdleStop.test_idle_limit_of_empty_cycles_stops_the_loop"
+NO_WORK = SM + "TestPlannerStop.test_a_planner_with_no_work_stops_the_loop"
 OFF_PHASE = SM + "TestOffPhaseCurator.test_done_auditor_and_operator_work_is_curated_outside_the_curate_phase"
 STOPPED = RM + "TestStoppedLoop."
 CURATE_STOPPED = ("tests/test_curate_scripts.py:TestFullPass."
@@ -67,15 +65,13 @@ MAP = {
     "R69": [M + "test_preconditions",
             RM + "TestCycles.test_create_needs_plan_phase_also_while_stopped"],
     "R70": RM + "TestCycles.test_create_sets_id_status_planned_at_and_task_fields",
-    "R71": [M + "test_expired_planner_cycle_is_replaced", REPLACED],
-    "R72": [RM + "TestCycles.test_empty_cycles_counts_consecutive_empty_cycles", REPLACED, IDLE],
+    "R71": M + "test_expired_planner_cycle_is_replaced",
     "R73": M + "test_cycle_curate_sets_verdicts_and_closed_cycle_is_frozen",
     "R74": RM + "TestLoopRecord.test_start_clears_reason_and_goes_to_plan",
     "R75": [M + "test_stop_and_resume", RM + "TestLoopRecord.test_resume_outside_plan_keeps_the_phase"],
-    "R324": RM + "TestLoopRecord.test_resume_resets_the_empty_cycle_count",
     "R76": [M + "test_stop_and_resume", RM + "TestLoopRecord.test_stop_sets_stopped_and_reason",
             RM + "TestLoopRecord.test_stop_without_a_reason_is_refused",
-            IDLE],
+            NO_WORK],
     "R77": RM + "TestLoopRecord.test_status_changes_set_updated_at_and_ended_at",
     "R78": RM + "TestSessions.test_expired_session_cannot_be_set_to_done",
     "R79": M + "test_cycle_curate_sets_verdicts_and_closed_cycle_is_frozen",
@@ -130,16 +126,16 @@ MAP = {
              M + "test_cycle_curate_sets_verdicts_and_closed_cycle_is_frozen"] + SCHEMA,
     "R103": RM + "TestTransactions.test_a_failing_call_changes_nothing",
     "R104": FIELDS,
-    "R105": RM + "TestCycles.test_empty_cycles_counts_consecutive_empty_cycles",
+    "R105": RM + "TestCycles.test_cycles_accumulate",
     "R106": LIST_UPDATE_REMOVE,
     "R107": ("prompts/common.md", "Only the operator decides when cycles, tasks, audits, issues "
                                   "and closed sessions'"),
     "R108": LIST_UPDATE_REMOVE,
     # Phase transitions
-    "R109": [M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate", IDLE],
+    "R109": [M + "test_full_cycle", M + "test_empty_cycle_goes_to_curate"],
     "R110": M + "test_full_cycle",
     "R111": [M + "test_full_cycle", M + "test_curator_runs_in_any_phase_for_contributions",
-             IDLE, OFF_PHASE],
+             OFF_PHASE],
     "R112": [M + "test_preconditions", RM + "TestLoopRecord.test_start_clears_reason_and_goes_to_plan"],
     "R113": [M + "test_stop_and_resume", RM + "TestLoopRecord.test_resume_outside_plan_keeps_the_phase",
              RM + "TestLoopRecord.test_resume_keeps_the_phase_and_the_planner_waits_for_work"],

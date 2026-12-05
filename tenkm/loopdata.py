@@ -24,7 +24,7 @@ from .mcptools import ToolError
 from .mcpwrite import run_script
 from .usage import kiro_figures
 
-LOOP_COLS = 'id, current_cycle, last_audit, empty_cycles, phase, stopped, reason, updated_at'  # 0.1's (M41)
+LOOP_COLS = 'id, current_cycle, last_audit, phase, stopped, reason, updated_at'  # 0.1's but empty_cycles (M41)
 ISSUE_SHORT = ('id, type, title, assigner_session, assigner_role, assignee_role, severity, status, '
                'created_at, answered_at, resolved_at')
 TASK_SHORT = 'id, seq, cycle, shortname, branch, session, status, created_at, started_at, done_at, curated_at'
@@ -980,7 +980,7 @@ def _arr(items):
     return {'type': 'array', 'items': items}
 
 
-LOOP_ROW = _obj({'id': I, 'current_cycle': I, 'last_audit': I, 'empty_cycles': I, 'phase': S,
+LOOP_ROW = _obj({'id': I, 'current_cycle': I, 'last_audit': I, 'phase': S,
                  'stopped': I, 'reason': S0, 'updated_at': S})
 SESSION_ROW = {'name': S, 'role': S, 'cycle': I0, 'status': S, 'handle': S0, 'working_directory': S0,
                'kind': {'type': ['string', 'null'], 'enum': [*KINDS, None]},
@@ -1011,8 +1011,8 @@ _STATUS_MORE = _obj({'blocking': I, 'high': I, 'low': I}, ('blocking', 'high', '
 STATUS = _obj({
     'format': I, 'project': S, 'generated_at': S,
     'version': _obj({'tenkm': S, 'commit': S0}, ('tenkm', 'commit')),
-    'loop': _obj({'stopped': B, 'reason': S0, 'phase': S, 'cycle': I, 'empty_cycles': I},
-                 ('stopped', 'reason', 'phase', 'cycle', 'empty_cycles')),
+    'loop': _obj({'stopped': B, 'reason': S0, 'phase': S, 'cycle': I},
+                 ('stopped', 'reason', 'phase', 'cycle')),
     'dispatcher': _obj({
         'last_pass': _obj({'finished_at': S0, 'result': S0}, ('finished_at', 'result'), null=True),
         'run_loop': _obj({'running': B, 'pid': I0}, ('running', 'pid')),

@@ -39,12 +39,16 @@ class TestPromptSteps(unittest.TestCase):
             self.assertTrue(os.access(os.path.join(CODE, "bin", script), os.X_OK), script)
 
 
-class TestIdleLimit(unittest.TestCase):
-    def test_defaults_set_the_idle_limit_the_prompt_names(self):
-        """R247. The prompt's phrase is checked, whitespace-normalised, by the
-        conformance map (R32, R247)."""
-        self.assertRegex(testenv.read(os.path.join(CODE, "defaults.env")),
-                         r"(?m)^IDLE_CYCLE_LIMIT=")
+class TestNoIdleCycles(unittest.TestCase):
+    def test_no_setting_or_prompt_counts_empty_cycles(self):
+        """R247, R404: a Planner stops the loop when no work can proceed, so nothing
+        counts empty cycles or stops the loop as idle."""
+        self.assertNotRegex(testenv.read(os.path.join(CODE, "defaults.env")),
+                            r"(?m)^IDLE_CYCLE_LIMIT=")
+        for name in sorted(os.listdir(os.path.join(CODE, "prompts"))):
+            text = testenv.read(os.path.join(CODE, "prompts", name))
+            for word in ("IDLE_CYCLE_LIMIT", "empty_cycles", "`idle`", "empty cycle"):
+                self.assertNotIn(word, text, name)
 
 
 @testenv.slow

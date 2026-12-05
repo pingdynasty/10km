@@ -19,7 +19,6 @@ MAP = {
            "tests/test_msm.py:MsmTest.test_issues"],
     "R10": [RL + "TestStatus.test_report_shows_loop_cycle_sessions_and_issues",
             RL + "TestStatus.test_report_times_are_local_and_elapsed",
-            RL + "TestStatus.test_empty_cycles_plural",
             "tests/test_timefmt.py:TestFormat.test_clock_today_other_day_other_year",
             "tests/test_timefmt.py:TestFormat.test_elapsed",
             "tests/test_timefmt.py:TestParse.test_iso_utc_and_git_offset_are_the_same_instant",

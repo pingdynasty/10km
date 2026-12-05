@@ -10,27 +10,34 @@ from test_scenarios import ScenarioCase  # noqa: E402
 SLOW = True  # whole loops end to end with the fake agent: in make test-all only
 
 
-class TestIdleStop(ScenarioCase):
-    def test_idle_limit_of_empty_cycles_stops_the_loop(self):
-        """R72, R109, R111, R247, R258, R76, R139."""
-        settings = dict(FAKE_TASKS="", IDLE_CYCLE_LIMIT="2")
-        self.loop.start()
-        self.drive(lambda: self.loop_state()["stopped"], **settings)
-        loop = self.loop.msm("loop", "get")
-        self.assertEqual((loop["reason"], loop["empty_cycles"], loop["current_cycle"]),
-                         ("idle", 2, 2))
-        self.assertEqual([c["status"] for c in self.cycles()], ["closed", "closed"])
-        self.assertEqual(self.loop.msm("task", "list"), [])
-        escalations = self.loop.msm("issue", "list", '{"type": "escalation"}')
-        self.assertEqual(len(escalations), 1, escalations)
-        issue = escalations[0]
-        self.assertEqual((issue["assignee_role"], issue["severity"], issue["status"]),
-                         ("operator", "blocking", "open"))
-        self.assertTrue(issue["title"].startswith("idle"), issue["title"])
-        for _ in range(3):  # stopped: nothing is launched
-            self.dispatch(**settings)
-        self.assertEqual(self.active(), [])
-        self.assertEqual(len(self.cycles()), 2)
+class TestPlannerStop(ScenarioCase):
+    def test_a_planner_with_no_work_stops_the_loop(self):
+        """R404, R196, R76, R139: no cycle, the phase stays plan, nothing is launched."""
+        for reason in ("blocked", "done"):
+            with self.subTest(reason=reason):
+                settings = dict(FAKE_TASKS="", FAKE_NO_WORK=reason)
+                if reason == "blocked":
+                    self.loop.start()
+                else:
+                    [issue] = self.loop.msm("issue", "list", '{"status": "open"}')
+                    self.loop.msm("issue", "update", issue["id"],
+                                  '{"status": "resolved", "resolution": "go on"}')
+                    self.loop.msm("loop", "resume")
+                self.drive(lambda: self.loop_state()["stopped"], **settings)
+                loop = self.loop.msm("loop", "get")
+                self.assertEqual((loop["reason"], loop["phase"], loop["current_cycle"]),
+                                 (reason, "plan", 0))
+                self.assertNotIn("empty_cycles", loop)
+                self.assertEqual(self.cycles(), [])
+                [issue] = self.loop.msm("issue", "list", '{"status": "open"}')
+                self.assertEqual((issue["assignee_role"], issue["severity"],
+                                  issue["assigner_role"]), ("operator", "blocking", "planner"))
+                self.assertTrue(issue["title"].startswith(reason + ":"), issue["title"])
+                self.assertEqual({s["status"] for s in self.sessions("planner")}, {"done"})
+                for _ in range(3):  # stopped: nothing is launched
+                    self.dispatch(**settings)
+                self.assertEqual(self.active(), [])
+                self.assertEqual(self.cycles(), [])
 
 
 class TestOffPhaseCurator(ScenarioCase):

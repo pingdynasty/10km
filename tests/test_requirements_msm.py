@@ -80,9 +80,10 @@ class TestInit(MsmCase):
     def test_init_sets_counters_phase_curate_and_stopped(self):  # R39 R85
         loop = self.loop()
         self.assertEqual({k: loop[k] for k in ("current_cycle", "last_audit", "last_issue",
-                                               "empty_cycles", "phase", "stopped")},
-                         {"current_cycle": 0, "last_audit": 0, "last_issue": 0, "empty_cycles": 0,
+                                               "phase", "stopped")},
+                         {"current_cycle": 0, "last_audit": 0, "last_issue": 0,
                           "phase": "curate", "stopped": True})
+        self.assertNotIn("empty_cycles", loop)
         self.fails(2, "init")
 
 
@@ -164,17 +165,6 @@ class TestLoopRecord(MsmCase):
         data["tasks"] = tasks[:2]
         self.assertEqual(len(self.ok("cycle", "create", json.dumps(data))["tasks"]), 2)
 
-    def test_resume_resets_the_empty_cycle_count(self):  # R75 R324
-        self.ok("loop", "start")
-        self.plan()
-        self.curate()
-        self.plan()
-        self.assertEqual(self.loop()["empty_cycles"], 2)
-        self.ok("loop", "stop", "idle")
-        loop = self.ok("loop", "resume")
-        self.assertEqual((loop["stopped"], loop["reason"], loop["empty_cycles"]),
-                         (False, None, 0))
-
     def blocking_escalation(self):
         return self.ok("issue", "create", json.dumps(
             {"type": "escalation", "title": "decide", "severity": "blocking",
@@ -227,8 +217,8 @@ class TestLoopRecord(MsmCase):
 
     def test_stop_sets_stopped_and_reason(self):  # R41 R76
         self.ok("loop", "start")
-        loop = self.ok("loop", "stop", "idle")
-        self.assertEqual((loop["stopped"], loop["reason"]), (True, "idle"))
+        loop = self.ok("loop", "stop", "done")
+        self.assertEqual((loop["stopped"], loop["reason"]), (True, "done"))
 
     def test_stop_keeps_the_first_reason(self):  # R382
         self.ok("loop", "start")
@@ -357,16 +347,13 @@ class TestCycles(MsmCase):
                          (1, "waiting", "a", planner))
         self.assertIsNotNone(t["created_at"])
 
-    def test_empty_cycles_counts_consecutive_empty_cycles(self):  # R72 R105
+    def test_cycles_accumulate(self):  # R105
         self.ok("loop", "start")
         self.plan()
-        self.assertEqual(self.loop()["empty_cycles"], 1)
         self.curate()
         self.plan()
-        self.assertEqual(self.loop()["empty_cycles"], 2)
         self.curate()
         self.plan("a")
-        self.assertEqual(self.loop()["empty_cycles"], 0)
         self.assertEqual([c["id"] for c in self.ok("cycle", "list")], [1, 2, 3])
 
     def test_curate_sets_curated_at_report_and_closes(self):  # R73 R81
@@ -572,7 +559,7 @@ class TestResults(MsmCase):
         audit = self.ok("audit", "create", '{"period": {"from": "a", "to": "b"}, "summary": "s"}')
         cycle = self.ok("cycle", "get")
         expected = {
-            "loop": (self.loop(), "current_cycle last_audit empty_cycles phase stopped reason "
+            "loop": (self.loop(), "current_cycle last_audit last_issue phase stopped reason "
                                   "updated_at"),
             "session": (self.ok("session", "get", planner),
                         "name role cycle status handle working_directory started_at ended_at closed "

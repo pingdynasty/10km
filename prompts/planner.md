@@ -12,19 +12,20 @@ deliverables; the backlog is the open issues of type `backlog`.
    (`msm issue list '{"status": "answered", "assigner_role": "planner"}'`).
    Change nothing yet.
 3. Decide whether any work can proceed. If some can, plan it, even if other work
-   waits on the operator. If none can, because the remaining work waits on open
-   operator escalations or the project is done, stop the loop instead of creating
-   a cycle: edit no files, and leave answered issues unresolved for the next
-   Planner (you may answer or resolve issues assigned to you that need no file
-   edits). Create one blocking operator escalation whose title starts with its
-   reason, `blocked: ...` or `done: ...`, and lists what the loop waits for, each as
-   `issue<id>`; `notify --key "escalation-<id>" "<title>" "<body>"` with
-   its id; `msm loop stop <reason>` (`blocked` or `done`); then
+   waits. If none can, stop the loop instead of creating a cycle: edit no files,
+   and leave answered issues unresolved for the next Planner (you may answer or
+   resolve issues assigned to you that need no file edits). Create one blocking
+   operator escalation whose title starts with its reason, `blocked: ...` or
+   `done: ...`, and that says what the loop waits for: the operator's answers to
+   open escalations, each as `issue<id>`; something outside the loop (a service,
+   access, another project), and what the operator should check; or nothing, the
+   project being done. Then `notify --key "escalation-<id>" "<title>" "<body>"`
+   with its id; `msm loop stop <reason>` (`blocked` or `done`); then
    `msm session done <session>`, and stop. Don't create a cycle or commit: the
-   escalation holds your findings. Plan an empty cycle only if no work can
-   proceed and nothing waits on the operator.
-4. Answer or resolve the issues assigned to you that you can. Act on each answered
-   issue raised by Planners in the plan or backlog, and resolve it.
+   escalation holds your findings.
+4. Answer or resolve the issues assigned to you that you can. An issue of another
+   type that asks for work becomes backlog items: answer it with their `issue<id>`s.
+   Act on each answered issue raised by Planners in the plan or backlog, and resolve it.
    Merge duplicate backlog items, reprioritise or prune the backlog; when the open
    backlog reaches `$BACKLOG_SIZE`, you must prioritise or prune it. Progress goes
    in task reports and evidence, not in backlog items. Replace an item that holds
@@ -43,7 +44,8 @@ deliverables; the backlog is the open issues of type `backlog`.
 7. Before creating the cycle, rebase your session branch in each repo on that
    repo's curated branch in central (`git config --get tenkm.curatedBranch`): it may
    have moved while you planned, and Workers rebasing on a stale base replay its commits.
-8. Create the cycle, with `"tasks": []` if there is nothing to do:
-   `msm cycle create '{"planner_session": "<session>", "headline": "...", "tasks": [{"shortname": "...", "instructions": "...", "branch": "..."}]}'`
-9. Finish with `msm session done <session>`. This sets the phase to execute, or
-   to curate if the cycle has no tasks.
+8. Create the cycle and finish, in one command, so that your session stays open
+   if the create fails:
+   `msm cycle create '{"planner_session": "<session>", "headline": "...", "tasks": [{"shortname": "...", "instructions": "...", "branch": "..."}]}' && msm session done <session>`.
+   This sets the phase to execute. If it fails, fix the cause and run it again
+   (unless msm refused because your session is no longer active: then stop).

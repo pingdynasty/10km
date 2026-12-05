@@ -13,7 +13,7 @@ STOP_RESUME = SC + "TestStopAndResume.test_stop_mid_cycle_then_resume_continues_
 DEAD_PLANNER = SC + "TestExpiry.test_dead_planner_is_relaunched_until_it_succeeds"
 CURATOR_CRASH = RD + "TestCuratorCrash.test_a_pass_cut_short_is_redone_by_the_next_curator"
 SM = "tests/test_scenarios_more.py:"
-IDLE = SM + "TestIdleStop.test_idle_limit_of_empty_cycles_stops_the_loop"
+NO_WORK = SM + "TestPlannerStop.test_a_planner_with_no_work_stops_the_loop"
 OFF_PHASE = SM + "TestOffPhaseCurator.test_done_auditor_and_operator_work_is_curated_outside_the_curate_phase"
 
 LC = RD + "TestLoopControl."
@@ -70,7 +70,7 @@ MAP = {
     "R137": [D + "test_stopped_loop_launches_nothing", LAUNCHES],
     "R138": [TIME_OUT, STOP_RESUME],
     "R139": [D + "test_stopped_loop_launches_nothing",
-             L + "test_stopped_loop_starts_nothing_and_notifies_nothing", IDLE],
+             L + "test_stopped_loop_starts_nothing_and_notifies_nothing", NO_WORK],
     "R140": [D + "test_contributions_get_a_curator_in_any_phase",
              RD + "TestDispatchRules.test_done_auditor_gets_a_curator_in_the_execute_phase",
              OFF_PHASE, RD + "TestDispatchRules.test_curate_phase_launches_a_curator_without_waiting"],

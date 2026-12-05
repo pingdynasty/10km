@@ -185,7 +185,10 @@ class TestMigration(MigrateCase):
             self.assertEqual(by_title[want], WANT_IDS[key], key)
         with msm.transaction(self.cfg.db) as m:
             self.assertEqual(m.loop_get()["last_issue"], 6)
-            self.assertEqual((m.loop_get()["reason"], m.loop_get()["current_cycle"]), ("upgrade", 3))
+            loop = m.loop_get()
+            self.assertEqual((loop["reason"], loop["current_cycle"], loop["last_audit"],
+                              loop["phase"], loop["stopped"]), ("upgrade", 3, 1, "plan", 1))
+            self.assertNotIn("empty_cycles", loop)  # version 4 drops it
             self.assertEqual(m.db.execute("PRAGMA user_version").fetchone()[0], 4)
             new = m.create("issue", {"type": "backlog", "title": "next"})
         self.assertEqual(new["id"], 7)

@@ -11,6 +11,7 @@ or not the loop is stopped, it:
 - backs up the database first, next to it, as `<name>.v3-<UTC time>.bak`;
 - numbers the issues 1, 2, ... by `created_at`, ties by rowid, and sets
   `Loop.last_issue` to the last number;
+- drops the loop's `empty_cycles` column, which version 4 doesn't keep;
 - keeps every title, except that the Dispatcher's own budget escalations (no
   `assigner_session`, title `ESC<n>: Budget reached: ...` or `ESC<n>: Budget
   nearly reached: ...`) lose their `ESC<n>: `, so R375 and R376 find them;
@@ -156,8 +157,9 @@ def _migrate(cfg, db, path, now):
     db.execute("DROP TABLE issues")
     db.execute("ALTER TABLE issues_v4 RENAME TO issues")
 
-    loop_cols = [r[1] for r in db.execute("PRAGMA table_info(loop)")]
     db.execute(table_sql("loop").replace("CREATE TABLE loop", "CREATE TABLE loop_v4", 1))
+    kept = {r[1] for r in db.execute("PRAGMA table_info(loop_v4)")}
+    loop_cols = [r[1] for r in db.execute("PRAGMA table_info(loop)") if r[1] in kept]
     db.execute(f"INSERT INTO loop_v4 ({', '.join(loop_cols)}, last_issue) "
                f"SELECT {', '.join(loop_cols)}, ? FROM loop", (len(rows),))
     db.execute("DROP TABLE loop")

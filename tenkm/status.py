@@ -76,8 +76,7 @@ def _printable(text):
 
 def _loop(loop):
     return {"stopped": bool(loop["stopped"]), "reason": _cut(loop.get("reason") or None, "reason"),
-            "phase": loop["phase"], "cycle": loop["current_cycle"],
-            "empty_cycles": loop.get("empty_cycles") or 0}
+            "phase": loop["phase"], "cycle": loop["current_cycle"]}
 
 
 def _dispatcher(cfg, loop, now):
@@ -224,11 +223,7 @@ def _limit(secs):
 def _loop_line(loop):
     state = "stopped" + (f" ({loop['reason']})" if loop["reason"] else "") \
         if loop["stopped"] else "running"
-    line = f"Loop: {state}, phase {loop['phase']}, cycle {loop['cycle']}"
-    n = loop["empty_cycles"]
-    if n > 0:
-        line += f", {n} empty cycle{'s' if n != 1 else ''} in a row"
-    return line
+    return f"Loop: {state}, phase {loop['phase']}, cycle {loop['cycle']}"
 
 
 def _dispatcher_line(d, now, tz):

@@ -74,7 +74,6 @@ root/central/project-repo2/
 - **R329** Max concurrent agents (0: no limit)
 - **R400** Launch backoff: the quick deaths that hold a role's launches (0: no backoff), how quick, and the first and longest hold (R401)
 - **R31** Auditor daily time, timezone and cycle limit
-- **R32** Idle cycle limit
 - **R33** Backlog size
 - **R34** Worker and validation gates
 - **R35** Notification action
@@ -128,10 +127,10 @@ The state machine returns exit status:
 1. **R66** Creating a Worker session claims the first waiting task: sets `session`, `started_at`, `status: active`.
 2. **R67** Updating a Worker session to done|expired sets its task to the same status and sets `done_at`.
 3. **R68** Closing a Worker session whose task is still `active` returns that task to `waiting`, clearing `session` and `started_at`.
-4. **R69** `cycle create` requires phase = plan, whether or not the loop is stopped (R380). **R70** It increments the cycle and creates the tasks. **R71** If phase = plan and the current cycle is open, it replaces that cycle and its tasks instead. **R72** It sets `empty_cycles` to the previous value + 1 if tasks is empty, or 0 otherwise.
+4. **R69** `cycle create` requires phase = plan, whether or not the loop is stopped (R380). **R70** It increments the cycle and creates the tasks. **R71** If phase = plan and the current cycle is open, it replaces that cycle and its tasks instead.
 5. **R73** `cycle curate` closes the cycle and its tasks.
 6. **R74** `loop start` sets stopped = false, reason = null.
-7. **R75** `loop resume` sets stopped = false, reason = null. **R324** It sets `empty_cycles` to 0, so a loop stopped as idle runs again.
+7. **R75** `loop resume` sets stopped = false, reason = null.
 8. **R76** `loop stop <reason>`: stopped = true, reason = <reason>. **R382** On a loop that is already stopped it changes nothing: the first stop's reason stands, whoever stops it again (the operator, an agent, the Dispatcher).
 
 **R77** Changing loop status updates the loop's `updated_at`; a session becoming done or expired sets its `ended_at`.
@@ -142,7 +141,7 @@ The state machine returns exit status:
 **R82** Creating a Task sets `cycle`, `status: waiting`, and `created_at`.
 **R83** Updating a Task to `status: accepted|rejected` sets `curated_at`.
 **R84** Creating an Audit sets `id: (Loop.last_audit + 1)`, `created_at`, and `Loop.last_audit = id`. Creating an Issue sets `id: (Loop.last_issue + 1)`, `status: open`, `created_at`, and `Loop.last_issue = id`; an empty or missing `type` is refused (R174).
-**R85** `msm init` sets `current_cycle = 0`, `last_audit = 0`, `last_issue = 0`, `empty_cycles = 0`, phase = curate, stopped = true.
+**R85** `msm init` sets `current_cycle = 0`, `last_audit = 0`, `last_issue = 0`, phase = curate, stopped = true.
 
 ### Callers
 **R86** Agents call msm with their session name in `LOOP_SESSION`, set by the Dispatcher. **R87** If that session is expired, cancelled, closed or doesn't exist, msm refuses any change with EPERM.
@@ -163,7 +162,6 @@ The state machine returns exit status:
 Loop    { current_cycle: number,  # R95
 	      last_audit: number,
 	      last_issue: number,
-	      empty_cycles: number,
 	      phase: plan|execute|curate, 
           stopped: boolean,
 		  reason: string|null,
@@ -392,9 +390,9 @@ Notes:
 **R192** It may plan tasks from backlog items:
 - **R193** if the item has a branch, rebase it on the Planner branch and use as the task branch
 - **R194** name the item in the task's instructions as `issue<id>` (R409), which links the task to the item, and leave the item open until it is done (R406, R410)
-**R195** It creates a new cycle with headline and tasks, or empty if there is no work to do, unless R404 applies.
-**R404** If no work can proceed, because the remaining work waits on open operator escalations or the project is done, it creates no cycle and changes no files: it creates one blocking operator escalation whose title starts with its reason, `blocked` or `done`, and lists what the loop waits for, each as `issue<id>`, notifies the operator, stops the loop with that reason, and sets its session to done. It decides this before acting on answered issues, and leaves them unresolved for the next Planner. Work that can proceed is planned even while other work waits on the operator; an empty cycle is planned only if no work can proceed and nothing waits on the operator.
-**R196** It sets its session to done (sets phase = execute, or curate if there are no tasks; the phase stays plan if it created no cycle).
+**R195** It creates a new cycle with headline and tasks, unless R404 applies.
+**R404** If no work can proceed, it creates no cycle and changes no files: it creates one blocking operator escalation whose title starts with its reason, `blocked` or `done`, and says what the loop waits for: the operator's answers to open escalations, each as `issue<id>`; something outside the loop, and what to check; or nothing, the project being done. It notifies the operator, stops the loop with that reason, and sets its session to done. It decides this before acting on answered issues, and leaves them unresolved for the next Planner. Work that can proceed is planned even while other work waits.
+**R196** When it creates a cycle, it sets its session to done in the same command, only once the create has succeeded, so that a failed create leaves its session open (phase = execute). Under R404 it creates no cycle and the phase stays plan.
 
 ## Worker
 **R197** It is launched with its session name. **R198** It reads its session and its task.
@@ -454,7 +452,7 @@ If any gate fails:
 **R245** It may update the plan and backlog.
 **R406** It resolves each backlog item a merged task names (R194) whose Definition of Done is met, filing any work left over as new backlog items (R410); an item not yet done stays open.
 **R246** It may answer or resolve issues assigned to it.
-**R247** If the project is done, or `Loop.empty_cycles` has reached the configured idle limit, create a blocking operator escalation. A Planner raises one too, and stops the loop itself, when the project is done or the remaining work waits on the operator (R404); the idle limit is the backstop for empty cycles.
+**R247** If the project is done, create a blocking operator escalation whose title starts with `done`. A Planner raises one too, and stops the loop itself, whenever no work can proceed (R404).
 **R248** If there are open blocking operator escalations, notify the operator, once for each escalation, whichever role notifies: a Planner notifies the operator of the escalation it raises (R404).
 
 **R249** Step 9: Publish (script `curate-publish`)
@@ -466,6 +464,7 @@ If the selection includes a Planner session:
 **R254** Step 10: Cleanup (script `curate-cleanup`)
 **R255** It updates central worktrees.
 **R256** It closes the selected sessions.
+**R413** The agent runs Publish and Cleanup in one command, Cleanup only once Publish has succeeded, and goes on to Exit only once both have, or once it has decided to publish nothing (R235); if either fails with an error, it fixes the cause and runs that step again.
 
 **R257** Step 11: Exit
 **R258** If there are open blocking operator escalations, it calls `loop stop` with the reason.
