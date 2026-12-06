@@ -7,6 +7,8 @@ The notable changes in each release of 10km. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-06
+
 ### Upgrading
 
 The database schema is now version 4: every command but `10km init` refuses a
@@ -52,7 +54,7 @@ Also:
   loop's prompts with this release's `prompts/common.md` (which now says when and
   how to create backlog items and escalations) and `prompts/escalation.md` (now only
   how to write an escalation to the operator).
-- mtv needs a matching release: over MCP, issue ids are integers, `loop.live`'s
+- mtv 0.4.0 is the matching release: over MCP, issue ids are integers, `loop.live`'s
   `loop` has no `empty_cycles`, and `10km status --json` (and `status.get`) is
   format 2, whose `loop` has no `empty_cycles` either.
 - `IDLE_CYCLE_LIMIT` is no longer a setting. If the loop's `config.json` sets it,
