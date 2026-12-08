@@ -3,8 +3,8 @@
 # vendor's own installer:
 #   docker/install-agent.sh [claude] [kiro] [codex] [pi] [hermes]
 # The names are the presets in tenkm/presets.py. A harness already on PATH is left
-# alone. container-start runs it for AGENT; the image itself ships no harness, so
-# each is downloaded under its own licence by whoever runs the container.
+# alone. container-start runs it for AGENT; the image itself ships only pi, so
+# each other is downloaded under its own licence by whoever runs the container.
 set -euo pipefail
 
 for agent in "$@"; do  # check every name before installing any

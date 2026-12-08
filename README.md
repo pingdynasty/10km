@@ -53,7 +53,7 @@ like. To see the central worktrees on the host, add
 
 `ghcr.io/pingdynasty/10km` (`:latest`) is the release whose image was published last
 (normally the tag pushed last, not necessarily the highest version), also published as
-its version, such as `ghcr.io/pingdynasty/10km:0.2.0`; `:main` is the newest build of
+its version, such as `ghcr.io/pingdynasty/10km:0.4.0`; `:main` is the newest build of
 `main`. Releases aren't rebuilt on a schedule: a release's image keeps the Debian and pi
 packages it was built with. The changes in each
 release are in [CHANGELOG.md](CHANGELOG.md).
@@ -74,7 +74,7 @@ your shell's setup (`host.env`), your settings (`.10km/config.json`) and the dat
 
 ```sh
 git clone <10km or your fork> ~/10km
-~/10km/bin/10km create ~/myloop --agent claude   # or kiro, codex
+~/10km/bin/10km create ~/myloop --agent claude   # or kiro, codex, pi, hermes
 . ~/myloop/host.env               # LOOP_ROOT, and the loop's 10km and msm on PATH
 10km kickoff                     # set up the loop with your agent
 10km start                       # run the dispatcher every DISPATCH_INTERVAL seconds

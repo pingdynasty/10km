@@ -241,7 +241,7 @@ Repository  Branch  Commit   When     Message
 loop        myloop  47b55b0  0s ago   Kickoff: goals, plan and settings
 10km        main    e6075ca  54m ago  Metrics: skip trailer values with control characters
 
-10km 0.2.0 (e6075ca)
+10km 0.4.0 (e6075ca)
 ```
 
 Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. It lists four of the open escalations to you, the open issues assigned to you whatever their type: the highest severity first (blocking, high, low), then the most recent, with the rest counted by severity (`and 6 more: 2 blocking, 3 high, 1 low`); it counts the other open issues by the role they are assigned to and their type; and it lists four of the issues you raised that are answered, for you to act on and resolve (`"status": "resolved"`), the same way by their answer. Issues are named by their number, `issue3`. `msm issue list` has the rest. Free text is cut with `...` to keep the report about a page: stop reasons and cycle headlines at 120 characters, cycle reports at 300, task names at 40, issue titles at 80, commit subjects at 72. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that the loop repo's curated branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`; code on a branch `main` hasn't merged shows only the commit where it left `main`, so unmerged changes aren't visible in it. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one), or when the checkout has no `main` (local or a remote's).
@@ -259,7 +259,7 @@ The JSON has the same content and cuts as the text report. Without a database, `
  "format": 2,                       the shape's version (2: escalations by assignee, other_issues, no empty_cycles)
  "project": "proj",                 PROJECT_NAME, else the first project repo
  "generated_at": "2026-11-15T18:47:10Z",
- "version": {"tenkm": "0.2.0", "commit": "e6075ca"},   as `10km version`; commit null: unknown
+ "version": {"tenkm": "0.4.0", "commit": "e6075ca"},   as `10km version`; commit null: unknown
  "loop": {"stopped": false, "reason": null, "phase": "curate", "cycle": 1},
  "dispatcher": {
   "last_pass": {"finished_at": "2026-11-15T18:46:30Z", "result": "ok"},   null: none recorded
@@ -273,7 +273,7 @@ The JSON has the same content and cuts as the text report. Without a database, `
  "cycle": {                         the current cycle, null before the first
   "id": 1, "status": "open", "planned_at": "2026-11-15T18:35:00Z",
   "headline": "PH1: ...", "report": null,
-  "tasks": [{"id": "1-1-...", "shortname": "msm-fixes", "status": "done",
+  "tasks": [{"id": "3f2b9c1e-8a4d-4e7b-9c21-5d6f0a1b2c3d", "shortname": "msm-fixes", "status": "done",
              "session": "cycle1-worker1-uru425rs"}]},
  "sessions": {
   "active": [{"name": "cycle1-curator-y7hgc9yb", "role": "curator", "cycle": 1,
@@ -480,7 +480,7 @@ only.
 **Protocol.** MCP revision 2026-07-28 and no other: newline-delimited JSON-RPC 2.0,
 stateless (no `initialize` or `ping`), with the methods `server/discover`,
 `tools/list` and `tools/call`. Every result's `_meta` has
-`io.modelcontextprotocol/serverInfo`, `{"name": "10km", "version": "0.2.0"}`: the 10km
+`io.modelcontextprotocol/serverInfo`, `{"name": "10km", "version": "0.4.0"}`: the 10km
 version. Every request carries
 `io.modelcontextprotocol/protocolVersion` and
 `io.modelcontextprotocol/clientCapabilities` in its `_meta` (without them: -32602);
@@ -517,7 +517,7 @@ context, and clients may pass larger limits):
 
 | Tool | Parameters | Returns |
 |---|---|---|
-| `loop.live` | | the live summary: state, current cycle and tasks, sessions, open escalations and backlog, latest audits, counts and cost, repos |
+| `loop.live` | | the live summary: state, current cycle and tasks, sessions, open issues of type `escalation` and of type `backlog`, latest audits, counts and cost, repos |
 | `loop.changes` | `since?` | `{token, changed}`: pass the token back as `since` to learn whether to re-read (it changes with loop.db, its WAL, usage.jsonl and dispatch.json, and at least every 15 s; agent.log and terminal.log are not covered) |
 | `loop.schema` | | `{user_version, supported, missing}` |
 | `cycles.list` | `q?, offset=0, limit=20` | a page of cycles, newest first |

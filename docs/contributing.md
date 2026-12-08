@@ -124,15 +124,15 @@ run the smoke test when changing scripts, the Dispatcher or the Curator flow.
 versioning](https://semver.org/): a new major for changes loops must adapt to
 (settings, the database schema, prompts' contracts, the JSON of `10km status --json`
 or of the MCP tools changing incompatibly), a minor for new features, a patch for fixes.
-Between releases it is the next release's version, and `CHANGELOG.md` collects the
-changes under `## [Unreleased] (X.Y.Z)`. `10km version` prints it with the newest commit of
+Between releases it stays the last release's version, and `CHANGELOG.md` collects the
+changes under `## [Unreleased]`. `10km version` prints it with the newest commit of
 10km's `main` the running code includes (requirements R396).
 
 To release `X.Y.Z`:
 
-1. On a branch, set `__version__ = "X.Y.Z"` (if it isn't already), and in
-   `CHANGELOG.md` rename `## [Unreleased] (X.Y.Z)` to `## [X.Y.Z] - YYYY-MM-DD`,
-   checking it lists what changed. Merge it into `main` after the tests pass.
+1. On a branch, set `__version__ = "X.Y.Z"`, and in `CHANGELOG.md` rename
+   `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, checking it lists what changed,
+   and add an empty `## [Unreleased]` above it. Merge it into `main` after the tests pass.
 2. Tag that commit on `main` and push the tag:
    `git tag -a vX.Y.Z -m "10km X.Y.Z" && git push origin vX.Y.Z`.
 3. The image workflow (`.github/workflows/image.yml`) runs `scripts/check-release
@@ -148,9 +148,6 @@ To release `X.Y.Z`:
    re-running an older tag's run; a manual run on a tag doesn't. The image's local
    `main` is the release, so loops created from it merge from, and `10km version`
    shows, the release. Run `scripts/check-release vX.Y.Z` yourself before tagging.
-4. Start the next version: on `main`, set `__version__` to the next version (a
-   minor bump, say) and add an empty `## [Unreleased] (X.Y.Z)` section to
-   `CHANGELOG.md`.
 
 Builds of `main` (each push, a manual run) publish `:main` and `:sha-<commit>`, never
 `:latest`; a manual run on another branch publishes nothing. Runs of one ref are one
