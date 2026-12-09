@@ -480,7 +480,7 @@
       ]
     },
     "Schedule": {
-      "description": "Record (R432).",
+      "description": "Record (R415).",
       "type": "object",
       "properties": {
         "name": {

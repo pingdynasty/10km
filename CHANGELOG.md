@@ -64,7 +64,7 @@ Also:
 
 ### Added
 
-- Schedules (R414-R433): any number of schedules, kept in the database with
+- Schedules (R414-R419): any number of schedules, kept in the database with
   `msm schedule create|get|list|update|remove|due`, open to agents and the
   operator. A schedule runs a prompt (an agent session with worktrees, merged by
   the Curator) or a script (`sh -c` in its session's scratch directory, no agent;
@@ -85,7 +85,7 @@ Also:
 - A prompt schedule waits, still due and without a failed launch, until its file is
   in the curated loop worktree, so an operator session can add both the file and
   the schedule (`prompts/session.md`), and it runs once the session is merged
-  (R434).
+  (R418).
 
 ### Removed
 

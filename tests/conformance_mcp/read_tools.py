@@ -23,7 +23,7 @@ MAP = {
     "M48": [GOLDEN, LIMITS],
     "M115": ["tests/test_schedules.py:TestReports.test_status_and_the_read_tools",
              D + "TestToolDefinitions.test_unknown_ids", WIRE],
-    "M116": ["tests/test_schedules.py:TestReports.test_status_and_the_read_tools", GOLDEN, WIRE],
+    "M115": ["tests/test_schedules.py:TestReports.test_status_and_the_read_tools", GOLDEN, WIRE],
     "M51": [GOLDEN, D + "TestToolDefinitions.test_defaults", D + "TestDataRules.test_agent_log_formats",
             LIMITS],
     "M52": [GOLDEN, D + "TestDataRules.test_timeline_range_and_limit", LIMITS],

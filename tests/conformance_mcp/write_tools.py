@@ -17,7 +17,7 @@ MAP = {
     "M65": [f"{W}:TestStart.test_no_start_in_a_container",
             f"{W}:TestStart.test_image_marks_the_container"],
     "M66": [ARGV, f"{W}:TestIdentity.test_read_only_command"],
-    "M117": [f"{W}:TestArgv.test_schedule_tools_run_msm_and_10km",
+    "M116": [f"{W}:TestArgv.test_schedule_tools_run_msm_and_10km",
              f"{W}:TestIdentity.test_read_only_command"],
     "M67": f"{W}:TestDescriptions.test_say_what_runs_and_what_cant_be_undone",
 }

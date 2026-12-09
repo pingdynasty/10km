@@ -20,7 +20,7 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R8** Notification: Send the operator a message
 **R9** Escalation: Ask the operator or another agent role for assistance or a decision
 **R10** Status: Get a project status report
-**R394** `10km status --json` prints the status report as one JSON object, whose schema is in docs/usage.md; its `format` number changes only when a field is renamed, removed or changes meaning. It lists only the open issues assigned to the operator and the answered issues the operator raised, at most four of each, the rest counted by severity, counts the other open issues by assignee role and type, and lists the schedules (R431) (`format` 3); long texts are cut with `...`.
+**R394** `10km status --json` prints the status report as one JSON object, whose schema is in docs/usage.md; its `format` number changes only when a field is renamed, removed or changes meaning. It lists only the open issues assigned to the operator and the answered issues the operator raised, at most four of each, the rest counted by severity, and counts the other open issues by assignee role and type, and lists the schedules (`format` 3); long texts are cut with `...`.
 **R399** Without a database, `10km status` exits non-zero with the reason on stderr.
 
 ## Git Repositories and File System
@@ -110,8 +110,7 @@ msm task list [filter]  # R52
 msm cycle create|curate {json}  # R53
 msm cycle get|list|update|remove ...  # R54
 
-msm issue get|list|create|update|remove ...  # R55
-msm schedule create|get|list|update|remove|due ...  # R433
+msm issue|schedule get|list|create|update|remove ...  # R55
 ```
 **R56** Create calls take a string or JSON input and return a JSON representation of the created resource, or an error code and message.
 **R57** Update calls take a JSON input with the fields to be changed, and return a JSON representation of the updated resource, or an error code and message. **R58** Fields are cleared with null.
@@ -141,20 +140,20 @@ The state machine returns exit status:
 **R82** Creating a Task sets `cycle`, `status: waiting`, and `created_at`.
 **R83** Updating a Task to `status: accepted|rejected` sets `curated_at`.
 **R84** Creating an Issue sets `id: (Loop.last_issue + 1)`, `status: open`, `created_at`, and `Loop.last_issue = id`; an empty or missing `type` is refused (R174).
-**R85** `msm init` sets `current_cycle = 0`, `last_issue = 0`, phase = curate, stopped = true, and creates the `auditor` schedule (R424).
+**R85** `msm init` sets `current_cycle = 0`, `last_issue = 0`, phase = curate, stopped = true.
 
 ### Callers
 **R86** Agents call msm with their session name in `LOOP_SESSION`, set by the Dispatcher. **R87** If that session is expired, cancelled, closed or doesn't exist, msm refuses any change with EPERM.
 **R88** While the loop is stopped, msm refuses agents' changes to the loop record (`loop start`, `loop resume`, `loop update`) with EPERM.
-**R380** While the loop is stopped, running agents finish their work (`10km stop` and `pause` without `--now`, R336): msm accepts their changes (`cycle create`, `cycle curate`, tasks, issues, schedules, reports, `session done` and `expired`) as when the loop runs. Only new sessions (R90-R93) and agents' changes to the loop record (R88) are refused.
+**R380** While the loop is stopped, running agents finish their work (`10km stop` and `pause` without `--now`, R336): msm accepts their changes (`cycle create`, `cycle curate`, tasks, issues, schedules, `session done` and `expired`) as when the loop runs. Only new sessions (R90-R93) and agents' changes to the loop record (R88) are refused.
 **R381** A session done or expired while the loop is stopped moves the phase as when it runs (R109-R111), and the loop stays stopped: the Dispatcher launches the next phase's agents once the loop is resumed.
 **R89** msm appends every change to a cycle, task, issue, schedule, or loop status (start, stop, resume) to an action log: a text file, one line per change with the time, the caller's session and the command. A session the Dispatcher expires has its reason on its line: `timed out`, `not running` or `stopped by the operator`.
 
 ### Role Preconditions
 - **R90** Planner: phase = plan AND not stopped AND no active Planner AND no active Curator
-- **R91** Curator: not stopped AND no active Curator AND (phase = curate OR an inactive operator session or schedule's prompt run, the Auditor's included, exists)
+- **R91** Curator: not stopped AND no active Curator AND (phase = curate OR an inactive operator, Auditor or scheduled prompt-run session exists)
 - **R92** Worker: phase = execute AND not stopped AND a waiting task exists
-- **R93** Auditor, and any schedule's run (R421): no open session of its schedule AND, for a prompt run, not stopped
+- **R93** Auditor, and any schedule's run (R417): no open session of its schedule AND, for a prompt run, not stopped
 - **R94** Operator: always
 
 ### State
@@ -220,7 +219,7 @@ Issue   { id: number,  # R99, R409
 		  resolved_at: time,
 		  resolution: string }
 
-Schedule { name: string,  # R432
+Schedule { name: string,  # R415
           times: [string],
           timezone: string|null,
           run: string,
@@ -261,9 +260,9 @@ When a session is instantiated, these are created:
 **R119** When the agent finishes, the session status is set to done.
 **R120** A session is considered inactive if its status is done or expired and it isn't closed. Closed sessions are neither active nor inactive.
 **R121** Sessions expire after a configurable amount of time.
-**R122** Sessions are named `cycle#-planner|curator|worker#`, `<schedule>#` (`auditor#` for the Auditor, R421), or `operator-username`.
+**R122** Sessions are named `cycle#-planner|curator|worker#`, `<schedule>#` (`auditor#` for the Auditor), or `operator-username`.
 **R123** The assigned worker number is the number of the cycle's Worker sessions, closed ones included, + 1.
-**R124** The number of a schedule's run (the Auditor's included) is the number of its schedule's sessions, closed ones included, + 1.
+**R124** The number of a schedule's run (an Auditor's included) is the number of its schedule's sessions, closed ones included, + 1.
 **R125** The session name is used as that session's git branch across all repos.
 **R126** A short, unique string of readable characters shall be appended to ensure branch uniqueness.
 e.g. `cycle12-worker3-abcd1234`, `auditor123-abcd2345`, `operator-mars-abcd3456`.
@@ -303,13 +302,13 @@ The script returns exit status:
 **R136** The Dispatcher is invoked periodically, e.g. by cron, at an interval set in the configuration.
 **R137** When the Dispatcher is invoked, it reads the loop state.
 **R138** It checks for and expires timed out sessions.
-**R139** If the loop is stopped, it starts only a due schedule's script run (R423), then exits.
+**R139** If the loop is stopped, it starts only a due script run (R419), then exits.
 **R140** It tries to launch a Curator, whatever the phase.
 Then, by phase:
   **R141** plan    -> launch Planner
   **R142** execute -> launch Workers while launches succeed
 **R144** Launches fail harmlessly if the role's preconditions are not met.
-**R325** The Dispatcher launches at most the configured number of concurrent agents. It launches in this order: a due schedule's run (R420; the Auditor's, say), the Curator, the phase's role; a schedule whose last run ended without a report on its session (R428) goes last. At one agent, a due run (an audit, say) runs before the Curator curates.
+**R325** The Dispatcher launches at most the configured number of concurrent agents. It launches in this order: a due schedule's run (R417; the Auditor's, say), the Curator, the phase's role; after a run that ended without a report, a due run of its schedule goes last. At one agent, a due run (an audit, say) runs before the Curator curates.
 **R326** The Planner creates at most the configured number of tasks per cycle: `cycle create` with more refuses with EINVAL.
 **R148** To launch a role, it attempts to create a session. **R149** If it fails with EAGAIN (4) it tries again, up to 3 times.
 **R150** If it succeeds it reads the role prompt.
@@ -321,7 +320,7 @@ Then, by phase:
 **R155** The Dispatcher times out sessions that have run longer than the configured limit. **R156** Operator sessions are never timed out.
 **R157** It asks the launcher to stop the agent (process launcher: SIGTERM, a short grace period, then SIGKILL, each only while the process group is verifiably the agent's: its leader has the handle's pid and start time, or, once the leader has exited, a member started no earlier; a handle whose pid isn't above 1 is never signalled) and sets the session status to expired. **R158** If the launcher cannot confirm the agent stopped, the Dispatcher also creates a non-blocking operator escalation naming the session.
 **R159** The Dispatcher may also expire sessions whose launcher reports them not running, after a start grace period. **R160** Sessions not launched by the Dispatcher have no handle.
-**R401** A quick death is a session of a role (for a schedule other than `auditor`, of that schedule, R420) that expires within `LAUNCH_FAIL_WINDOW` seconds of its launch (default 900), or a launch of the role that fails. After `LAUNCH_FAIL_LIMIT` quick deaths of a role in a row (default 3; 0: no backoff), the Dispatcher holds that role's launches for `LAUNCH_BACKOFF` seconds (default 180) after the newest one ended, doubled for each further quick death, at most `LAUNCH_BACKOFF_MAX` seconds (default 1800); then it launches one session of the role at a time until one outlives the window. Other roles launch as usual. A session of the role that is done or outlives the window ends the streak, and so do `10km resume` and the operator's stopping of agents (`--now`, R336). While it holds a role, the Dispatcher logs so each pass, and notifies the operator (critical) once per streak, with the launch error when the newest quick death is a failed launch.
+**R401** A quick death is a session of a role that expires within `LAUNCH_FAIL_WINDOW` seconds of its launch (default 900), or a launch of the role that fails. After `LAUNCH_FAIL_LIMIT` quick deaths of a role in a row (default 3; 0: no backoff), the Dispatcher holds that role's launches for `LAUNCH_BACKOFF` seconds (default 180) after the newest one ended, doubled for each further quick death, at most `LAUNCH_BACKOFF_MAX` seconds (default 1800); then it launches one session of the role at a time until one outlives the window. Other roles launch as usual. A session of the role that is done or outlives the window ends the streak, and so do `10km resume` and the operator's stopping of agents (`--now`, R336). While it holds a role, the Dispatcher logs so each pass, and notifies the operator (critical) once per streak, with the launch error when the newest quick death is a failed launch.
 **R361** The status report shows each active session's start time and how long it has been running, against its role's time-out (an operator session has none, R156), and each inactive session's start time, how long it ran, and its status.
 
 Notes:
@@ -373,7 +372,7 @@ Notes:
 
 ## Escalations
 **R176** Issues can be escalated by any role to the Planner, Auditor or Curator.
-**R177** The Planner, Curator, Auditor, schedules' runs (R429) and the Dispatcher escalate to the operator; Workers escalate to the Planner, Curator or Auditor (R176).
+**R177** The Planner, Curator, Auditor and the Dispatcher escalate to the operator; Workers escalate to the Planner, Curator or Auditor (R176).
 **R178** The escalation prompt says how to write an escalation to the operator; the common prompt says when (R412).
 
 ## Backlog
@@ -415,11 +414,11 @@ Notes:
 
 **R210** Step 2: Select (script `curate-select`)
 **R211** It selects and returns the sessions to curate:
-- **R212** if they exist: inactive operator sessions and schedules' prompt runs (the Auditor's included, R422)
+- **R212** if they exist: inactive operator sessions and schedules' prompt runs (the Auditor's included)
 - **R213** else if phase = curate: the current, open cycle's inactive Planner and Worker sessions
 - **R214** else: nothing
 **R215** If the selection is empty, the Curator skips to Step 8: Assess.
-Note: Selection makes sure that operator and scheduled work (the Auditor's) is curated as soon as it is done, whatever the phase. The cycle is then curated with fresh context, in its own pass, against updated goals and prompts.
+Note: Selection makes sure that operator and Auditor work is curated as soon as it is done, whatever the phase. The cycle is then curated with fresh context, in its own pass, against updated goals and prompts.
 
 **R216** Step 3: Merge (script `curate-merge`)
 **R217** `curate-merge <item>...` updates the Curator branch in every repo to the curated branch plus the given items. **R218** An item is a session name or a commit. **R219** The Curator's own commits are kept.
@@ -477,7 +476,7 @@ If the selection includes a Planner session:
 
 ## Auditor
 **R260** It is launched with its session name. **R261** It reads its session.
-**R262** It reads its prompt and the last audit: the report of the newest earlier Auditor session that has one.
+**R262** It reads its prompt and the last audit: the newest earlier Auditor session's report.
 **R263** It reads previous learnings from LEARNINGS.md.
 **R264** It reads the open issues assigned to Auditors, and all open escalations. **R322** It reads answered issues raised by Auditors (`assigner_role` auditor).
 **R265** It retrieves a git log summary since last audit.
@@ -500,29 +499,15 @@ If the selection includes a Planner session:
 **R364** It reports expiries per role and reason, and raises authentication or login errors to the operator as blocking, unless an open escalation covers them.
 **R365** It compares each role's session durations, and the gate time in them, with the role's time-out, and raises those near it to the operator, without changing the limits itself.
 **R366** It ranks gates by duration and proposes speed-ups for slow ones; it makes only those that keep what the gates check.
-**R281** It puts its audit report on its session (R428).
-**R282** The Auditor will not run until the previous Auditor session has been curated (R93).
+**R281** It puts its audit report on its session (R417).
+**R282** The Auditor will not run until the previous audit has been curated.
 
 ## Schedules
-**R414** A schedule runs a prompt or a script at its times. The loop has any number of them, in the database's `schedules` table (R432), kept with msm (R433); agents may create and change them as the operator does, with the same trust as the gates in `loop.env`. Each has a `name`, `times`, a `timezone`, what it runs (`run`), an optional `timeout` and `enabled`, and its state: `due_at`, when it next runs, `last_session`, its last run, whose session gives the run's start, end, cycle and outcome (its status), and `created_at`.
-**R415** A schedule's name matches `[a-z][a-z0-9-]*`, doesn't end in a digit (its sessions are `<name><n>-<random>`), and is unique: msm refuses a role's name (`planner`, `worker`, `curator`, `operator`, `scheduled`), `cycle`, a name ending in a digit or starting `cycle` and a digit or `operator-` (EINVAL), and another schedule's, `auditor` included (EPERM).
-**R416** `times` is a list, any of which fires: 5-field cron expressions (minute, hour, day of month, month, day of week; numbers, `*`, lists, ranges and steps; day of week 0-7, Sunday 0 or 7; a day matching either day field matches, but when one of them starts with `*` (`*`, `*/2`) a day must match both, as in Vixie cron; a time in a daylight-saving gap fires at the offset before the gap, 02:30 in a gap from 02:00 to 03:00 at 03:30, and a repeated hour once), the macros `@hourly`, `@daily`, `@weekly` and `@monthly`, and `@cycles N` (R418), read in `timezone` (an IANA name; null is UTC). msm refuses invalid times and timezones, and expressions that never fire (`0 0 30 2 *`) (EINVAL), and sets `due_at` to the first time after now on create and whenever `times` or `timezone` change. The parser uses the standard library only.
-**R417** A schedule is due when it is enabled and `due_at` has passed. When the Dispatcher has launched a run it sets `last_session`, and `due_at` to the first time after the run's start, null with only `@cycles N`: a missed time runs once, with no backfill, and a new schedule waits for its first time.
-**R418** `@cycles N` has no clock time: an enabled schedule with it is due now (the Dispatcher sets `due_at`) once the loop's current cycle is at least its last run's cycle (its session's `cycle`) + N, or, before its first run, the cycle when it was created (the newest cycle planned at or before `created_at`, 0 before the first) + N, unless it is due sooner.
-**R419** Only msm and the Dispatcher set `due_at`, `last_session` and `created_at`: `schedule create` and `schedule update` refuse them (EPERM), and a schedule can't be renamed. Enabling a disabled schedule sets `due_at` to its next time, as for a new one.
-**R420** A schedule has at most one open run: none starts while a session of it isn't closed. At most one schedule's run starts per Dispatcher pass, so schedules due at the same time start a pass apart: the longest overdue first, except that one whose last run ended without a report waits for the others (R325); one that can't start (held, at the agent limit) doesn't hold up the next. The launch backoff (R401) of runs of schedules other than `auditor` is kept per schedule, so one broken schedule holds back only its own runs.
-**R421** A run is a session of its schedule (`schedule`), with the role `scheduled`, or `auditor` for the `auditor` schedule's, created with `msm session create scheduled <schedule>` (`msm session create auditor`), named `<schedule><n>-<random>` (R124, R126), with the loop's current cycle as its `cycle`. Status, metrics, time-outs, logs and expiry work as for any agent's session.
-**R422** A prompt run (`prompt <file>`, the file relative to the loop repo) is an agent session with worktrees and branches, launched as the Dispatcher launches a role (R148-R151) with the common prompt and the file, by `LOOP_AGENT` (`AUDITOR_AGENT` for the Auditor's); it waits for its file (R434), and a file gone between that check and the launch is a failed launch. A `scheduled` run's prompt also tells it to put its report on its session (R428). The Curator merges it as it merges operator sessions (R212).
-**R423** A prompt run starts only while the loop runs; a script run also while it is stopped.
-**R424** The `auditor` schedule is built in: `msm init` creates it, daily at 07:00 UTC (`0 7 * * *`), running `prompt prompts/auditor.md`. It can be changed or disabled like any schedule, but not removed (EPERM) or renamed.
-**R425** `msm schedule due <name>` makes an enabled schedule due now (a disabled one: EPERM); `10km schedule run <name>` does so, then wakes `run-loop` with `SIGUSR1`, which ends its wait between passes, so the next pass comes at once. The run starts when the other rules allow (R420, R423); asking twice before it starts gives one run, and starting it sets `due_at` from `times` (R417).
-**R426** A script run (`script <command>`) runs the command with `sh -c` in its session's scratch directory, as a process group, whatever the launcher, with no agent, worktrees or branches, in the environment of an agent's session (R384) without `PROMPT_FILE` and `FIRST_MESSAGE`. Its output goes to the session's `agent.log`, the one log every session has, and its last 4,096 bytes become the session's report (`(no output; exit status <n>)` when there is none). Exit status 0 sets the session done; any other, or its time-out (R430), expires it. A run that can't be started (its session or process) isn't retried every pass: `due_at` goes to its next time, and the operator is notified once, until a run starts.
-**R427** A script run merges nothing: the Curator doesn't select it, and the Dispatcher closes it once it has ended, stopping what it left running (R345). It records no usage line, doesn't count toward the concurrent agents (R325) and is held by no launch backoff (R401).
-**R428** A session has a `report`, set with `msm session update <name> '{"report": ...}'`: the outcome of a schedule's run. The Auditor puts its audit report there.
-**R429** Runs of schedules other than `auditor` are assigned no issues: the issues they raise (`assigner_role` `scheduled`) are for the Planner or the operator.
-**R430** A schedule's `timeout`, in seconds, is its runs' time-out instead of their role's (`AUDITOR_TIMEOUT`, or `SESSION_TIMEOUT` for `scheduled`).
-**R434** The Dispatcher doesn't start a prompt run whose file isn't in the central loop worktree yet (a session that adds it isn't merged): that isn't a failed launch (R401), and the schedule stays due and runs once the file is there. It logs it each pass and notifies the operator once (passive), not again until the file has been there and is gone again.
-**R431** The status report lists each schedule: when it is next due (or disabled), and its last run's start and status.
+**R414** A schedule runs a prompt or a script at its times. A loop has any number, kept with msm (R55, R415), by agents and the operator alike. A name matches `[a-z][a-z0-9-]*`, doesn't end in a digit, and isn't a role's, `scheduled`, `cycle`, or like a cycle's or operator's session name (EINVAL); `due_at`, `last_session` and `created_at` are set only by msm and the Dispatcher (EPERM). `msm schedule due <name>` makes an enabled schedule due now; `10km schedule run <name>` does so and wakes `run-loop`, so a pass comes at once. The `auditor` schedule is built in: `msm init` creates it, daily at 07:00 UTC, running `prompt prompts/auditor.md`; it can be changed or disabled, not removed. The status report lists each schedule, when it is next due and its last run.
+**R416** `times` are 5-field cron expressions (with Vixie cron's day rules), `@hourly`, `@daily`, `@weekly`, `@monthly` or `@cycles N`, any of which fires, read in `timezone` (IANA; null is UTC); msm refuses times that are invalid or never fire. A schedule is due when it is enabled and `due_at` has passed. msm sets `due_at` to the next time on create, when `times` or `timezone` change, and when it is enabled; when the Dispatcher starts a run it sets `last_session`, and `due_at` to the next time after the start, so a missed time runs once, without backfill. With `@cycles N` it is due once the current cycle is N past its last run's (before its first run, the cycle it was created in).
+**R417** A run is a session of its schedule (`schedule`, in the loop's current cycle), with role `auditor` for the `auditor` schedule's and `scheduled` for the others', and a `report`, its outcome (`msm session update`). A schedule has at most one open run, and at most one schedule's run starts per Dispatcher pass, the longest overdue first (R325); one that can't start doesn't hold up the next, and the launch backoff (R401) of `scheduled` runs is kept per schedule. A `timeout` replaces the role's time-out. `scheduled` runs are assigned no issues: they raise them for the Planner or the operator.
+**R418** A prompt run (`prompt <file>`, relative to the loop repo) is an agent session launched as the Dispatcher launches a role, with the common prompt and the file; the Curator merges it as it merges operator sessions. It starts only while the loop runs and once its file is in the central loop worktree: until then it stays due, and that isn't a failed launch.
+**R419** A script run (`script <command>`) runs the command with `sh -c` in its session's scratch directory, with an agent session's environment but no agent, worktrees or branches, also while the loop is stopped. Its output goes to the session's `agent.log`, whose end is its report; exit status 0 sets it done, any other, or its time-out, expired. It merges nothing and doesn't count toward the concurrent agents; the Dispatcher closes it once it has ended. One that can't start waits for its next time, and the operator is notified once.
 
 ## Prompts
 **R283** Every role, the common prompt shared by all roles, and some actions (Kickoff, Session, Status, Escalation) have a prompt. **R284** Most prompts can and should be adapted to the project either during Kickoff, or while the loop is running: by the auditor, curator or planner, or operator sessions.
