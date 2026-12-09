@@ -44,7 +44,7 @@ the loop repo (`central/loop`). Commit straight to each repo's curated branch.
    escalations and fatal errors unless the operator wants more; record that in the prompts.
 5. **Agent commands.** They are the operator's settings (`10km config set
    LOOP_AGENT '<command>'`), not in `loop.env`. `LOOP_AGENT` launches every role;
-   `PLANNER_AGENT`, `WORKER_AGENT`, `CURATOR_AGENT` and `AUDITOR_AGENT` override it (e.g. a model
+   `PLANNER_AGENT`, `WORKER_AGENT`, `CURATOR_AGENT` and `SCHEDULE_AGENT` (every prompt schedule's runs, the Auditor's included) override it (e.g. a model
    per role). `OPERATOR_AGENT` runs kickoff and operator sessions. Check that a
    role's command starts an agent with `10km launch-test <role>` (a short real
    run). Review the other settings (`10km config list`: time-outs,

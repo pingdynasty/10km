@@ -253,7 +253,7 @@ class MsmTest(unittest.TestCase):
     def test_auditor_naming_and_report(self):  # R93 R124 R417
         self.ok("loop", "start")
         a = self.ok("session", "create", "auditor")
-        self.assertTrue(a["name"].startswith("auditor1-"))
+        self.assertTrue(a["name"].startswith("schedule-auditor-1-"))
         self.assertEqual((a["schedule"], a["kind"], a["report"]), ("auditor", None, None))
         self.fails(2, "session", "create", "auditor")
         s = self.ok("session", "update", a["name"], json.dumps({"report": "# Audit\n\nGreen."}))
@@ -261,7 +261,7 @@ class MsmTest(unittest.TestCase):
         self.ok("session", "done", a["name"])
         self.fails(2, "session", "create", "auditor")  # done but open: not yet curated
         self.close(a["name"])
-        self.assertTrue(self.ok("session", "create", "auditor")["name"].startswith("auditor2-"))
+        self.assertTrue(self.ok("session", "create", "auditor")["name"].startswith("schedule-auditor-2-"))
 
     def test_issues(self):
         i = self.ok("issue", "create", json.dumps(

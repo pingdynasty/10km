@@ -57,26 +57,30 @@ instructions, and put no other number in a title.
   as written.
 - Escalate when you need an answer or a decision you can't make yourself, after
   trying a workaround, a smaller step or a backlog item. Assign it to the role that
-  can answer: `planner`, `curator` or `auditor`. Only escalations go to the
+  can answer: `planner`, `curator`, or a prompt schedule's role, such as `auditor`
+  (each prompt schedule's name is a role: `msm schedule list`). Only escalations go to the
   operator, and only from the Planner, Curator and Auditor, for what the loop can't
   settle: a change to the goals or requirements, a decision only the operator can
   make, missing access or resources, or a blocker the loop failed to clear twice.
   A Worker escalates to the Curator, which passes operator questions on (or to the
-  Planner, about planning). A schedule's run other than the Auditor's (role
-  `scheduled`) is assigned no issues: it raises backlog items for the Planner, and
-  escalations to the Planner or the operator. Before you
+  Planner, about planning). A script schedule's run has no role to assign issues
+  to. Before you
   write an escalation to the operator, read `prompts/escalation.md`.
 
 Create an issue with `msm issue create '<json>'`. Fields:
 
 - `type`: `backlog` or `escalation`; `title`: one line; `description`: the details.
-- `assignee_role`: `planner`, `curator`, `auditor` or `operator`.
+- `assignee_role`: `planner`, `curator`, `operator` or a prompt schedule's role
+  (`auditor`, say); msm refuses any other.
 - `severity`: `low`, `high` or `blocking`.
 - `urgent_if`: for backlog items, the condition under which the item becomes urgent.
 - `branch`: the branch holding unmerged work (expired, incomplete or rejected), if any.
 
 msm records your session and role as `assigner_session` and `assigner_role`. Your
-role prompt says how you handle the open issues assigned to your role.
+role is in your prompt's `Role:` line (or `msm session get "$LOOP_SESSION"`, `role`).
+Unless you are a Worker, read the open issues assigned to your role, whatever their
+type (`msm issue list '{"status":"open","assignee_role":"<your role>"}'`), and
+handle them as your role prompt says.
 
 An issue goes open, then answered, then resolved:
 

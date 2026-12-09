@@ -26,7 +26,7 @@ BIN = os.path.join(CODE, "bin")
 DEFAULTS = os.path.join(TESTS, "defaults.env")  # LOOP_DEFAULTS: failing agent commands
 FAKE_AGENT = os.path.join(TESTS, "fake-agent")
 AGENT_VARS = ("LOOP_AGENT", "PLANNER_AGENT", "WORKER_AGENT", "CURATOR_AGENT",
-              "AUDITOR_AGENT", "OPERATOR_AGENT")
+              "SCHEDULE_AGENT", "OPERATOR_AGENT")
 # Real agent harnesses: no default test may run one.
 HARNESSES = ("claude", "codex", "kiro-cli")
 # The git identity of test commits, and of the loop repos tests create.

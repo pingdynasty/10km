@@ -12,7 +12,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/10km-smoke.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 unset SESSION PROMPT_FILE FIRST_MESSAGE ONE_SHOT PYTHONPATH USAGE_LOG "${!LOOP_@}" "${!MSM_@}" "${!TENKM_@}"
 unset WORKER_GATES VALIDATION_GATES GATE_WAIT  # agents' gates come only from loop.env
-unset PLANNER_AGENT WORKER_AGENT CURATOR_AGENT AUDITOR_AGENT OPERATOR_AGENT
+unset PLANNER_AGENT WORKER_AGENT CURATOR_AGENT SCHEDULE_AGENT OPERATOR_AGENT
 mkdir "$tmp/loop" "$tmp/data"
 export LOOP_ROOT="$tmp/loop" MSM_DB="$tmp/data/loop.db"
 export LOOP_DEFAULTS="$here/tests/defaults.env"

@@ -144,9 +144,9 @@ class TestMsmSchedules(LoopCase):
         def create(name):
             return self.run_msm("schedule", "create", json.dumps(
                 {"name": name, "times": ["@daily"], "run": "script true"}))
-        create("a-b")
-        for name in ("planner", "worker", "curator", "operator", "scheduled", "cycle", "cycle12",
-                     "operator-x", "a1", "health-2",
+        for name in ("a-b", "cycle", "a1", "operator-x"):  # session names are schedule-<name>-...
+            create(name)
+        for name in ("planner", "worker", "curator", "operator", "script",
                      "Upper", "1st", "-x", "a_b", "a b", "", 5):
             with self.subTest(name=name):
                 with self.assertRaises(msm.MSMError) as e:
@@ -210,18 +210,40 @@ class TestMsmSchedules(LoopCase):
         self.assertEqual(s["name"], "digest")
         self.run_msm("schedule", "due", "digest", session=planner)
         with self.m() as m:
-            run = m.session_create("scheduled", "digest", self.cfg.root)
-        self.assertRegex(run["name"], rf"^digest1-{testenv.SUFFIX}$")  # R417
-        self.assertEqual((run["role"], run["schedule"], run["kind"]), ("scheduled", "digest", None))
+            run = m.session_create("digest", None, self.cfg.root)
+        self.assertRegex(run["name"], rf"^schedule-digest-1-{testenv.SUFFIX}$")  # R122 R124
+        self.assertEqual((run["role"], run["schedule"], run["kind"]), ("digest", "digest", None))
         with msm.transaction(self.cfg.db, caller=run["name"]) as m:
             issue = m.create("issue", {"type": "backlog", "title": "t", "assignee_role": "planner"})
-        self.assertEqual(issue["assigner_role"], "scheduled")
-        with self.assertRaises(msm.MSMError):  # a scheduled run is assigned nothing
-            with self.m() as m:
-                m.create("issue", {"type": "backlog", "title": "t", "assignee_role": "scheduled"})
+        self.assertEqual(issue["assigner_role"], "digest")  # its role, the schedule's name
         with self.m() as m:
             m.session_status(planner, "expired")
         self.fails(msm.EPERM, "schedule", "update", "digest", '{"enabled": false}', session=planner)
+
+    def test_issues_are_assigned_to_fixed_roles_and_prompt_schedules(self):  # R417
+        self.run_msm("schedule", "create", json.dumps(
+            {"name": "digest", "times": ["@daily"], "run": "prompt p.md"}))
+        self.run_msm("schedule", "create", json.dumps(
+            {"name": "health", "times": ["@hourly"], "run": "script true"}))
+        for role in ("planner", "curator", "operator", "auditor", "digest", None):
+            with self.subTest(role=role), self.m() as m:
+                m.create("issue", {"type": "backlog", "title": "t", "assignee_role": role})
+        for role in ("worker", "health", "script", "nobody", 5):
+            with self.subTest(role=role), self.assertRaises(msm.MSMError) as e:
+                with self.m() as m:
+                    m.create("issue", {"type": "backlog", "title": "t", "assignee_role": role})
+            self.assertEqual(e.exception.code, msm.EINVAL)
+        with self.m() as m:
+            issue = m.create("issue", {"type": "escalation", "title": "x", "assignee_role": "digest"})
+        self.fails(msm.EPERM, "schedule", "remove", "digest")
+        self.fails(msm.EPERM, "schedule", "update", "digest", '{"run": "script true"}')
+        self.run_msm("schedule", "update", "digest", '{"enabled": false}')  # disabling is fine
+        self.fails(msm.EINVAL, "issue", "update", str(issue["id"]), '{"assignee_role": "health"}')
+        with self.m() as m:
+            for i in m.list("issue", '{"assignee_role": "digest"}'):
+                m.update("issue", i["id"], {"status": "resolved", "resolution": "ok"})
+        self.run_msm("schedule", "update", "digest", '{"run": "script true"}')
+        self.run_msm("schedule", "remove", "digest")
 
     def test_session_create_for_a_schedule(self):  # R417 R418
         self.run_msm("schedule", "create", json.dumps(
@@ -229,12 +251,14 @@ class TestMsmSchedules(LoopCase):
         self.run_msm("schedule", "create", json.dumps(
             {"name": "digest", "times": ["@daily"], "run": "prompt p.md"}))
         with self.m() as m:  # stopped: a script runs, a prompt doesn't
-            s = m.session_create("scheduled", "health", self.cfg.root)
-            self.assertEqual((s["kind"], s["schedule"]), ("script", "health"))
-            for args, code in ((("scheduled", "digest"), msm.EPERM), (("auditor",), msm.EPERM),
-                               (("scheduled", "health"), msm.EPERM),   # one open run
-                               (("scheduled", "nope"), msm.ENOENT),
-                               (("scheduled", "auditor"), msm.EINVAL), (("scheduled",), msm.EINVAL)):
+            s = m.session_create("script", "health", self.cfg.root)
+            self.assertEqual((s["kind"], s["schedule"], s["role"]), ("script", "health", "script"))
+            self.assertRegex(s["name"], rf"^schedule-health-1-{testenv.SUFFIX}$")
+            for args, code in ((("digest",), msm.EPERM), (("auditor",), msm.EPERM),
+                               (("script", "health"), msm.EPERM),   # one open run
+                               (("script", "nope"), msm.ENOENT),
+                               (("script", "auditor"), msm.EINVAL), (("script",), msm.EINVAL),
+                               (("health",), msm.EINVAL), (("nope",), msm.EINVAL)):
                 with self.subTest(args=args):
                     with self.assertRaises(msm.MSMError) as e:
                         m.session_create(*args)
@@ -329,7 +353,7 @@ class TestDispatchOrder(PassCase):
         self.start_loop()
         self.assertEqual(self.order(p), ["digest", "curator", "planner"])
         with self.m() as m:
-            m.session_create("scheduled", "digest", self.cfg.root)
+            m.session_create("digest", None, self.cfg.root)
         self.assertEqual(self.order(p), ["curator", "planner"])  # its run is open
         self.due_at("digest", self.NOW + timedelta(seconds=1))
         with self.m() as m:
@@ -372,12 +396,13 @@ class TestDispatchOrder(PassCase):
         self.schedule("digest", ["0 7 * * *"], run="prompt prompts/digest.md")
         p = dispatch.Pass(self.reload(LOOP_AGENT="sleep 30"), now=self.NOW)
         self.assertTrue(p.run_schedule(self.get("digest")))
-        [run] = self.sessions("scheduled")
+        [run] = self.sessions("digest")  # R417: its role is the schedule's name
         self.assertEqual(run["schedule"], "digest")
         self.assertTrue(run["handle"].startswith("process:"))
         self.assertTrue(os.path.isdir(os.path.join(run["working_directory"], "loop")))  # worktrees
         with open(os.path.join(run["working_directory"], "prompt.txt")) as f:
             prompt = f.read()
+        self.assertIn("Role: digest\n", prompt)  # how it knows its issues (prompts/common.md)
         self.assertIn("Write the digest.", prompt)
         self.assertIn("put your report on your session", prompt)  # R417
         self.assertEqual(run["cycle"], 0)  # R417: the loop's current cycle
@@ -397,8 +422,8 @@ class TestDispatchOrder(PassCase):
         p = dispatch.Pass(self.cfg, now=self.NOW)
         self.assertEqual(self.order(p), ["curator", "planner"])
         self.assertEqual(p.notices, [])
-        self.assertEqual(dispatch.launch_failures(self.cfg, "scheduled:digest"), [])  # no failed launch
-        self.assertEqual(self.sessions("scheduled"), [])
+        self.assertEqual(dispatch.launch_failures(self.cfg, "digest"), [])  # no failed launch
+        self.assertEqual(self.sessions("digest"), [])
         self.schedule("digest-b", ["@daily"], run="prompt prompts/digest.md")  # writes the file
         p = dispatch.Pass(self.cfg, now=self.NOW)
         self.assertEqual(self.order(p), ["digest", "curator", "planner"])  # still due: runs now
@@ -412,31 +437,38 @@ class TestDispatchOrder(PassCase):
             for i in range(3):  # three quick deaths of broken's runs
                 at = self.NOW - timedelta(seconds=150 - 40 * i)  # the newest a minute ago
                 m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed, "
-                             "schedule) VALUES (?, 'scheduled', 'expired', ?, ?, 1, 'broken')",
+                             "schedule) VALUES (?, 'broken', 'expired', ?, ?, 1, 'broken')",
                              (f"broken{i + 1}-x", cron.iso(at), cron.iso(at + timedelta(seconds=10))))
         p = dispatch.Pass(self.cfg, now=self.NOW)
-        self.assertTrue(p.held(dispatch.backoff_key("scheduled", self.get("broken"))))
-        self.assertFalse(p.held(dispatch.backoff_key("scheduled", self.get("fine"))))
-        self.assertEqual([n[0] for n in p.notices], ["schedule broken launches held: 3 quick deaths"])
-        self.assertEqual(dispatch.backoff_key("auditor", self.get("auditor")), "auditor")
+        self.assertTrue(p.held("broken"))  # per role: a prompt schedule's name
+        self.assertFalse(p.held("fine"))
+        self.assertEqual([n[0] for n in p.notices], ["broken launches held: 3 quick deaths"])
 
-    def test_a_schedules_notices_are_its_own(self):  # R401 R419
-        """Forgetting `ab`'s notices keeps `ab-c`'s: keys end in `:`, which names can't hold."""
+    def test_a_roles_notices_are_its_own(self):  # R401
+        """Forgetting `ab`'s launch notices keeps `ab-c`'s: keys end in `:`, which names
+        can't hold."""
         for name in ("ab", "ab-c"):
-            self.schedule(name, ["@hourly"], run="script true")
-        sent = {"launch-held-scheduled:ab-c:ab-c1-x": "t", dispatch.start_failed_key("ab-c"): "t"}
+            self.schedule(name, ["@hourly"], run="prompt p.md")
+        sent = {"launch-held-ab-c:schedule-ab-c-1-x": "t"}
         notify._save(self.cfg, dict(sent))
         p = dispatch.Pass(self.cfg, now=self.NOW)
-        self.assertFalse(p.held(dispatch.backoff_key("scheduled", self.get("ab"))))  # forgets ab's
-        with mock.patch.object(dispatch.process, "spawn", return_value="process:999999999:x"):
-            self.assertTrue(p.run_schedule(self.get("ab")))   # a start forgets ab's start failure
+        self.assertFalse(p.held("ab"))  # no streak: forgets ab's
         self.assertEqual(notify._load(self.cfg), sent)
+
+    def test_schedule_settings(self):  # R417 R418
+        cfg = self.reload(SCHEDULE_AGENT="agent-s", SCHEDULE_TIMEOUT="77", LOOP_AGENT="agent-l",
+                          CURATOR_TIMEOUT="99")
+        for role in ("auditor", "digest", "script"):
+            self.assertEqual(cfg.timeout(role), 77)
+        self.assertEqual((cfg.timeout("curator"), cfg.agent_command("auditor"),
+                          cfg.agent_command("digest"), cfg.agent_command("worker")),
+                         (99, "agent-s", "agent-s", "agent-l"))
 
     def test_the_schedules_time_out(self):  # R417
         self.start_loop()
         self.schedule("digest", ["@daily"], run="prompt p.md", timeout=60)
         with self.m() as m:
-            run = m.session_create("scheduled", "digest", self.cfg.root)
+            run = m.session_create("digest", None, self.cfg.root)
             auditor = m.session_create("auditor", None, self.cfg.root)
         started = cron.parse_iso(run["started_at"])
         p = dispatch.Pass(self.reload(SESSION_TIMEOUT="3600"), now=started + timedelta(seconds=90))
@@ -451,7 +483,7 @@ class TestScriptRuns(PassCase):
         self.schedule("job", ["@hourly"], run=f"script {command}", **fields)
         p = dispatch.Pass(self.cfg, now=self.NOW)
         self.assertTrue(p.run_schedule(self.get("job")))
-        [run] = [s for s in self.sessions("scheduled")]
+        [run] = self.sessions("script")  # R417: script runs' fixed role
         self.assertTrue(testenv.wait_for(lambda: self.session(run["name"])["status"] != "active"),
                         self.session(run["name"]))
         return run
@@ -508,7 +540,7 @@ class TestScriptRuns(PassCase):
         nothing is signalled."""
         self.schedule("job", ["@hourly"], run="script x")
         with self.m() as m:
-            run = m.session_create("scheduled", "job", self.cfg.root)
+            run = m.session_create("script", "job", self.cfg.root)
         log = os.path.join(self.tmp.name, "agent.log")
         with open(log, "w") as f:
             f.write("started\n")
@@ -540,9 +572,8 @@ class TestScriptRuns(PassCase):
         with mock.patch.object(dispatch.process, "spawn", side_effect=OSError("no sh")):
             self.assertFalse(p.run_schedule(self.get("job")))
         self.assertEqual(self.get("job")["due_at"], "2026-11-14T13:00:00Z")
-        self.assertEqual([(n[0], n[3]) for n in p.notices],
-                         [("Schedule job couldn't start its script", "schedule-start-failed-job:")])
-        [s] = [s for s in self.sessions("scheduled", closed=True)]
+        self.assertEqual(p.notices, [])  # logged; `10km doctor` checks a script's program
+        [s] = self.sessions("script", closed=True)
         self.assertEqual(s["status"], "expired")
 
     def test_runs_while_the_loop_is_stopped_and_holds_no_agents_place(self):  # R418 R419
@@ -645,7 +676,7 @@ class TestReports(PassCase):
         self.start_loop()
         self.schedule("health", ["@hourly"], run="script true")
         with self.m() as m:
-            run = m.session_create("scheduled", "health", self.cfg.root)
+            run = m.session_create("script", "health", self.cfg.root)
             m.session_update(run["name"], {"report": "fine"})
             m.session_status(run["name"], "done")
             m.schedule_started("health", run["name"], self.NOW)

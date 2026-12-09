@@ -163,11 +163,10 @@ class Pass:
         reset = launches_reset(self.cfg)
         failures = launch_failures(self.cfg, role)
         failed = {f["session"] for f in failures if f["session"]}
-        where, arg = sessions_of(role)
         with msm.transaction(self.cfg.db) as m:
             rows = m.db.execute(
-                f"SELECT name, status, started_at, ended_at FROM sessions WHERE {where} "
-                "AND kind IS NOT 'script' ORDER BY started_at DESC, rowid DESC", (arg,)).fetchall()
+                "SELECT name, status, started_at, ended_at FROM sessions WHERE role = ? "
+                "AND kind IS NOT 'script' ORDER BY started_at DESC, rowid DESC", (role,)).fetchall()
         events = [(f["at"], None, f) for f in reversed(failures)] + \
                  [(parse_time(s["started_at"]), s, None) for s in rows if s["name"] not in failed]
         events.sort(key=lambda e: e[0], reverse=True)  # stable: ties keep this order
@@ -198,11 +197,10 @@ class Pass:
         there is none, or when one of them has outlived LAUNCH_FAIL_WINDOW, which
         ends the trial (the role launches as usual)."""
         window = self.cfg.int("LAUNCH_FAIL_WINDOW", 900)
-        where, arg = sessions_of(role)
         with msm.transaction(self.cfg.db) as m:
-            rows = m.db.execute(f"SELECT name, started_at FROM sessions WHERE {where} "
+            rows = m.db.execute("SELECT name, started_at FROM sessions WHERE role = ? "
                                 "AND status = 'active' AND kind IS NOT 'script'",
-                                (arg,)).fetchall()
+                                (role,)).fetchall()
         young = None
         for s in rows:
             started = parse_time(s["started_at"])
@@ -223,9 +221,10 @@ class Pass:
         if limit <= 0:
             return False
         streak = self.streaks[role] = self.quick_deaths(role)
-        # A schedule's ends in `:`, which names can't hold, so `ab` doesn't forget `ab-c`.
-        prefix = f"launch-held-{role}:" if role.startswith("scheduled:") else f"launch-held-{role}-"
-        label = f"schedule {role[len('scheduled:'):]}" if role.startswith("scheduled:") else role
+        # Ends in `:`, which roles (schedules' names) can't hold, so `ab`'s notices
+        # are never `ab-c`'s.
+        prefix = f"launch-held-{role}:"
+        label = role
         if len(streak) < limit:
             notify.forget(self.cfg, prefix)
             return False
@@ -264,14 +263,13 @@ class Pass:
     def launch(self, role, schedule=None):
         """R148-R151, R325, R401; a schedule's prompt run (R418). Returns True if
         launched."""
-        who = backoff_key(role, schedule)  # R401: a scheduled run's is its schedule's
+        who = role  # R401: per role, a prompt schedule's included
         if self.at_agent_limit() or self.held(who):
             return False
         session = None
         for _ in range(3):
             try:
-                session = sessions.create(self.cfg, role, schedule_arg(role, schedule),
-                                          setup=self.setup)
+                session = sessions.create(self.cfg, role, setup=self.setup)
                 break
             except sessions.SessionError as e:
                 if e.code == sessions.EAGAIN:
@@ -293,8 +291,7 @@ class Pass:
             self.failed(who, f"prompt not written: {e}", name)
             sessions.close(self.cfg, name)
             return False
-        what = f"{role} session {name}" + (
-            f" (schedule {schedule['name']})" if role == "scheduled" else "")
+        what = f"{role} session {name}"
         first_message = (f"You are the 10km {what}. Your worktrees are in "
                          f"{directory}. Read your instructions in {prompt_file} and follow them.")
         env = self.agent_env(name, prompt_file, first_message, directory)
@@ -326,7 +323,7 @@ class Pass:
         tenkm.schedrun, as a process group whatever LAUNCHER is; not held by
         MAX_CONCURRENT_AGENTS or the launch backoff (R419). True if launched."""
         try:
-            session = sessions.create(self.cfg, role, schedule_arg(role, schedule))
+            session = sessions.create(self.cfg, msm.SCRIPT, schedule["name"])
         except sessions.SessionError as e:
             if e.code != msm.EPERM:
                 self.script_failed(schedule, f"{e.code} {e.message}")
@@ -350,22 +347,19 @@ class Pass:
         with msm.transaction(self.cfg.db) as m:
             m.session_update(name, {"handle": handle})
             self.started(m, schedule, name)
-        notify.forget(self.cfg, start_failed_key(schedule["name"]))
         log(f"launched {name} ({handle})")
         return True
 
     def script_failed(self, schedule, error):
         """R419: a script run that couldn't start waits for its next time rather than
-        being retried every pass (with only `@cycles N`, which has none, it is retried);
-        the operator is told once, until one starts."""
+        being retried every pass (with only `@cycles N`, which has none, it is retried).
+        It is logged; `10km doctor` checks a script's program."""
         name = schedule["name"]
         log(f"launch {name} failed: {error}")
         with msm.transaction(self.cfg.db) as m:
             row = m.get_row("schedule", name)
             m.schedule_set_due(name, cron.next_time(json.loads(row["times"]), row["timezone"],
                                                     self.now))
-        self.notice(f"Schedule {name} couldn't start its script", f"{error}. It runs again "
-                    "at its next time.", key=start_failed_key(name))
 
     def close_scripts(self):
         """R419: close the script runs that have ended. Closing stops what they left
@@ -395,7 +389,8 @@ class Pass:
     def prompt(self, role, session, schedule=None):
         """The common prompt and the role's; for a schedule's run, its prompt file
         (R418), relative to the central loop worktree, which must exist (OSError)."""
-        parts = [f"Session: {session['name']}\nWorktrees: {session['working_directory']}\n"
+        parts = [f"Session: {session['name']}\nRole: {role}\n"
+                 f"Worktrees: {session['working_directory']}\n"
                  f"Repos: {', '.join(self.cfg.repos())}\n"]
         loop = os.path.join(self.cfg.central, "loop")
         paths = [os.path.join(loop, "prompts", "common.md")]
@@ -403,7 +398,7 @@ class Pass:
         if schedule is not None:
             own = os.path.join(loop, schedule["run"][len("prompt "):].strip())
             paths.append(own)
-            if role == "scheduled":  # R417: what decides its turn next time (R325)
+            if schedule["name"] != msm.AUDITOR:  # R417: what decides its turn next time (R325)
                 parts.append(f"You are a run of the schedule {schedule['name']}. When you have "
                              "finished, put your report on your session: `msm session update "
                              "\"$LOOP_SESSION\" '{\"report\": \"...\"}'`.\n")
@@ -504,10 +499,9 @@ class Pass:
         return row is not None and row["status"] != "active" and not row["report"]
 
     def run_schedule(self, schedule):
-        role = "auditor" if schedule["name"] == msm.AUDITOR else "scheduled"
         if schedule["run"].startswith("script "):
-            return self.launch_script(role, schedule)
-        return self.launch(role, schedule)
+            return self.launch_script(msm.SCRIPT, schedule)
+        return self.launch(schedule["name"], schedule)  # R417: its name is its role
 
     # --- the pass ----------------------------------------------------------
     def check_database(self):
@@ -545,32 +539,6 @@ class Pass:
     def flush(self):
         for title, body, priority, key in self.notices:
             notify.send(self.cfg, title, body, priority, key)
-
-
-def start_failed_key(name):
-    """The notice key of a schedule's failed script start, ending in `:`, which names
-    can't hold, so forgetting it (a prefix) forgets only this one."""
-    return f"schedule-start-failed-{name}:"
-
-
-def backoff_key(role, schedule):
-    """R401: what a launch backoff streak is kept for: the role, or, for a run of a
-    schedule other than the Auditor's, `scheduled:<schedule>`, so one broken schedule
-    holds back only its own runs."""
-    return f"scheduled:{schedule['name']}" if role == "scheduled" and schedule else role
-
-
-def sessions_of(key):
-    """The SQL condition and argument selecting a backoff key's sessions."""
-    if key.startswith("scheduled:"):
-        return "role = 'scheduled' AND schedule = ?", key[len("scheduled:"):]
-    return "role = ?", key
-
-
-def schedule_arg(role, schedule):
-    """sessions.create's second argument for a schedule's run: its name for a
-    scheduled session (R417); none for the Auditor and other roles."""
-    return schedule["name"] if role == "scheduled" and schedule is not None else None
 
 
 LAUNCH_RESET = "launch-reset.json"

@@ -24,7 +24,7 @@ class TestAuditorLaunch(LoopCase):
         self.start_loop()
         self.close_cycle()
         out = os.path.join(self.tmp.name, "env.txt")
-        dispatch.run_pass(self.due(AUDITOR_AGENT=f'env > {out}.tmp; mv {out}.tmp {out}; sleep 30'))
+        dispatch.run_pass(self.due(SCHEDULE_AGENT=f'env > {out}.tmp; mv {out}.tmp {out}; sleep 30'))
         [auditor] = self.sessions("auditor")
         self.assertTrue(auditor["handle"].startswith("process:"))
         self.assertTrue(testenv.wait_for(lambda: os.path.exists(out)))

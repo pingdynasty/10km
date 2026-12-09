@@ -26,7 +26,11 @@ from . import config, cron
 
 EINVAL, EPERM, ENOENT = 1, 2, 3
 
-ROLES = ("planner", "worker", "curator", "auditor", "scheduled", "operator")
+# The fixed roles; each prompt schedule is a role too, named after it (R417), and a
+# script schedule's runs have the role `script`.
+ROLES = ("planner", "worker", "curator", "operator")
+SCRIPT = "script"
+ASSIGNEES = ("planner", "curator", "operator")  # and prompt schedules' roles (R417)
 SCHEMA_VERSION = 5
 
 SCHEMA = """
@@ -40,8 +44,7 @@ CREATE TABLE loop (
   updated_at TEXT NOT NULL);
 CREATE TABLE sessions (
   name TEXT PRIMARY KEY,
-  role TEXT NOT NULL
-    CHECK (role IN ('planner','worker','curator','auditor','scheduled','operator')),
+  role TEXT NOT NULL,
   cycle INTEGER,
   status TEXT NOT NULL CHECK (status IN ('active','done','expired','cancelled')),
   handle TEXT,
@@ -84,9 +87,8 @@ CREATE TABLE issues (
   title TEXT NOT NULL,
   description TEXT,
   assigner_session TEXT,
-  assigner_role TEXT NOT NULL
-    CHECK (assigner_role IN ('planner','curator','auditor','scheduled','operator','worker')),
-  assignee_role TEXT CHECK (assignee_role IN ('planner','curator','auditor','operator')),
+  assigner_role TEXT NOT NULL,
+  assignee_role TEXT,
   severity TEXT NOT NULL DEFAULT 'low' CHECK (severity IN ('low','high','blocking')),
   urgent_if TEXT,
   status TEXT NOT NULL CHECK (status IN ('open','answered','resolved')),
@@ -97,8 +99,7 @@ CREATE TABLE issues (
   resolution TEXT);
 CREATE TABLE schedules (
   name TEXT PRIMARY KEY CHECK (name GLOB '[a-z]*' AND name NOT GLOB '*[^a-z0-9-]*'
-         AND name NOT GLOB '*[0-9]'
-         AND name NOT IN ('planner','worker','curator','operator','scheduled','cycle')),
+         AND name NOT IN ('planner','worker','curator','operator','script')),
   times TEXT NOT NULL,
   timezone TEXT,
   run TEXT NOT NULL CHECK (run GLOB 'prompt ?*' OR run GLOB 'script ?*'),
@@ -130,7 +131,7 @@ RESOURCES = {
 # A schedule's fields only msm and the Dispatcher set (R414).
 SCHEDULE_STATE = ("name", "due_at", "last_session", "created_at")
 SCHEDULE_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
-RESERVED = ("planner", "worker", "curator", "operator", "scheduled", "cycle")  # R414
+RESERVED = ROLES + (SCRIPT,)  # R414: a schedule's name is its runs' role
 AUDITOR = "auditor"  # the built-in schedule (R414)
 # msm init's auditor schedule: daily at 07:00 UTC.
 AUDITOR_DEFAULT = {"times": ["0 7 * * *"], "timezone": None, "run": "prompt prompts/auditor.md"}
@@ -349,19 +350,24 @@ class MSM:
     def pending_contributions(self):
         """Inactive operator sessions and prompt runs of schedules (R91); closed ones
         aren't (R120), and script runs have no work to merge (R419)."""
-        return self.one("SELECT 1 FROM sessions WHERE role IN ('operator', 'auditor', 'scheduled') "
+        return self.one("SELECT 1 FROM sessions WHERE (role = 'operator' OR schedule IS NOT NULL) "
                         "AND status != 'active' AND closed = 0 AND kind IS NOT 'script'")
 
     def session_create(self, role, username=None, root=None, kind=None):
         """R44; kind (R360): how an operator session's agent is launched, set here and
-        never changed: one_shot, interactive, or None. A scheduled session's second
-        argument is its schedule's name (R417); an Auditor's schedule is `auditor`."""
+        never changed: one_shot, interactive, or None. A prompt schedule's run has the
+        schedule's name as its role; a script schedule's has the role `script`, its
+        schedule's name as the second argument (R417)."""
         self.check_caller()
-        if role not in ROLES:
-            raise MSMError(EINVAL, f"unknown role {role}")
-        if (username is not None) != (role in ("operator", "scheduled")):
+        prompt_schedule = None
+        if role not in ROLES and role != SCRIPT:
+            prompt_schedule = self.one("SELECT * FROM schedules WHERE name = ?", role)
+            if prompt_schedule is None or not prompt_schedule["run"].startswith("prompt "):
+                raise MSMError(EINVAL, f"unknown role {role}: not a fixed role or a prompt "
+                                       "schedule's")
+        if (username is not None) != (role in ("operator", SCRIPT)):
             raise MSMError(EINVAL, "a username is required for, and only for, operator sessions, "
-                                   "and a schedule's name for, and only for, scheduled sessions")
+                                   "and a schedule's name for, and only for, script runs")
         if kind is not None and (role != "operator" or kind not in KINDS):
             raise MSMError(EINVAL, f"--kind is one of {', '.join(KINDS)}, for operator sessions only")
         loop = self.loop()
@@ -379,7 +385,7 @@ class MSM:
                 raise MSMError(EPERM, "curator needs not stopped and no active curator")
             if phase != "curate" and not self.pending_contributions():
                 raise MSMError(EPERM, "curator needs phase = curate, or inactive operator "
-                                      "or auditor work")
+                                      "or schedule work")
             cycle = current
             base = f"cycle{cycle}-curator"
         elif role == "worker":
@@ -393,19 +399,19 @@ class MSM:
             n = self.one("SELECT COUNT(*) FROM sessions WHERE role = 'worker' AND cycle = ?",
                          cycle)[0]  # closed ones included (R123)
             base = f"cycle{cycle}-worker{n + 1}"
-        elif role in ("auditor", "scheduled"):
-            schedule = AUDITOR if role == "auditor" else username
-            if role == "scheduled" and schedule == AUDITOR:
-                raise MSMError(EINVAL, "the auditor schedule's sessions are auditor sessions")
+        elif prompt_schedule is not None or role == SCRIPT:
+            schedule = role if prompt_schedule is not None else username
             row = self.get_row("schedule", schedule)
             kind = "script" if row["run"].startswith("script ") else None
+            if role == SCRIPT and kind is None:
+                raise MSMError(EINVAL, f"{schedule} runs a prompt: its runs' role is {schedule}")
             if stopped and kind is None:  # R93, R418: a prompt runs only while the loop runs
                 raise MSMError(EPERM, f"{role} ({schedule}) needs not stopped, no open "
                                       f"{schedule} session")
             if self.one("SELECT 1 FROM sessions WHERE schedule = ? AND closed = 0", schedule):
                 raise MSMError(EPERM, f"{role} ({schedule}) needs no open {schedule} session")
             n = self.one("SELECT COUNT(*) FROM sessions WHERE schedule = ?", schedule)[0]
-            base = f"{schedule}{n + 1}"  # R124: closed ones included
+            base = f"schedule-{schedule}-{n + 1}"  # R122, R124: closed ones included
             cycle = current  # R417: the loop's cycle when it ran
         else:
             if not USERNAME.match(username):
@@ -654,6 +660,7 @@ class MSM:
         kind = data["type"]
         if not isinstance(kind, str) or not kind.strip():  # R84, R174: any label but empty
             raise MSMError(EINVAL, "an issue's type must be a non-empty string")
+        self.check_assignee(data.get("assignee_role"))
         s = self.caller_session()
         issue_id = self.loop()["last_issue"] + 1  # R84, R409: never reused
         row = dict(data, id=issue_id, assigner_session=self.caller,
@@ -675,12 +682,29 @@ class MSM:
         row = self.get_row(res, key)
         if res == "cycle":
             self.check_open(key)
+        if res == "issue" and "assignee_role" in data:
+            self.check_assignee(data["assignee_role"])
         if res == "issue" and data.get("status") in ISSUE_STATUSES:
             if self.check_issue_status(row["status"], data["status"]):
                 data[f"{data['status']}_at"] = now()
         self.update_row(res, key, data)
         self.log(f"{res} update", id=key, fields=sorted(data))
         return to_dict(self.get_row(res, key))
+
+    def check_assignee(self, role):
+        """R417: an issue is assigned to the Planner, the Curator, the operator or a
+        prompt schedule's role (the Auditor's, say), or to no one; EINVAL otherwise."""
+        if role is None or role in ASSIGNEES:
+            return
+        row = self.one("SELECT run FROM schedules WHERE name = ?", role) \
+            if isinstance(role, str) else None
+        if row is None or not row["run"].startswith("prompt "):
+            raise MSMError(EINVAL, f"assignee_role {role!r}: assign an issue to "
+                                   f"{', '.join(ASSIGNEES)} or a prompt schedule's role")
+
+    def open_issues_for(self, name):
+        return self.one("SELECT COUNT(*) FROM issues WHERE assignee_role = ? AND status = 'open'",
+                        name)[0]
 
     @staticmethod
     def check_issue_status(old, new):
@@ -734,15 +758,13 @@ class MSM:
 
     @staticmethod
     def check_schedule_name(name):
-        """R414: lower case, [a-z][a-z0-9-]*, not ending in a digit (its sessions are
-        `<name><n>-...`), not a role or `cycle`, and not like a cycle's or an operator's
-        session names (`cycle<n>`, `operator-`)."""
-        if not isinstance(name, str) or not SCHEDULE_NAME.match(name) or name[-1].isdigit():
-            raise MSMError(EINVAL, "a schedule's name matches [a-z][a-z0-9-]* and doesn't end "
-                                   "in a digit")
-        if name in RESERVED or re.match(r"cycle[0-9]", name) or name.startswith("operator-"):
-            raise MSMError(EINVAL, f"{name} is reserved: roles, `cycle`, `cycle<n>...` and "
-                                   "`operator-...` can't name a schedule")
+        """R414: lower case, [a-z][a-z0-9-]*, not a fixed role or `script`: a prompt
+        schedule's name is its runs' role, and their sessions are `schedule-<name>-<n>-...`."""
+        if not isinstance(name, str) or not SCHEDULE_NAME.match(name):
+            raise MSMError(EINVAL, "a schedule's name matches [a-z][a-z0-9-]*")
+        if name in RESERVED:
+            raise MSMError(EINVAL, f"{name} is reserved: {', '.join(RESERVED)} can't name a "
+                                   "schedule")
 
     def insert_schedule(self, data, t):
         row = self.schedule_fields(data)
@@ -781,6 +803,10 @@ class MSM:
         self.check_fields(data, RESOURCES["schedule"]["update"])
         row = self.get_row("schedule", name)
         fields = self.schedule_fields(data)
+        if fields.get("run", "").startswith("script ") and row["run"].startswith("prompt ") \
+                and self.open_issues_for(name):  # R417: its role would go
+            raise MSMError(EPERM, f"open issues are assigned to {name}: answer or reassign "
+                                  "them before making it a script")
         t = now()
         # ; re-enabled, it waits for its next time, as a new one does
         if "times" in fields or "timezone" in fields or (fields.get("enabled") and not row["enabled"]):
@@ -807,6 +833,9 @@ class MSM:
         self.get_row("schedule", name)
         if name == AUDITOR:  # R414
             raise MSMError(EPERM, "the auditor schedule can't be removed; disable it instead")
+        if self.open_issues_for(name):  # R417
+            raise MSMError(EPERM, f"open issues are assigned to {name}: answer or reassign "
+                                  "them first, or disable the schedule")
         self.db.execute("DELETE FROM schedules WHERE name = ?", (name,))
         self.log("schedule remove", name=name)
         return {"removed": name}
@@ -969,7 +998,8 @@ USAGE = """usage: msm <command>
   loop start|resume|get
   loop stop <reason>
   loop update <json>
-  session create <role> [username|schedule] [--kind one_shot|interactive]
+  session create <role> [username] [--kind one_shot|interactive]
+  session create script <schedule>
   session update <name> <json>
   session get <name>
   session list [filter]
@@ -1001,7 +1031,8 @@ other changes are EPERM. msm sets assigner_session
 and assigner_role from the caller's session (R317).
 A schedule: {"name", "times": [...], "run": "prompt <file>" | "script <command>",
 "timezone", "timeout", "enabled"}; times are 5-field cron expressions, @hourly,
-@daily, @weekly, @monthly or "@cycles N". `schedule due` makes it due now.
+@daily, @weekly, @monthly or "@cycles N". `schedule due` makes it due now. A prompt schedule's name is a role: its runs'
+(session create <name>), and issues can be assigned to it.
 A session's report: session update <name> '{"report": "..."}'."""
 
 

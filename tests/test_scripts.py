@@ -217,7 +217,7 @@ class TestSessionScript(ScriptCase):
         self.assertRegex(w2, rf"^cycle1-worker2-{SUFFIX}$")
         self.assertEqual(self.loop.msm("task", "get", "--session", w1)["shortname"], "a")
         self.assertEqual(self.loop.msm("task", "get", "--session", w2)["shortname"], "b")
-        self.assertRegex(self.loop.session("auditor")["name"], rf"^auditor1-{SUFFIX}$")
+        self.assertRegex(self.loop.session("auditor")["name"], rf"^schedule-auditor-1-{SUFFIX}$")
 
     @testenv.slow
     def test_precondition_failures_exit_with_msm_code_and_leave_nothing(self):

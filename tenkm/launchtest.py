@@ -10,9 +10,9 @@ import time
 from . import dispatch, gate, launchers
 from .config import Config
 
-ROLES = ("planner", "worker", "curator", "auditor")
+ROLES = ("planner", "worker", "curator", "schedule")  # schedule: SCHEDULE_AGENT
 PROMPT = "This is a 10km launch test. Reply with the single word OK and do nothing else."
-USAGE = "usage: 10km launch-test [planner|worker|curator|auditor] [--timeout SECONDS]"
+USAGE = "usage: 10km launch-test [planner|worker|curator|schedule] [--timeout SECONDS]"
 
 
 def run(cfg, role="worker", timeout=600, poll=0.5):

@@ -1170,8 +1170,7 @@ IN = {
     'schedules.list': _in(),
     'schedules.get': _in({'name': ID_S}, ('name',)),
     'sessions.get': _in({'name': ID_S}, ('name',)),
-    'sessions.search': _in({'role': {'type': 'string', 'enum': ['planner', 'worker', 'curator', 'auditor',
-                                                                 'scheduled', 'operator', 'all']},
+    'sessions.search': _in({'role': S,                    # any role (a schedule's too), or all
                             'schedule': S,
                             'cycle': {'type': 'integer'},
                             'status': {'type': 'string', 'enum': ['active', 'done', 'expired', 'cancelled',

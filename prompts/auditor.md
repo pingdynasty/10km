@@ -7,8 +7,7 @@ the `auditor` schedule (`msm schedule get auditor`).
 1. Read your session (`msm session get <session>`), the last audit: the
    `report` of the newest earlier Auditor session that has one
    (`msm session list '{"schedule":"auditor"}'`), LEARNINGS.md, the open issues assigned to
-   Auditors, whatever their type
-   (`msm issue list '{"status":"open","assignee_role":"auditor"}'`), all open
+   your role (`prompts/common.md`), all open
    escalations (`msm issue list '{"type":"escalation","status":"open"}'`) and answered issues
    raised by Auditors (`msm issue list '{"status":"answered","assigner_role":"auditor"}'`).
 2. Set the audit period. `from` is when the last audit's session started
@@ -44,7 +43,7 @@ the `auditor` schedule (`msm schedule get auditor`).
    - Time-out headroom: each role's longest and typical session (`msm session
      list`: `started_at`, `ended_at`), and the gate time in its sessions
      (gates.jsonl `secs` per session), against its time-out in seconds:
-     `$PLANNER_TIMEOUT`, `$WORKER_TIMEOUT`, `$CURATOR_TIMEOUT`, `$AUDITOR_TIMEOUT`
+     `$PLANNER_TIMEOUT`, `$WORKER_TIMEOUT`, `$CURATOR_TIMEOUT`, `$SCHEDULE_TIMEOUT`
      (each role's effective time-out; `$SESSION_TIMEOUT` is the default). Above
      about 80%, say so in the report
      and raise a `high` escalation to the operator with the figures, unless an

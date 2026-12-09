@@ -1,8 +1,9 @@
 """tenkm.migrate: `10km init`'s migration of a version 4 loop.db to version 5.
 
 Version 5 has schedules (R414): the table `schedules`, with the built-in `auditor`
-schedule; sessions gain `schedule` and `report`, role `scheduled` and kind
-`script`; issues' `assigner_role` takes `scheduled`; the loop's `last_audit` and the
+schedule; sessions gain `schedule` and `report` and kind `script`, and lose the
+check on `role` (a prompt schedule's name is a role); issues lose the checks on
+their roles; the loop's `last_audit` and the
 table `audits` go. Every other command refuses a version 4 database (R359); only
 `10km init` runs this, once the release is merged: until then the Dispatcher
 launches nothing on a version 4 database. In one IMMEDIATE transaction, refused
@@ -28,7 +29,8 @@ whether or not the loop is stopped, it:
 - drops `audits`.
 
 After the commit it removes `AUDIT_TIME`, `AUDIT_TIMEZONE` and `AUDIT_CYCLES_LIMIT`
-from config.json, under its lock; if that fails, the result says so, and
+from config.json and renames `AUDITOR_AGENT` and `AUDITOR_TIMEOUT` to
+`SCHEDULE_AGENT` and `SCHEDULE_TIMEOUT`, under its lock; if that fails, the result says so, and
 `10km config unset` removes them. On a version 5 database it changes nothing but
 that removal, in case a crash came between the commit and it. Settings are read
 from config.json only: the environment sets none (R14).
@@ -44,6 +46,7 @@ from .locks import lock
 
 FROM, TO = 4, 5
 OLD_SETTINGS = ("AUDIT_TIME", "AUDIT_TIMEZONE", "AUDIT_CYCLES_LIMIT")
+RENAMED = {"AUDITOR_AGENT": "SCHEDULE_AGENT", "AUDITOR_TIMEOUT": "SCHEDULE_TIMEOUT"}
 OLD_DEFAULTS = {"AUDIT_TIME": "07:00", "AUDIT_TIMEZONE": "UTC", "AUDIT_CYCLES_LIMIT": "0"}
 HHMM = re.compile(r"^([01]?[0-9]|2[0-3]):([0-5][0-9])$")
 
@@ -258,10 +261,21 @@ def _migrate(cfg, db, path, now, settings):
 
 
 def remove_settings(cfg):
-    """Remove the AUDIT_* settings from config.json, under its lock, atomically."""
+    """Remove the AUDIT_* settings from config.json and rename AUDITOR_AGENT and
+    AUDITOR_TIMEOUT to SCHEDULE_AGENT and SCHEDULE_TIMEOUT (unless those are set),
+    under its lock, atomically."""
     from . import configcmd
     with lock(cfg, "config"):
         stored, error = config.read_store_file(cfg.root)
-        if error or not any(k in stored for k in OLD_SETTINGS):
+        if error or not any(k in stored for k in OLD_SETTINGS + tuple(RENAMED)):
             return
-        configcmd._write(cfg, {k: v for k, v in stored.items() if k not in OLD_SETTINGS})
+        out = {}
+        for k, v in stored.items():
+            if k in OLD_SETTINGS:
+                continue
+            if k in RENAMED:
+                if RENAMED[k] not in stored:
+                    out[RENAMED[k]] = v
+                continue
+            out[k] = v
+        configcmd._write(cfg, out)

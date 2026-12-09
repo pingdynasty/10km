@@ -107,7 +107,8 @@ AUDITS = ((1, "2026-11-01T00:00:00Z", "2026-11-10T07:00:00Z", "first", "2026-11-
 class MigrateCase(LoopCase):
     """A loop whose database is version 4, with AUDITORS and AUDITS in it."""
 
-    settings = {"AUDIT_TIME": "06:30", "AUDIT_TIMEZONE": "Europe/Oslo", "AUDIT_CYCLES_LIMIT": "3"}
+    settings = {"AUDIT_TIME": "06:30", "AUDIT_TIMEZONE": "Europe/Oslo", "AUDIT_CYCLES_LIMIT": "3",
+                "AUDITOR_AGENT": "agent --model x", "AUDITOR_TIMEOUT": "1200"}
 
     def setUp(self):
         super().setUp()
@@ -191,8 +192,10 @@ class TestMigration(MigrateCase):
         self.assertEqual([self.session(n)["cycle"] for n, *_ in AUDITORS], [1, 1, 2])  # R417
         # The first 06:30 in Oslo (05:30 UTC in November) after the last run started.
         self.assertEqual(s["due_at"], "2026-11-19T05:30:00Z")
-        for k in migrate.OLD_SETTINGS:
+        for k in migrate.OLD_SETTINGS + tuple(migrate.RENAMED):
             self.assertNotIn(k, self.stored())
+        self.assertEqual((self.stored()["SCHEDULE_AGENT"], self.stored()["SCHEDULE_TIMEOUT"]),
+                         ("agent --model x", "1200"))  # renamed
         self.assertIn("LOOP_AGENT", self.stored())   # the other settings stay
 
     def test_audits_become_their_sessions_reports(self):  # R417
@@ -223,17 +226,17 @@ class TestMigration(MigrateCase):
             for table in ("loop", "sessions", "issues", "schedules"):  # as msm creates them
                 sql = m.one("SELECT sql FROM sqlite_master WHERE name = ?", table)["sql"]
                 self.assertEqual(sql.replace(f'"{table}"', table, 1), migrate.table_sql(table), table)
-            # Version 5's checks: a scheduled session, an issue it raises.
-            m.schedule_create({"name": "health", "times": ["@hourly"], "run": "script true"})
+            # Version 5's roles: a prompt schedule's run and the issue it raises.
+            m.schedule_create({"name": "digest", "times": ["@hourly"], "run": "prompt p.md"})
             m.loop_resume()
-            s = m.session_create("scheduled", "health")
-            self.assertEqual((s["name"][:8], s["kind"], s["role"]), ("health1-", "script", "scheduled"))
+            s = m.session_create("digest")
+            self.assertEqual((s["name"][:18], s["kind"], s["role"]), ("schedule-digest-1-", None, "digest"))
         with msm.transaction(self.cfg.db, caller=s["name"]) as m:
-            self.assertEqual(m.create("issue", {"type": "backlog", "title": "t"})["assigner_role"],
-                             "scheduled")
+            self.assertEqual(m.create("issue", {"type": "backlog", "title": "t",
+                                                "assignee_role": "auditor"})["assigner_role"], "digest")
         with msm.transaction(self.cfg.db) as m:  # numbered after the migrated ones
             m.session_close("auditor3-cccc")
-            self.assertTrue(m.session_create("auditor")["name"].startswith("auditor4-"))
+            self.assertTrue(m.session_create("auditor")["name"].startswith("schedule-auditor-4-"))
 
     def test_old_defaults_when_the_settings_were_never_set(self):
         stored = {k: v for k, v in self.stored().items() if k not in migrate.OLD_SETTINGS}

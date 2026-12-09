@@ -20,7 +20,7 @@ from .locks import lock
 
 GIT_MIN = (2, 26)  # `10km init` reads config with --show-scope
 PYTHON_MIN = (3, 9)
-ROLES = ("planner", "worker", "curator", "auditor", "operator")
+ROLES = ("planner", "worker", "curator", "schedule", "operator")  # schedule: SCHEDULE_AGENT
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 VARIABLE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
 WARN = "warn"  # a check's status when the loop runs but should be fixed

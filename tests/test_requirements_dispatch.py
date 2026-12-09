@@ -487,7 +487,7 @@ class TestLaunchBackoff(LoopCase):
             again.flush()
         self.assertEqual(self.notifications().count("curator launches held"), 1)
         self.assertFalse(self.held("curator", end + timedelta(seconds=180)))  # the wait is over
-        self.assertEqual(key, "launch-held-curator-curator-seed0")  # the streak's first
+        self.assertEqual(key, "launch-held-curator:curator-seed0")  # the streak's first
 
     def test_the_hold_doubles_up_to_the_cap(self):  # R401
         with redirect_stdout(StringIO()):
@@ -602,7 +602,7 @@ class TestLaunchBackoff(LoopCase):
             again.flush()
         self.assertEqual((title, priority), (f"{role} launches held: 3 quick deaths", "critical"))
         self.assertIn(error, body)
-        self.assertTrue(key.startswith(f"launch-held-{role}-"), key)
+        self.assertTrue(key.startswith(f"launch-held-{role}:"), key)
         self.assertEqual(self.notifications().count(f"{role} launches held"), 1)
         self.assertIn(f"launch {role} held: 3 quick deaths, retry after "
                       f"{end + timedelta(seconds=180):%Y-%m-%dT%H:%M:%SZ}", out.getvalue())
@@ -666,7 +666,7 @@ class TestLaunchBackoff(LoopCase):
             p = dispatch.Pass(self.cfg, now=self.T0 + timedelta(hours=9, seconds=10))
             self.assertTrue(p.held("curator"))
             keys += [n[3] for n in p.notices]
-        self.assertEqual(set(keys), {"launch-held-curator-failed-20260105T120000Z"})
+        self.assertEqual(set(keys), {"launch-held-curator:failed-20260105T120000Z"})
         self.assertIn("boom 9", p.notices[0][1])
 
     def test_the_notice_names_the_cause_of_the_newest_quick_death(self):  # R401
