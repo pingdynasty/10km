@@ -401,8 +401,9 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
          "it starts or expires isn't undone. Refused when this server runs in a session "
          "(LOOP_SESSION set)."),
         ("schedules.create",
-         _obj({"name": S, "times": {"type": "array", "items": S}, "run": S, "timezone": S,
-               "timeout": INT, "enabled": {"type": "boolean"}}, ("name", "times", "run")),
+         _obj({"name": S, "times": {"type": "array", "items": S}, "run": S,
+               "timezone": {"type": ["string", "null"]}, "timeout": {"type": ["integer", "null"]},
+               "enabled": {"type": "boolean"}}, ("name", "times", "run")),
          schedule_create,
          "Create a schedule: runs `msm schedule create`. name: [a-z][a-z0-9-]*; times: a list of "
          "5-field cron expressions, @hourly, @daily, @weekly, @monthly or '@cycles N' (any of "
@@ -412,12 +413,13 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
          "It can't be removed here (`msm schedule remove` can); change or disable it with "
          "schedules.update."),
         ("schedules.update",
-         _obj({"name": S, "times": {"type": "array", "items": S}, "run": S, "timezone": S,
-               "timeout": INT, "enabled": {"type": "boolean"}}, ("name",)),
+         _obj({"name": S, "times": {"type": "array", "items": S}, "run": S,
+               "timezone": {"type": ["string", "null"]}, "timeout": {"type": ["integer", "null"]},
+               "enabled": {"type": "boolean"}}, ("name",)),
          schedule_update,
          "Change a schedule: runs `msm schedule update <name>` with the given fields (times, "
-         "run, timezone, timeout, enabled); a change to times or timezone sets when it is next "
-         "due from now. The previous values are not kept: update again to change them back."),
+         "run, timezone, timeout, enabled; null clears timezone, to UTC, or timeout, to its "
+         "role's); a change to times or timezone sets when it is next due from now. The previous values are not kept: update again to change them back."),
         ("schedules.run", _obj({"name": S}, ("name",)), schedule_run,
          "Run a schedule once, now: runs `10km schedule run <name>`, which makes it due now "
          "and wakes run-loop. It starts when a free place allows, after any open run of it, "

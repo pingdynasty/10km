@@ -230,6 +230,8 @@ class TestArgv(WriteCase):
                                             "run": "prompt p.md"}]),
             ("schedules.update", {"name": "health", "times": ["@hourly"], "timezone": ""},
              ["msm", "schedule", "update", "health", {"times": ["@hourly"], "timezone": None}]),
+            ("schedules.update", {"name": "health", "timezone": None, "timeout": None},  # R58
+             ["msm", "schedule", "update", "health", {"timezone": None, "timeout": None}]),
             ("schedules.run", {"name": "health"}, ["10km", "schedule", "run", "health"]),
         ]
         for name, arguments, _ in calls:

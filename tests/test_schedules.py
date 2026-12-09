@@ -170,6 +170,10 @@ class TestMsmSchedules(LoopCase):
         self.assertEqual(cron.parse_iso(s["due_at"]), due)  # unchanged: not a change of times
         s = self.run_msm("schedule", "update", "x", '{"times": ["0 7 * * *"], "timezone": "Asia/Tokyo"}')
         self.assertEqual(cron.parse_iso(s["due_at"]).astimezone(timezone(timedelta(hours=9))).hour, 7)
+        self.run_msm("schedule", "update", "x", '{"timeout": 60}')
+        s = self.run_msm("schedule", "update", "x", '{"timezone": null, "timeout": null}')  # R58
+        self.assertEqual((s["timezone"], s["timeout"]), (None, None))
+        self.assertEqual(cron.parse_iso(s["due_at"]).hour, 7)  # 07:00 UTC now
 
     def test_due_and_the_auditor_stays(self):  # R424 R425
         s = self.run_msm("schedule", "due", "auditor")
