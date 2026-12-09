@@ -112,7 +112,7 @@ MAP = {
     "R91": [M + "test_curator_runs_in_any_phase_for_contributions", M + "test_preconditions",
             OFF_PHASE],
     "R92": M + "test_full_cycle",
-    "R93": [M + "test_auditor_naming_and_report", "tests/test_schedules.py:TestMsmSchedules.test_session_create_for_a_schedule"],
+    "R93": [M + "test_auditor_naming", "tests/test_schedules.py:TestMsmSchedules.test_session_create_for_a_schedule"],
     "R94": RM + "TestSessions.test_operator_sessions_need_no_precondition",
     # State
     "R95": [FIELDS] + SCHEMA,

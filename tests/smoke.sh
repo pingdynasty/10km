@@ -67,6 +67,6 @@ fail() { echo "FAIL: $1"; exit 1; }
 grep -q "smoke learning" "$CENTRAL/loop/LEARNINGS.md" || fail "auditor work not on the curated branch"
 git -C "$CENTRAL/project" log --format=%B | grep -q '^Loop-Session: cycle1-worker1-' ||
   fail "no Loop-Session trailer"
-[ "$(msm session list '{"schedule": "auditor"}' | jq '[.[] | select(.report == "ok")] | length')" = 1 ] ||
+[ "$(msm session list '{"role": "auditor", "status": "done"}' | jq length)" -ge 1 ] ||
   fail "no audit"
 echo "PASS"

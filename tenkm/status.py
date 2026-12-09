@@ -125,7 +125,7 @@ def _active(cfg, s, now, limits=None):
     """R361: an active session's start, how long it has run, and its time-out: its
     schedule's `timeout`, else its role's, as the Dispatcher applies it (none for an
     operator's, R156)."""
-    limit = (limits or {}).get(s.get("schedule")) or cfg.timeout(s["role"])
+    limit = (limits or {}).get(msm.session_schedule(s)) or cfg.timeout(s["role"])
     return {"name": s["name"], "role": s["role"], "cycle": s.get("cycle"),
             "started_at": timefmt.iso(s["started_at"]),
             "running_secs": timefmt.seconds(s["started_at"], now),
@@ -178,7 +178,7 @@ def collect(cfg, now=None):
         issues = m.list("issue", '{"status": "open"}')
         answered = m.list("issue", '{"status": "answered"}')
         schedules = m.list("schedule")
-        last = {s["name"]: s for s in m.list("session") if s.get("schedule")}  # R414
+        last = {s["name"]: s for s in m.list("session")}  # R414: each one's last run
         runs = {s["name"]: last.get(s["last_session"]) for s in schedules}
         waiting = {s["name"]: m.open_issues_for(s["name"]) for s in schedules}
     mine = [i for i in issues if i.get("assignee_role") == "operator"]  # R411, as R313

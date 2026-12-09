@@ -28,7 +28,7 @@ MAP = {
              RD + "TestDispatchRules.test_curate_phase_launches_a_curator_without_waiting"],
     "R123": [NAMES, "tests/test_scenarios.py:TestStopAndResume."
              "test_stop_mid_cycle_then_resume_continues_the_same_cycle"],
-    "R124": ["tests/test_msm.py:MsmTest.test_auditor_naming_and_report",
+    "R124": ["tests/test_msm.py:MsmTest.test_auditor_naming",
              "tests/test_schedules.py:TestMsmSchedules.test_agents_use_them_as_the_operator_does"],
     "R125": [CREATES, TWO_REPOS],
     "R126": [NAMES, CREATES],

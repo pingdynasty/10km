@@ -19,8 +19,7 @@ reference.
    work (unless its conflicts aren't worth it); backlog or discard the rest.
 5. Read the plan, goals, the open issues assigned to Curators, whatever their type
    (`msm issue list '{"status":"open","assignee_role":"curator"}'`),
-   the cycle (`msm cycle get`) and the reports of Auditor sessions since it was
-   planned (`msm session list '{"schedule":"auditor"}'`, `report`),
+   the cycle (`msm cycle get`),
    and answered issues raised by Curators
    (`msm issue list '{"status":"answered","assigner_role":"curator"}'`).
 6. Evaluate each included Worker session's commits and diffs against its task and

@@ -1,8 +1,7 @@
 """tenkm.migrate: `10km init`'s migration of a version 4 loop.db to version 5.
 
 Version 5 has schedules (R414): the table `schedules`, with the built-in `auditor`
-schedule; sessions gain `schedule` and `report` and kind `script`, and lose the
-check on `role` (a prompt schedule's name is a role); issues lose the checks on
+schedule; sessions gain the kind `script` and lose the check on `role` (a prompt schedule's name is a role); issues lose the checks on
 their roles; the loop's `last_audit` and the
 table `audits` go. Every other command refuses a version 4 database (R359); only
 `10km init` runs this, once the release is merged: until then the Dispatcher
@@ -13,8 +12,8 @@ whether or not the loop is stopped, it:
 
 - backs up the database first, next to it, as `<name>.v4-<UTC time>.bak`;
 - rebuilds `loop`, `sessions` and `issues` with version 5's columns and checks
-  (SQLite can't change a check), keeping every row; Auditor sessions get the
-  schedule `auditor`;
+  (SQLite can't change a check), keeping every row; Auditor sessions keep their
+  role, `auditor`, now the `auditor` schedule's, and their names;
 - creates `schedules` and its `auditor` row from the loop's `AUDIT_TIME` and
   `AUDIT_TIMEZONE` (a daily cron time in that zone; UTC is no zone) and
   `AUDIT_CYCLES_LIMIT` (`@cycles N`), as config.json has them, else as 10km's
@@ -22,11 +21,7 @@ whether or not the loop is stopped, it:
   daily 07:00 and is disabled. Its last run is the newest Auditor session, and it
   is next due at its first time after that run started (after now, without one);
   Auditor sessions get the cycle planned last before they started;
-- moves each audit onto the Auditor session that was active when the audit was
-  created (started at or before it, not ended before it) as its report, else onto
-  the newest Auditor session started before it; several on one session are joined.
-  An audit with no Auditor session before it is dropped (the backup keeps it);
-- drops `audits`.
+- drops `audits` and its rows (the backup keeps them).
 
 After the commit it removes `AUDIT_TIME`, `AUDIT_TIMEZONE` and `AUDIT_CYCLES_LIMIT`
 from config.json and renames `AUDITOR_AGENT` and `AUDITOR_TIMEOUT` to
@@ -131,7 +126,7 @@ def auditor_times(settings):
 
 def run(cfg, now=None):
     """Migrate cfg's database from version 4 to 5 if it is version 4. Returns None
-    when there is nothing to migrate, else {"from", "to", "reports", "dropped",
+    when there is nothing to migrate, else {"from", "to", "audits_dropped",
     "schedule", "backup", "notes"}. MSMError (EPERM) while an agent session is
     active, or for another old version."""
     path = cfg.db
@@ -218,28 +213,12 @@ def _migrate(cfg, db, path, now, settings):
         reader.close()
 
     _copy(db, "loop")
-    _copy(db, "sessions", {"schedule": "CASE WHEN role = 'auditor' THEN 'auditor' END"})
+    _copy(db, "sessions")
     _copy(db, "issues")
 
     auditors = db.execute("SELECT name, started_at, ended_at FROM sessions WHERE role = 'auditor' "
                           "ORDER BY started_at, rowid").fetchall()
-    reports, dropped = {}, 0
-    for a in db.execute("SELECT * FROM audits ORDER BY created_at, id").fetchall():
-        at = a["created_at"]
-        before = [s for s in auditors if s["started_at"] <= at]
-        during = [s for s in before if s["ended_at"] is None or s["ended_at"] >= at]
-        target = (during or before or [None])[-1]
-        if target is None:
-            dropped += 1
-            continue
-        try:
-            period = json.loads(a["period"])
-            span = f" ({period['from']} to {period['to']})"
-        except (ValueError, TypeError, KeyError):
-            span = ""
-        reports.setdefault(target["name"], []).append(f"Audit {a['id']}{span}\n\n{a['summary']}")
-    for name, texts in reports.items():
-        db.execute("UPDATE sessions SET report = ? WHERE name = ?", ("\n\n".join(texts), name))
+    dropped = db.execute("SELECT COUNT(*) FROM audits").fetchone()[0]  # the backup keeps them
     db.execute("DROP TABLE audits")
 
     db.execute(table_sql("schedules"))
@@ -257,8 +236,7 @@ def _migrate(cfg, db, path, now, settings):
                (msm.AUDITOR, json.dumps(times), zone, msm.AUDITOR_DEFAULT["run"], int(enabled),
                 cron.iso(due), last["name"] if last is not None else None, t))
     db.execute(f"PRAGMA user_version = {TO}")
-    return {"from": FROM, "to": TO, "reports": sum(len(v) for v in reports.values()),
-            "dropped": dropped, "backup": backup, "notes": notes,
+    return {"from": FROM, "to": TO, "audits_dropped": dropped, "backup": backup, "notes": notes,
             "schedule": {"times": times, "timezone": zone, "enabled": enabled,
                          "due_at": cron.iso(due)}}
 

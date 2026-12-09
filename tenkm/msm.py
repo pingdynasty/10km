@@ -55,9 +55,7 @@ CREATE TABLE sessions (
   closed INTEGER NOT NULL DEFAULT 0,
   cost_usd REAL,
   credits REAL,
-  agent_log TEXT,
-  schedule TEXT,
-  report TEXT);
+  agent_log TEXT);
 CREATE TABLE cycles (
   id INTEGER PRIMARY KEY,
   status TEXT NOT NULL CHECK (status IN ('open','closed')),
@@ -113,7 +111,7 @@ CREATE TABLE schedules (
 # Per resource: table, key column, fields accepted on create and update.
 RESOURCES = {
     "session": dict(table="sessions", key="name",
-                    update=("handle", "working_directory", "status", "report")),
+                    update=("handle", "working_directory", "status")),
     "task": dict(table="tasks", key="id",
                  update=("shortname", "instructions", "branch", "report", "status")),
     "cycle": dict(table="cycles", key="id", update=("headline", "report")),
@@ -350,8 +348,8 @@ class MSM:
     def pending_contributions(self):
         """Inactive operator sessions and prompt runs of schedules (R91); closed ones
         aren't (R120), and script runs have no work to merge (R419)."""
-        return self.one("SELECT 1 FROM sessions WHERE (role = 'operator' OR schedule IS NOT NULL) "
-                        "AND status != 'active' AND closed = 0 AND kind IS NOT 'script'")
+        return self.one("SELECT 1 FROM sessions WHERE role NOT IN ('planner', 'worker', 'curator', "
+                        "'script') AND status != 'active' AND closed = 0 AND kind IS NOT 'script'")
 
     def session_create(self, role, username=None, root=None, kind=None):
         """R44; kind (R360): how an operator session's agent is launched, set here and
@@ -408,9 +406,9 @@ class MSM:
             if stopped and kind is None:  # R93, R418: a prompt runs only while the loop runs
                 raise MSMError(EPERM, f"{role} ({schedule}) needs not stopped, no open "
                                       f"{schedule} session")
-            if self.one("SELECT 1 FROM sessions WHERE schedule = ? AND closed = 0", schedule):
+            if self.open_run(row):  # R417: its last_session
                 raise MSMError(EPERM, f"{role} ({schedule}) needs no open {schedule} session")
-            n = self.one("SELECT COUNT(*) FROM sessions WHERE schedule = ?", schedule)[0]
+            n = len(self.runs_of(schedule))
             base = f"schedule-{schedule}-{n + 1}"  # R122, R124: closed ones included
             cycle = current  # R417: the loop's cycle when it ran
         else:
@@ -423,17 +421,31 @@ class MSM:
         t = now()
         root = root or os.environ.get("LOOP_ROOT", "/loop")
         self.db.execute("INSERT INTO sessions (name, role, cycle, status, handle, "
-                        "working_directory, kind, started_at, schedule) "
-                        "VALUES (?, ?, ?, 'active', NULL, ?, ?, ?, ?)",
-                        (name, role, cycle, os.path.join(root, name), kind, t, schedule))
+                        "working_directory, kind, started_at) "
+                        "VALUES (?, ?, ?, 'active', NULL, ?, ?, ?)",
+                        (name, role, cycle, os.path.join(root, name), kind, t))
+        if schedule is not None:  # R417: its run, open until closed
+            self.update_row("schedule", schedule, {"last_session": name})
         if task is not None:
             self.db.execute("UPDATE tasks SET session = ?, started_at = ?, status = 'active' "
                             "WHERE id = ?", (name, t, task["id"]))
-        self.log("session create", name=name, role=role, cycle=cycle, **({"kind": kind} if kind else {}),
-                 **({"schedule": schedule} if schedule else {}))
+        self.log("session create", name=name, role=role, cycle=cycle, **({"kind": kind} if kind else {}))
         if task is not None:
             self.log("task claim", task=task["id"], worker=name)
         return to_dict(self.get_row("session", name))
+
+    def runs_of(self, schedule):
+        """R124: the names of a schedule's runs: sessions named
+        `schedule-<schedule>-<n>-<random>`, closed ones included."""
+        rows = self.db.execute("SELECT name FROM sessions WHERE name LIKE ?",
+                               (f"schedule-{schedule}-%",)).fetchall()
+        return [r["name"] for r in rows if schedule_of(r["name"]) == schedule]
+
+    def open_run(self, schedule_row):
+        """R417: the schedule's last run, if it isn't closed (its `last_session`)."""
+        name = schedule_row["last_session"]
+        row = name and self.one("SELECT closed FROM sessions WHERE name = ?", name)
+        return bool(row) and not row["closed"]
 
     def session_status(self, name, status, reason=None):
         """done or expired; `reason`, why an expiry happened, goes to the action log (R89)."""
@@ -840,13 +852,13 @@ class MSM:
         self.log("schedule remove", name=name)
         return {"removed": name}
 
-    def schedule_started(self, name, session, at):
-        """The Dispatcher, when it has launched a run (R416): its session, and the next
-        due time from `times` after `at`, null with only `@cycles N`. The run's time and
-        cycle are its session's (`started_at`, `cycle`)."""
+    def schedule_started(self, name, at):
+        """The Dispatcher, when it has launched a run (R416): the next due time from
+        `times` after `at`, null with only `@cycles N`. `session create` set
+        `last_session`; the run's time and cycle are its session's."""
         row = self.get_row("schedule", name)
         due = cron.next_time(json.loads(row["times"]), row["timezone"], at)
-        self.update_row("schedule", name, {"last_session": session, "due_at": cron.iso(due)})
+        self.update_row("schedule", name, {"due_at": cron.iso(due)})
 
     def cycle_at(self, at):
         """The loop's cycle at time `at`: the newest cycle planned then or before, 0
@@ -881,6 +893,24 @@ class MSM:
         for r in rows:  # a kept agent log (H5) is read with `session get`, not listed
             r.pop("agent_log", None)
         return rows
+
+
+RUN_NAME = re.compile(r"^schedule-([a-z][a-z0-9-]*)-([0-9]+)-[a-z0-9]{8}$")
+
+
+def schedule_of(name):
+    """The schedule a run's session name names (`schedule-<name>-<n>-<random>`, R122),
+    or None."""
+    m = RUN_NAME.match(name or "")
+    return m.group(1) if m else None
+
+
+def session_schedule(session):
+    """The schedule a session is a run of (R417): any run's name is
+    `schedule-<name>-<n>-<random>`, and a prompt schedule's role is its name (so an
+    Auditor session from before schedules is the auditor's); else None."""
+    return schedule_of(session["name"]) or (
+        session["role"] if session["role"] not in ROLES + (SCRIPT,) else None)
 
 
 def issue_id(text):
@@ -1032,8 +1062,7 @@ and assigner_role from the caller's session (R317).
 A schedule: {"name", "times": [...], "run": "prompt <file>" | "script <command>",
 "timezone", "timeout", "enabled"}; times are 5-field cron expressions, @hourly,
 @daily, @weekly, @monthly or "@cycles N". `schedule due` makes it due now. A prompt schedule's name is a role: its runs'
-(session create <name>), and issues can be assigned to it.
-A session's report: session update <name> '{"report": "..."}'."""
+(session create <name>), and issues can be assigned to it."""
 
 
 def run(m, argv):

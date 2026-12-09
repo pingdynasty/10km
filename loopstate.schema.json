@@ -145,18 +145,6 @@
             "string",
             "null"
           ]
-        },
-        "schedule": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "report": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
@@ -172,9 +160,7 @@
         "closed",
         "cost_usd",
         "credits",
-        "agent_log",
-        "schedule",
-        "report"
+        "agent_log"
       ]
     },
     "Cycle": {

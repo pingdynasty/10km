@@ -49,7 +49,7 @@ OPERATOR_PREFIX = 'operator-'  # msm's operator session names: operator-<user>-<
 SCHEMA_VERSIONS = (5,)
 # A session's fields in tool output: its loop.db row without agent_log (H1).
 SESSION_COLS = ('name, role, cycle, status, handle, working_directory, kind, started_at, ended_at, closed, '
-                'cost_usd, credits, schedule')
+                'cost_usd, credits')
 MAX_SEARCH = 1000             # largest sessions.search limit (M112)
 SEARCH_DEFAULT = 20           # M42, M57: a page of rows with usage stays under 16 KB
 DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
@@ -530,8 +530,6 @@ class LoopData:
         s = self._row(self.q1(f'select {SESSION_COLS} from sessions where name = ?', (name,)))
         us = self.usage.by_session.get(name, [])
         t = self.q1(f'select {TASK_SHORT} from tasks where session = ?', (name,))
-        if s is not None:  # M50: a schedule's run's report (R417)
-            s['report'] = (self.q1('select report from sessions where name = ?', (name,)) or {}).get('report')
         out = {'session': s, 'usage': us, 'task': t, 'name': name}
         if s is None:
             # M71: a session whose record the operator removed (H10) still appears from
@@ -593,9 +591,6 @@ class LoopData:
             if a.get(k) not in (None, 'all'):
                 where.append(f'{k} = ?')
                 args.append(a[k])
-        if a.get('schedule') is not None:                                     # M115
-            where.append('schedule = ?')
-            args.append(a['schedule'])
         if a.get('cycle') is not None:
             where.append('cycle = ?')
             args.append(a['cycle'])
@@ -996,8 +991,7 @@ LOOP_ROW = _obj({'id': I, 'current_cycle': I, 'phase': S,
                  'stopped': I, 'reason': S0, 'updated_at': S})
 SESSION_ROW = {'name': S, 'role': S, 'cycle': I0, 'status': S, 'handle': S0, 'working_directory': S0,
                'kind': {'type': ['string', 'null'], 'enum': [*KINDS, 'script', None]},
-               'started_at': S, 'ended_at': S0, 'closed': B, 'cost_usd': N0, 'credits': N0, 'alive': B0,
-               'schedule': S0}
+               'started_at': S, 'ended_at': S0, 'closed': B, 'cost_usd': N0, 'credits': N0, 'alive': B0}
 SCHEDULE_ROW = _obj({'name': S, 'times': _arr(S), 'timezone': S0, 'run': S, 'timeout': I0, 'enabled': B,
                      'due_at': S0, 'last_session': S0, 'created_at': S,
                      'last_started_at': S0, 'last_ended_at': S0, 'last_status': S0},
@@ -1094,8 +1088,7 @@ OUT = {
                        ('id', 'type', 'status')),
     'schedules.list': _obj({'rows': _arr(SCHEDULE_ROW)}, ('rows',)),
     'schedules.get': SCHEDULE_ROW,
-    'sessions.get': _obj({'name': S, 'session': _obj({**SESSION_ROW, 'report': S0}, ('name', 'status'),
-                                                     null=True),
+    'sessions.get': _obj({'name': S, 'session': _obj(SESSION_ROW, ('name', 'status'), null=True),
                           'usage': _arr(USAGE_ROW), 'task': _obj(TASK_SHORT_P, null=True),
                           'kind': {'type': ['string', 'null'], 'enum': [*KINDS, None]},
                           'commits': _arr(_obj({'repo': S, 'sha': S, 'subject': S, 'time': I0},
@@ -1172,7 +1165,6 @@ IN = {
     'schedules.get': _in({'name': ID_S}, ('name',)),
     'sessions.get': _in({'name': ID_S}, ('name',)),
     'sessions.search': _in({'role': S,                    # any role (a schedule's too), or all
-                            'schedule': S,
                             'cycle': {'type': 'integer'},
                             'status': {'type': 'string', 'enum': ['active', 'done', 'expired', 'cancelled',
                                                                    'all']},
@@ -1209,8 +1201,7 @@ DESCRIPTIONS = {
                       "run), by name, with its last run's session status (last_status).",
     'schedules.get': 'One schedule, by name, as schedules.list has it.',
     'sessions.get': 'One session, open or closed: its loop.db record (with alive, for an open one: true, false or null when '
-                    'unknown; closed: true once it is history, with its cost_usd and credits; schedule and report: '
-                    "a schedule's run's schedule and its report), its usage "
+                    'unknown; closed: true once it is history, with its cost_usd and credits), its usage '
                     'records and its task. An operator session also has kind: one_shot, interactive, or '
                     'null (no agent run through the launcher); exit_code: its agent\'s last exit code (null '
                     'while it runs, before it has run, once closed, or when unknown); cancelled: true if '
@@ -1219,7 +1210,7 @@ DESCRIPTIONS = {
                     'once closed, also commits: the commits on each repo\'s curated branch whose '
                     'Loop-Session trailer names it.',
     'sessions.search': 'Sessions, open and closed (the loop\'s history), newest first, filtered by role, '
-                       'schedule, cycle, status, closed, from/to (epoch seconds of started_at) and q (case-insensitive '
+                       'cycle, status, closed, from/to (epoch seconds of started_at) and q (case-insensitive '
                        'substring of the name); one page (defaults: offset=0, limit=20, max 1000), each row with '
                        'its usage (runs, and summed agent time duration_ms, turns, input and output tokens), with '
                        'totals: cost_usd and credits summed over every matching session, kept apart.',

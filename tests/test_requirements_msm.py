@@ -491,8 +491,7 @@ class TestStoppedLoop(MsmCase):
         self.ok("loop", "start")
         a = self.ok("session", "create", "auditor")["name"]
         self.stop()
-        s = self.as_agent(a, "session", "update", a, json.dumps({"report": "s"}))
-        self.assertEqual(s["report"], "s")
+        self.as_agent(a, "schedule", "update", "auditor", '{"timeout": 600}')
         self.as_agent(a, "issue", "create", '{"type": "backlog", "title": "t"}')
         self.env["LOOP_SESSION"] = a
         self.fails(2, "loop", "resume")
@@ -556,7 +555,7 @@ class TestResults(MsmCase):
             "loop": (self.loop(), "current_cycle last_issue phase stopped reason updated_at"),
             "session": (self.ok("session", "get", planner),
                         "name role cycle status handle working_directory kind started_at ended_at "
-                        "closed cost_usd credits agent_log schedule report"),
+                        "closed cost_usd credits agent_log"),
             "cycle": (cycle, "id status planner_session planned_at headline report "
                              "curator_session curated_at"),
             "task": (cycle["tasks"][0], "id cycle shortname instructions branch session report "

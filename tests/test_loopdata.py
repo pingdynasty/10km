@@ -139,7 +139,7 @@ def _session_to_mtv01(r):
     r['created_at'] = r.pop('started_at')
     ended = r.pop('ended_at')
     r['updated_at'] = ended if ended is not None else r['created_at']
-    for k in ('kind', 'closed', 'cost_usd', 'credits', 'schedule', 'report'):
+    for k in ('kind', 'closed', 'cost_usd', 'credits'):
         r.pop(k, None)
     order = ('name', 'role', 'cycle', 'status', 'handle', 'working_directory', 'created_at', 'updated_at', 'alive')
     return {k: r[k] for k in order if k in r}

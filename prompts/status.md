@@ -10,8 +10,8 @@ it with `msm session done "$LOOP_SESSION"` is the one change you make.
    (`msm issue list '{"status":"open","assignee_role":"operator"}'`)
    and answered ones still awaiting follow-up (`"status":"answered"`),
    the last cycle report (`msm cycle list`, then `msm cycle get <id>`) and the
-   last audit (the `report` of the newest Auditor session that has one:
-   `msm session list '{"schedule":"auditor"}'`). Read what you need to assess them,
+   last Auditor session (`msm session list '{"role":"auditor"}'`), its commits
+   and issues. Read what you need to assess them,
    and no more. Trust the database and git, not memory; state only what you
    checked, and say "not verified" otherwise.
 2. **Report**, in this layout, short and factual. The operator reads it without
@@ -23,9 +23,9 @@ it with `msm session done "$LOOP_SESSION"` is the one change you make.
       deliverable in `GOALS.md`, named `DELn (name)`. Status: `not started`, `in progress`, `done` or
       `failed`, from measured evidence (cycle reports, gates, tests). Pending:
       what is left, in a few words, or `-`.
-   3. **Recent cycles**: one line per cycle since the last audit, oldest first:
+   3. **Recent cycles**: one line per cycle since the last Auditor session, oldest first:
       what it delivered, accepted and rejected work, expiries.
-   4. **Audits**: what the last audit concluded and changed.
+   4. **Audits**: what the last Auditor session changed and raised.
    5. **Cost and time**: per role, from `10km metrics`, where reported.
    6. **Escalations**, last: for each open operator escalation, blocking or not,
       the question in one plain sentence, the options, the loop's recommendation,

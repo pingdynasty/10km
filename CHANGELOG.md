@@ -30,13 +30,8 @@ longer migrated: upgrade a 0.3 loop to 0.4 first. Upgrade in this order:
      next due at its first time after that run started, so an audit missed today
      runs once. Auditor sessions get the cycle planned last before they started
      (for `@cycles N`);
-   - each audit becomes the report of the Auditor session that was active when it
-     was created, else of the newest Auditor session started before it (several
-     on one session are joined, each headed `Audit <id> (<from> to <to>)`); an
-     audit older than every Auditor session is dropped (the backup keeps it). The
-     `audits` table goes;
-   - sessions gain `schedule` (`auditor` for Auditor sessions) and `report`, and
-     sessions and issues lose the checks on their roles (a prompt schedule's name
+   - the `audits` table and its rows go (the backup keeps them);
+   - sessions and issues lose the checks on their roles (a prompt schedule's name
      is a role); Auditor sessions keep their role, `auditor`, and their names; the
      loop record's `last_audit` is dropped;
    - after the commit, `AUDIT_TIME`, `AUDIT_TIMEZONE` and `AUDIT_CYCLES_LIMIT` are
@@ -52,11 +47,10 @@ version 3 one: the Dispatcher launches nothing and notifies you once.
 
 Also:
 
-- Adapted prompts: the Auditor puts its report on its session
-  (`msm session update "$LOOP_SESSION" '{"report": "..."}'`) instead of
-  `msm audit create`, and reads the last audit from the newest Auditor session's
-  `report` (`msm session list '{"schedule":"auditor"}'`); the Curator and the status
-  prompt read audits the same way. `msm audit` is gone. The common prompt now says
+- Adapted prompts: the Auditor writes no audit report (`msm audit create` is gone):
+  its output is its commits and the issues it raises, and it no longer reads the
+  last audit; the Curator no longer reads audits, and the status prompt reads the
+  last Auditor session's commits and issues. `msm audit` is gone. The common prompt now says
   how every role but the Worker finds the open issues assigned to it (the
   Dispatcher's preamble has a `Role:` line), so a role prompt needn't. Compare the loop's
   `prompts/auditor.md`, `curator.md`, `status.md`, `common.md` and `kickoff.md` with
@@ -73,7 +67,7 @@ Also:
   `msm schedule create|get|list|update|remove|due`, open to agents and the
   operator. A schedule runs a prompt (an agent session with worktrees, merged by
   the Curator) or a script (`sh -c` in its session's scratch directory, no agent;
-  its output's end is its report; it also runs while the loop is stopped) at its
+  its output in the session's `agent.log`; it also runs while the loop is stopped) at its
   `times`: 5-field cron expressions, `@hourly`, `@daily`, `@weekly`, `@monthly`,
   or `@cycles N`, in its timezone. At most one run per schedule is open and one
   schedule's run starts per Dispatcher pass, the longest overdue first, before the
@@ -81,9 +75,7 @@ Also:
   daily at 07:00 UTC for new loops; change it with `msm schedule update auditor`.
 - `10km schedule run <name>`: run a schedule once, now (it makes it due and wakes
   run-loop with `SIGUSR1`). Over MCP: `schedules.list`, `schedules.get` (read) and
-  `schedules.create`, `schedules.update`, `schedules.run` (write); `sessions.get`
-  adds a session's `schedule` and `report`, and `sessions.search` filters by
-  `schedule`.
+  `schedules.create`, `schedules.update`, `schedules.run` (write).
 - Roles: the fixed roles are the Planner, Worker, Curator and operator; each prompt
   schedule is a role, its name (the Auditor's, `auditor`), to which issues can be
   assigned; a script schedule's runs have the role `script`. msm checks an issue's
@@ -95,8 +87,6 @@ Also:
 - `10km doctor` warns about an enabled schedule whose prompt file isn't in the
   central loop worktree or whose script's program isn't found, and about a
   disabled one with open issues assigned to it (which `10km status` marks too).
-- A session's `report` (`msm session update <name> '{"report": ...}'`), the
-  outcome of a schedule's run.
 - `10km status` lists the schedules, with when each is next due and its last run.
 - A prompt schedule waits, still due and without a failed launch, until its file is
   in the curated loop worktree, so an operator session can add both the file and

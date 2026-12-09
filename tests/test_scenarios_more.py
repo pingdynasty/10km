@@ -50,10 +50,10 @@ class TestOffPhaseCurator(ScenarioCase):
                    and "smoke learning" in (self.show("main", "LEARNINGS.md", "loop") or "")
                    and self.loop.msm("loop", "get")["current_cycle"] == 2,  # after the Curator
                    **settings)
-        auditors = self.loop.msm("session", "list", '{"schedule": "auditor"}')
+        auditors = self.loop.msm("session", "list", '{"role": "auditor"}')
         self.assertTrue(auditors)  # @cycles 1: one run per cycle
-        self.assertEqual({(a["report"], a["closed"]) for a in auditors if a["status"] != "active"},
-                         {("ok", True)})
+        self.assertEqual({(a["status"], a["closed"]) for a in auditors if a["status"] != "active"},
+                         {("done", True)})
         self.assertEqual(self.loop.msm("schedule", "get", "auditor")["last_session"],
                          auditors[-1]["name"])
         loop = self.loop.msm("loop", "get")

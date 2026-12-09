@@ -168,8 +168,7 @@ PRAGMA user_version = 4;
 
 def to_v5(con):
     """The loop database as 10km creates it now (schema 5, R414): the loop without
-    last_audit, sessions with schedule (`auditor` for Auditor sessions) and report, the
-    schedules table with msm init's `auditor` row, and no audits table."""
+    last_audit, the schedules table with msm init's `auditor` row, and no audits table."""
     con.executescript("""
 CREATE TABLE loop_v5 (id INTEGER PRIMARY KEY CHECK (id = 1), current_cycle INTEGER NOT NULL,
   last_issue INTEGER NOT NULL DEFAULT 0, phase TEXT NOT NULL, stopped INTEGER NOT NULL, reason TEXT,
@@ -177,9 +176,6 @@ CREATE TABLE loop_v5 (id INTEGER PRIMARY KEY CHECK (id = 1), current_cycle INTEG
 INSERT INTO loop_v5 SELECT id, current_cycle, last_issue, phase, stopped, reason, updated_at FROM loop;
 DROP TABLE loop;
 ALTER TABLE loop_v5 RENAME TO loop;
-ALTER TABLE sessions ADD COLUMN schedule TEXT;
-ALTER TABLE sessions ADD COLUMN report TEXT;
-UPDATE sessions SET schedule = 'auditor' WHERE role = 'auditor';
 CREATE TABLE schedules (name TEXT PRIMARY KEY, times TEXT NOT NULL, timezone TEXT, run TEXT NOT NULL,
   timeout INTEGER, enabled INTEGER NOT NULL DEFAULT 1, due_at TEXT, last_session TEXT,
   created_at TEXT NOT NULL);

@@ -68,9 +68,9 @@ class TestStatus(LoopCase):
                          "ended_at = '2026-11-14T22:05:00Z' WHERE name = ?", (op,))
             m.db.execute("UPDATE schedules SET due_at = '2026-11-16T07:00:00Z', "
                          "last_session = 'auditor1-x'")
-            m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed, "
-                         "schedule) VALUES ('auditor1-x', 'auditor', 'done', '2025-11-14T22:05:00Z', "
-                         "'2025-11-14T22:30:00Z', 1, 'auditor')")
+            m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed) "
+                         "VALUES ('auditor1-x', 'auditor', 'done', '2025-11-14T22:05:00Z', "
+                         "'2025-11-14T22:30:00Z', 1)")
         project = self.cfg.repo_path("project")
         env = dict(os.environ, GIT_COMMITTER_DATE="2026-11-15T17:53:10Z",
                    GIT_AUTHOR_DATE="2026-11-15T17:53:10Z")

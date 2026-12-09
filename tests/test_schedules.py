@@ -212,7 +212,8 @@ class TestMsmSchedules(LoopCase):
         with self.m() as m:
             run = m.session_create("digest", None, self.cfg.root)
         self.assertRegex(run["name"], rf"^schedule-digest-1-{testenv.SUFFIX}$")  # R122 R124
-        self.assertEqual((run["role"], run["schedule"], run["kind"]), ("digest", "digest", None))
+        self.assertEqual((run["role"], run["kind"]), ("digest", None))
+        self.assertEqual(self.run_msm("schedule", "get", "digest")["last_session"], run["name"])
         with msm.transaction(self.cfg.db, caller=run["name"]) as m:
             issue = m.create("issue", {"type": "backlog", "title": "t", "assignee_role": "planner"})
         self.assertEqual(issue["assigner_role"], "digest")  # its role, the schedule's name
@@ -252,7 +253,8 @@ class TestMsmSchedules(LoopCase):
             {"name": "digest", "times": ["@daily"], "run": "prompt p.md"}))
         with self.m() as m:  # stopped: a script runs, a prompt doesn't
             s = m.session_create("script", "health", self.cfg.root)
-            self.assertEqual((s["kind"], s["schedule"], s["role"]), ("script", "health", "script"))
+            self.assertEqual((s["kind"], s["role"]), ("script", "script"))
+            self.assertEqual(msm.schedule_of(s["name"]), "health")
             self.assertRegex(s["name"], rf"^schedule-health-1-{testenv.SUFFIX}$")
             for args, code in ((("digest",), msm.EPERM), (("auditor",), msm.EPERM),
                                (("script", "health"), msm.EPERM),   # one open run
@@ -325,12 +327,12 @@ class TestDispatchOrder(PassCase):
         p = dispatch.Pass(self.cfg, now=self.NOW)
         self.assertEqual(self.order(p, refuse={"digest"}), ["digest", "health", "curator", "planner"])
 
-    def test_after_a_run_without_a_report_it_goes_last(self):  # R325 R417
+    def test_after_a_run_that_expired_it_goes_last(self):  # R325 R417
         self.start_loop()
         with self.m() as m:
-            m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed, "
-                         "schedule) VALUES ('auditor1-x', 'auditor', 'expired', "
-                         "'2026-11-14T10:00:00Z', '2026-11-14T11:00:00Z', 1, 'auditor')")
+            m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed) "
+                         "VALUES ('auditor1-x', 'auditor', 'expired', "
+                         "'2026-11-14T10:00:00Z', '2026-11-14T11:00:00Z', 1)")
             m.db.execute("UPDATE schedules SET last_session = 'auditor1-x' WHERE name = 'auditor'")
         self.due_at("auditor", self.NOW - timedelta(hours=1))
         self.schedule("health", ["@hourly"])
@@ -339,7 +341,7 @@ class TestDispatchOrder(PassCase):
         self.due_at("health", self.NOW + timedelta(minutes=1))
         self.assertEqual(self.order(p), ["curator", "planner", "auditor"])
         with self.m() as m:
-            m.db.execute("UPDATE sessions SET report = 'r' WHERE name = 'auditor1-x'")
+            m.db.execute("UPDATE sessions SET status = 'done' WHERE name = 'auditor1-x'")
         self.assertEqual(self.order(p), ["auditor", "curator", "planner"])
 
     def test_not_due_disabled_open_or_a_prompt_while_stopped(self):  # R417 R418
@@ -378,9 +380,8 @@ class TestDispatchOrder(PassCase):
         self.assertEqual(self.order(p), ["auditor", "curator", "planner"])  # 1 + 2
         self.assertEqual(self.get("auditor")["due_at"], cron.iso(self.NOW))
         with self.m() as m:  # its last run: in cycle 3, by its session
-            m.db.execute("INSERT INTO sessions (name, role, cycle, status, started_at, closed, "
-                         "schedule, report) VALUES ('auditor1-x', 'auditor', 3, 'done', "
-                         "'2026-11-10T00:00:00Z', 1, 'auditor', 'r')")
+            m.db.execute("INSERT INTO sessions (name, role, cycle, status, started_at, closed) "
+                         "VALUES ('auditor1-x', 'auditor', 3, 'done', '2026-11-10T00:00:00Z', 1)")
             m.db.execute("UPDATE schedules SET due_at = NULL, last_session = 'auditor1-x'")
         self.current(4)
         self.assertEqual(self.order(p), ["curator", "planner"])
@@ -397,14 +398,14 @@ class TestDispatchOrder(PassCase):
         p = dispatch.Pass(self.reload(LOOP_AGENT="sleep 30"), now=self.NOW)
         self.assertTrue(p.run_schedule(self.get("digest")))
         [run] = self.sessions("digest")  # R417: its role is the schedule's name
-        self.assertEqual(run["schedule"], "digest")
+        self.assertEqual(run["role"], "digest")
         self.assertTrue(run["handle"].startswith("process:"))
         self.assertTrue(os.path.isdir(os.path.join(run["working_directory"], "loop")))  # worktrees
         with open(os.path.join(run["working_directory"], "prompt.txt")) as f:
             prompt = f.read()
         self.assertIn("Role: digest\n", prompt)  # how it knows its issues (prompts/common.md)
         self.assertIn("Write the digest.", prompt)
-        self.assertIn("put your report on your session", prompt)  # R417
+        self.assertNotIn("report", prompt.split("# Working in a 10km loop")[0])  # no report hint
         self.assertEqual(run["cycle"], 0)  # R417: the loop's current cycle
         s = self.get("digest")
         self.assertEqual((s["last_session"], s["due_at"]),
@@ -436,9 +437,9 @@ class TestDispatchOrder(PassCase):
         with self.m() as m:
             for i in range(3):  # three quick deaths of broken's runs
                 at = self.NOW - timedelta(seconds=150 - 40 * i)  # the newest a minute ago
-                m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed, "
-                             "schedule) VALUES (?, 'broken', 'expired', ?, ?, 1, 'broken')",
-                             (f"broken{i + 1}-x", cron.iso(at), cron.iso(at + timedelta(seconds=10))))
+                m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed) "
+                             "VALUES (?, 'broken', 'expired', ?, ?, 1)",
+                             (f"schedule-broken-{i + 1}-abcdefgh", cron.iso(at), cron.iso(at + timedelta(seconds=10))))
         p = dispatch.Pass(self.cfg, now=self.NOW)
         self.assertTrue(p.held("broken"))  # per role: a prompt schedule's name
         self.assertFalse(p.held("fine"))
@@ -496,7 +497,9 @@ class TestScriptRuns(PassCase):
         out = os.path.join(self.tmp.name, "env.txt")
         run = self.run_script(f"env > {out}; pwd >> {out}; echo all well")
         s = self.session(run["name"])
-        self.assertEqual((s["status"], s["kind"], s["report"]), ("done", "script", "all well\n"))
+        self.assertEqual((s["status"], s["kind"]), ("done", "script"))
+        with open(os.path.join(run["working_directory"], "agent.log")) as f:
+            self.assertIn("all well\n", f.read())  # its output: the session's agent.log
         with open(out) as f:
             text = f.read()
         self.assertIn(f"LOOP_SESSION={run['name']}\n", text)
@@ -515,9 +518,9 @@ class TestScriptRuns(PassCase):
         with open(self.cfg.usage_log if os.path.exists(self.cfg.usage_log) else os.devnull) as f:
             self.assertNotIn(run["name"], f.read())  # no harness, no usage line
 
-    def test_a_silent_script_still_has_a_report(self):  # R419 R325
+    def test_a_silent_script_is_done(self):  # R419
         run = self.run_script("true")
-        self.assertEqual(self.session(run["name"])["report"], "(no output; exit status 0)")
+        self.assertEqual(self.session(run["name"])["status"], "done")
 
     def test_what_it_leaves_running_doesnt_keep_it_open(self):  # R419
         run = self.run_script("sleep 60 >/dev/null 2>&1 &")
@@ -530,7 +533,9 @@ class TestScriptRuns(PassCase):
     def test_a_failing_script_is_expired_with_its_output(self):  # R419
         run = self.run_script("echo broken >&2; exit 3")
         s = self.session(run["name"])
-        self.assertEqual((s["status"], s["report"]), ("expired", "broken\n"))
+        self.assertEqual(s["status"], "expired")
+        with open(os.path.join(run["working_directory"], "agent.log")) as f:
+            self.assertIn("broken\n", f.read())
         with open(self.cfg.action_log) as f:
             self.assertIn('"reason": "exit status 3"', f.read())
 
@@ -561,8 +566,8 @@ class TestScriptRuns(PassCase):
                          [(os.getpid(), signal.SIGTERM), (os.getpid(), signal.SIGKILL)])
         s = self.session(run["name"])
         self.assertEqual(s["status"], "expired")
-        self.assertTrue(s["report"].startswith("started\n"), s["report"])
-        self.assertIn("time-out of 60 seconds", s["report"])
+        with open(log) as f:
+            self.assertIn("time-out of 60 seconds", f.read())
         with open(self.cfg.action_log) as f:
             self.assertIn('"reason": "timed out after 60 seconds"', f.read())
 
@@ -697,16 +702,16 @@ class TestReports(PassCase):
         self.assertEqual(active["timeout_secs"], 600)  # the schedule's, as expiry applies it
         [row] = [r for r in data["schedules"] if r["name"] == "digest"]
         self.assertEqual((row["enabled"], row["open_issues"]), (False, 1))
-        self.assertIn("digest: disabled; 1 open issue(s) assigned, waiting", status.text(data))
+        self.assertRegex(status.text(data), r"digest: disabled, last .*\(active\); 1 open issue\(s\) "
+                                            r"assigned, waiting")
 
     def test_status_and_the_read_tools(self):  # R414 M115 M50
         self.start_loop()
         self.schedule("health", ["@hourly"], run="script true")
         with self.m() as m:
             run = m.session_create("script", "health", self.cfg.root)
-            m.session_update(run["name"], {"report": "fine"})
             m.session_status(run["name"], "done")
-            m.schedule_started("health", run["name"], self.NOW)
+            m.schedule_started("health", self.NOW)
             m.db.execute("UPDATE sessions SET started_at = ? WHERE name = ?",
                          (cron.iso(self.NOW), run["name"]))
         data = status.collect(self.cfg, now=cron.iso(self.NOW))
@@ -721,10 +726,9 @@ class TestReports(PassCase):
                          [("auditor", None, ["@cycles 1000000"]), ("health", "done", ["@hourly"])])
         self.assertEqual(tools["schedules.get"]({"name": "health"})["last_session"], run["name"])
         got = tools["sessions.get"]({"name": run["name"]})["session"]
-        self.assertEqual((got["schedule"], got["report"]), ("health", "fine"))
-        found = tools["sessions.search"]({"schedule": "health"})
+        self.assertNotIn("report", got)
+        found = tools["sessions.search"]({"role": "script", "q": "schedule-health-"})
         self.assertEqual([r["name"] for r in found["rows"]], [run["name"]])
-        self.assertEqual(tools["sessions.search"]({"schedule": "auditor"})["total"], 0)
         live = tools["loop.live"]({})
         self.assertEqual([(r["name"], r["enabled"]) for r in live["schedules"]],
                          [("auditor", True), ("health", True)])

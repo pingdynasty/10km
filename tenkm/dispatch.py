@@ -54,14 +54,14 @@ class Pass:
         """R155-R159."""
         with msm.transaction(self.cfg.db) as m:
             active = m.list("session", '{"status": "active"}')
-            limits = {r["name"]: r["timeout"] for r in m.list("schedule")}
+            limits = {r["name"]: r["timeout"] for r in m.list("schedule")}  # R417
         for s in active:
             if s["role"] == "operator":
                 continue
             age = (self.now - parse_time(s["started_at"])).total_seconds()
             handle = s.get("handle")
             launcher = launchers.for_handle(handle) if handle else None
-            if age > (limits.get(s.get("schedule")) or self.cfg.timeout(s["role"])):  # R417
+            if age > (limits.get(msm.session_schedule(s)) or self.cfg.timeout(s["role"])):  # R417
                 stopped = launcher is not None and launcher.stop(self.cfg, handle)
                 self.expire(s["name"], "timed out")
                 if not stopped:
@@ -316,7 +316,7 @@ class Pass:
 
     def started(self, m, schedule, name):
         """R416: record a schedule's run, once launched."""
-        m.schedule_started(schedule["name"], name, self.now)
+        m.schedule_started(schedule["name"], self.now)
 
     def launch_script(self, role, schedule):
         """R419: a schedule's script run, as a session without worktrees, by
@@ -398,10 +398,6 @@ class Pass:
         if schedule is not None:
             own = os.path.join(loop, schedule["run"][len("prompt "):].strip())
             paths.append(own)
-            if schedule["name"] != msm.AUDITOR:  # R417: what decides its turn next time (R325)
-                parts.append(f"You are a run of the schedule {schedule['name']}. When you have "
-                             "finished, put your report on your session: `msm session update "
-                             "\"$LOOP_SESSION\" '{\"report\": \"...\"}'`.\n")
         else:
             paths.append(os.path.join(loop, "prompts", f"{role}.md"))
         for path in paths:
@@ -458,19 +454,19 @@ class Pass:
         """R417, R325: the due schedules, in the order this pass tries them, as
         (schedule, whether it goes before the Curator). Due: enabled, due_at passed, no
         open run of it, and, for a prompt, the loop not stopped (R418). The longest
-        overdue first, after those whose last run ended without a report, which go
-        after the phase's role."""
+        overdue first, after those whose last run expired, which go after the phase's
+        role, so a failing schedule doesn't starve the others."""
         rows = []
         for s in m.list("schedule", '{"enabled": true}'):
             if not s["due_at"] or parse_time(s["due_at"]) > self.now:
                 continue
-            if m.one("SELECT 1 FROM sessions WHERE schedule = ? AND closed = 0", s["name"]):
+            if m.open_run(s):
                 continue
             if stopped and not s["run"].startswith("script "):
                 continue
             if not self.prompt_ready(s):
                 continue
-            rows.append((self.ended_without_report(m, s), s["due_at"], s["name"], s))
+            rows.append((self.last_run_expired(m, s), s["due_at"], s["name"], s))
         return [(r[3], not r[0]) for r in sorted(rows, key=lambda r: r[:3])]
 
     def run_one(self, candidates):
@@ -490,13 +486,13 @@ class Pass:
         return os.path.isfile(os.path.join(self.cfg.central, "loop", file))
 
     @staticmethod
-    def ended_without_report(m, schedule):
-        """Whether the schedule's last run ended (done or expired) with no report on its
-        session, so its next run waits its turn (R325)."""
+    def last_run_expired(m, schedule):
+        """Whether the schedule's last run expired (failed, timed out, or never
+        launched), so its next run waits its turn (R325)."""
         if not schedule["last_session"]:
             return False
-        row = m.one("SELECT status, report FROM sessions WHERE name = ?", schedule["last_session"])
-        return row is not None and row["status"] != "active" and not row["report"]
+        row = m.one("SELECT status FROM sessions WHERE name = ?", schedule["last_session"])
+        return row is not None and row["status"] == "expired"
 
     def run_schedule(self, schedule):
         if schedule["run"].startswith("script "):
@@ -533,7 +529,7 @@ class Pass:
         elif loop["phase"] == "execute":
             while self.launch("worker"):
                 pass
-        if not started:  # last, after a run without a report (R325)
+        if not started:  # last, after a run that expired (R325)
             self.run_one(s for s, first in due if not first)
 
     def flush(self):

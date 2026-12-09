@@ -96,8 +96,8 @@ NOW = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
 AUDITORS = (("auditor1-aaaa", "2026-11-10T07:00:00Z", "2026-11-10T08:00:00Z", "done", 1),
             ("auditor2-bbbb", "2026-11-12T07:00:00Z", "2026-11-12T07:30:00Z", "expired", 1),
             ("auditor3-cccc", "2026-11-18T06:00:00Z", "2026-11-18T07:00:00Z", "done", 0))
-# (id, period from, period to, summary, created_at): during auditor1; after auditor2 ended
-# (onto it, the newest before); during auditor3; before any Auditor session (dropped).
+# (id, period from, period to, summary, created_at)
+# (all dropped by the migration; the backup keeps them).
 AUDITS = ((1, "2026-11-01T00:00:00Z", "2026-11-10T07:00:00Z", "first", "2026-11-10T07:50:00Z"),
           (2, "2026-11-10T07:00:00Z", "2026-11-12T07:00:00Z", "late", "2026-11-12T09:00:00Z"),
           (3, "2026-11-12T07:00:00Z", "2026-11-18T06:00:00Z", "third", "2026-11-18T06:40:00Z"),
@@ -198,21 +198,14 @@ class TestMigration(MigrateCase):
                          ("agent --model x", "1200"))  # renamed
         self.assertIn("LOOP_AGENT", self.stored())   # the other settings stay
 
-    def test_audits_become_their_sessions_reports(self):  # R417
+    def test_audits_are_dropped(self):
         result = self.migrate()
-        self.assertEqual((result["reports"], result["dropped"]), (3, 1))
-        self.assertEqual(self.session("auditor1-aaaa")["report"],
-                         "Audit 1 (2026-11-01T00:00:00Z to 2026-11-10T07:00:00Z)\n\nfirst")
-        self.assertEqual(self.session("auditor2-bbbb")["report"],
-                         "Audit 2 (2026-11-10T07:00:00Z to 2026-11-12T07:00:00Z)\n\nlate")
-        self.assertEqual(self.session("auditor3-cccc")["report"],
-                         "Audit 3 (2026-11-12T07:00:00Z to 2026-11-18T06:00:00Z)\n\nthird")
-        self.assertIsNone(self.session("operator-alice-aaaa")["report"])
+        self.assertEqual(result["audits_dropped"], 4)  # the backup keeps them
         with msm.transaction(self.cfg.db) as m:
-            self.assertEqual({s["name"]: s["schedule"] for s in m.list("session")},
-                             {"auditor1-aaaa": "auditor", "auditor2-bbbb": "auditor",
-                              "auditor3-cccc": "auditor", "operator-alice-aaaa": None})
             self.assertIsNone(m.one("SELECT name FROM sqlite_master WHERE name = 'audits'"))
+            self.assertEqual({s["name"]: s["role"] for s in m.list("session")},
+                             {"auditor1-aaaa": "auditor", "auditor2-bbbb": "auditor",
+                              "auditor3-cccc": "auditor", "operator-alice-aaaa": "operator"})
 
     def test_rows_kept_and_the_schema_is_version_5(self):  # R359
         self.migrate()
@@ -236,7 +229,7 @@ class TestMigration(MigrateCase):
                                                 "assignee_role": "auditor"})["assigner_role"], "digest")
         with msm.transaction(self.cfg.db) as m:  # numbered after the migrated ones
             m.session_close("auditor3-cccc")
-            self.assertTrue(m.session_create("auditor")["name"].startswith("schedule-auditor-4-"))
+            self.assertTrue(m.session_create("auditor")["name"].startswith("schedule-auditor-1-"))  # by name
 
     def test_old_defaults_when_the_settings_were_never_set(self):
         stored = {k: v for k, v in self.stored().items() if k not in migrate.OLD_SETTINGS}
@@ -263,7 +256,7 @@ class TestMigration(MigrateCase):
         with sqlite3.connect(self.cfg.db) as db:
             db.execute("DELETE FROM sessions WHERE role = 'auditor'")
         result = self.migrate()
-        self.assertEqual((result["reports"], result["dropped"]), (0, 4))
+        self.assertEqual(result["audits_dropped"], 4)
         s = self.schedule()
         self.assertIsNone(s["last_session"])
         self.assertEqual(s["due_at"], cron.iso(cron.next_time(s["times"], s["timezone"], NOW)))
@@ -280,10 +273,10 @@ class TestMigration(MigrateCase):
 
     def test_idempotent(self):
         first = init.run(self.cfg, migrate=True)
-        schedule, report = self.schedule(), self.session("auditor1-aaaa")["report"]
+        schedule, session = self.schedule(), self.session("auditor1-aaaa")
         again = init.run(self.cfg, migrate=True)
         self.assertEqual((first["database"], again["database"]), ("migrated", "existing"))
-        self.assertEqual((self.schedule(), self.session("auditor1-aaaa")["report"]), (schedule, report))
+        self.assertEqual((self.schedule(), self.session("auditor1-aaaa")), (schedule, session))
         self.assertEqual(len(self.backups()), 1)
 
     def test_a_failure_before_the_commit_changes_nothing(self):

@@ -7,9 +7,8 @@ T = "tests/test_requirements_auditor.py"
 MAP = {
     "R260": f"{T}:TestAuditorLaunch.test_auditor_is_launched_with_its_session_name_and_prompt",
     "R261": (A, "Read your session (`msm session get <session>`)"),
-    "R262": [f"{T}:TestAuditorLaunch.test_auditor_is_launched_with_its_session_name_and_prompt",
-             (A, "the last audit: the `report` of the newest earlier Auditor session that has one")],
-    "R263": (A, "LEARNINGS.md, the open issues assigned to your role"),
+    "R262": f"{T}:TestAuditorLaunch.test_auditor_is_launched_with_its_session_name_and_prompt",
+    "R263": (A, "LEARNINGS.md, the open issues"),
     "R264": [("prompts/common.md", "Unless you are a Worker, read the open issues assigned to your "
                                    "role, whatever their type"),
              "tests/test_schedules.py:TestDispatchOrder.test_a_prompt_run_and_its_state",
@@ -50,8 +49,8 @@ MAP = {
     "R279": [(A, "Fix what you can and commit to your session branch"),
              (A, "For what you can't fix, create backlog items or escalations.")],
     "R280": (A, "Add to LEARNINGS.md only learnings that are general"),
-    "R281": ["tests/test_msm.py:MsmTest.test_auditor_naming_and_report",
-             (A, "Put your report on your session")],
+    "R281": [(A, "Fix what you can and commit to your session branch"),
+             (A, "For what you can't fix, create backlog items or escalations.")],
     "R282": f"{T}:TestAuditorLaunch.test_no_auditor_until_the_previous_audit_is_curated",
     "R322": (A, "answered issues raised by Auditors (`msm issue list '{\"status\":\"answered\",\"assigner_role\":\"auditor\"}'`)"),
     "R323": (A, "Issues left answered for long"),

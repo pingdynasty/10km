@@ -250,14 +250,14 @@ class MsmTest(unittest.TestCase):
         self.assertIsNone(loop_actions[2]["session"])
         self.assertTrue(all(x["at"] for x in loop_actions))
 
-    def test_auditor_naming_and_report(self):  # R93 R124 R417
+    def test_auditor_naming(self):  # R93 R124 R417
         self.ok("loop", "start")
         a = self.ok("session", "create", "auditor")
         self.assertTrue(a["name"].startswith("schedule-auditor-1-"))
-        self.assertEqual((a["schedule"], a["kind"], a["report"]), ("auditor", None, None))
+        self.assertEqual((a["role"], a["kind"]), ("auditor", None))
+        self.assertEqual(self.ok("schedule", "get", "auditor")["last_session"], a["name"])
         self.fails(2, "session", "create", "auditor")
-        s = self.ok("session", "update", a["name"], json.dumps({"report": "# Audit\n\nGreen."}))
-        self.assertEqual(s["report"], "# Audit\n\nGreen.")
+        self.fails(1, "session", "update", a["name"], json.dumps({"report": "r"}))  # no reports
         self.ok("session", "done", a["name"])
         self.fails(2, "session", "create", "auditor")  # done but open: not yet curated
         self.close(a["name"])
