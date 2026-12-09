@@ -5,8 +5,8 @@ A schedule's `times` is a list of strings, any of which fires:
 - a 5-field cron expression, `minute hour day-of-month month day-of-week`, each
   field `*`, a number, a range `a-b`, a step `*/n` or `a-b/n`, or a list of
   those separated by commas; day of week 0-7, 0 and 7 being Sunday. As in Vixie
-  cron, when both day fields are restricted, a day matching either one matches,
-  and a day field starting with `*` (`*/2` too) is unrestricted. An expression
+  cron, a day matching either day field matches, unless one of them starts with
+  `*` (`*`, `*/2`): then a day must match both. An expression
   that never fires (`0 0 30 2 *`) is refused;
 - a macro: `@hourly`, `@daily`, `@weekly` (Sunday) or `@monthly`;
 - `@cycles N`: every N curated cycles; it has no clock time.
@@ -56,7 +56,7 @@ def _field(text, low, high, what):
             first = _number(part, low, high, what)
             last = high if step > 1 else first
         values.update(range(first, last + 1, step))
-    return values, text.startswith("*")  # Vixie cron: `*/2` is unrestricted too
+    return values, text.startswith("*")  # Vixie cron: a `*`-led field switches OR to AND
 
 
 def parse_cron(text):
@@ -123,8 +123,8 @@ def _next_one(spec, tz, after):
     for _ in range(HORIZON_DAYS):
         if day.month in months:
             weekday = (day.weekday() + 1) % 7  # cron: Sunday 0
-            if days_any or weekdays_any:
-                match = (days_any or day.day in days) and (weekdays_any or weekday in weekdays)
+            if days_any or weekdays_any:  # Vixie: a `*`-led day field means AND
+                match = day.day in days and weekday in weekdays
             else:
                 match = day.day in days or weekday in weekdays
             if match:

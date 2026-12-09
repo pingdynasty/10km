@@ -24,6 +24,7 @@ MAP = {
              ORDER + "test_not_due_disabled_open_or_a_prompt_while_stopped",
              ORDER + "test_one_that_cant_start_doesnt_hold_up_the_others",
              ORDER + "test_launch_backoff_is_per_schedule",
+             ORDER + "test_a_schedules_notices_are_its_own",
              "tests/test_requirements_auditor.py:TestAuditorLaunch."
              "test_no_auditor_until_the_previous_audit_is_curated"],
     "R421": [MSM + "test_session_create_for_a_schedule", MSM + "test_agents_use_them_as_the_operator_does",

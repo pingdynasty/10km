@@ -21,8 +21,8 @@ import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from testenv import BIN  # noqa: E402
 from test_loop import LoopCase  # noqa: E402
 from test_scripts import ScriptCase  # noqa: E402
-from tenkm import (control, cron, curate, dispatch, loopdata, msm, schedrun, sessions,  # noqa: E402
-                   status)
+from tenkm import (control, cron, curate, dispatch, loopdata, msm, notify, schedrun,  # noqa: E402
+                   sessions, status)
 from tenkm.launchers import process  # noqa: E402
 
 
@@ -76,9 +76,17 @@ class TestCron(unittest.TestCase):
         self.assertIsNone(cron.next_time(["0 0 31 2 *"], None, utc(2026, 1, 1)))  # never comes
 
     def test_vixie_day_fields(self):  # R416
-        # `*/2` day of month is unrestricted for the OR rule: only Mondays match.
-        self.assertEqual(cron.next_time(["0 6 */2 * 1"], None, utc(2026, 11, 14)),
-                         utc(2026, 11, 16, 6, 0))
+        # A `*`-led day field switches OR to AND; its values still count.
+        after = utc(2026, 11, 14)  # a Saturday
+        for times, want in ((["0 6 */2 * 1"], utc(2026, 11, 23, 6, 0)),   # odd day and Monday
+                            (["0 0 */2 * *"], utc(2026, 11, 15)),          # odd days only
+                            (["0 0 * * */2"], utc(2026, 11, 15)),          # Sun, Tue, Thu, Sat
+                            (["0 0 */10 * 1"], utc(2026, 12, 21)),         # 1, 11, 21, 31 and Monday
+                            (["0 0 13 * 5"], utc(2026, 11, 20))):          # both restricted: OR
+            with self.subTest(times=times):
+                self.assertEqual(cron.next_time(times, None, after), want)
+        self.assertEqual(cron.next_time(["0 0 */2 * *"], None, utc(2026, 11, 15)), utc(2026, 11, 17))
+        self.assertEqual(cron.next_time(["0 0 * * */2"], None, utc(2026, 11, 15)), utc(2026, 11, 17))
         self.assertEqual(cron.next_time(["0 0 29 2 *"], None, utc(2097, 3, 1)),
                          utc(2104, 2, 29, 0, 0))  # 2100 is no leap year
 
@@ -389,8 +397,8 @@ class TestDispatchOrder(PassCase):
         p = dispatch.Pass(self.cfg, now=self.NOW)
         self.assertEqual(self.order(p), ["curator", "planner"])
         self.assertEqual([n[0] for n in p.notices], ["Schedule digest waits for its prompt"])
-        self.assertEqual(p.notices[0][2:], ("passive", "schedule-prompt-missing-digest"))
-        self.assertEqual(dispatch.launch_failures(self.cfg, "scheduled"), [])  # no failed launch
+        self.assertEqual(p.notices[0][2:], ("passive", "schedule-prompt-missing-digest:"))
+        self.assertEqual(dispatch.launch_failures(self.cfg, "scheduled:digest"), [])  # no failed launch
         self.assertEqual(self.sessions("scheduled"), [])
         self.schedule("digest-b", ["@daily"], run="prompt prompts/digest.md")  # writes the file
         p = dispatch.Pass(self.cfg, now=self.NOW)
@@ -412,6 +420,20 @@ class TestDispatchOrder(PassCase):
         self.assertFalse(p.held(dispatch.backoff_key("scheduled", self.get("fine"))))
         self.assertEqual([n[0] for n in p.notices], ["schedule broken launches held: 3 quick deaths"])
         self.assertEqual(dispatch.backoff_key("auditor", self.get("auditor")), "auditor")
+
+    def test_a_schedules_notices_are_its_own(self):  # R401 R426 R434
+        """Forgetting `ab`'s notices keeps `ab-c`'s: keys end in `:`, which names can't hold."""
+        for name in ("ab", "ab-c"):
+            self.schedule(name, ["@hourly"], run="script true")
+        sent = {"launch-held-scheduled:ab-c:ab-c1-x": "t", dispatch.start_failed_key("ab-c"): "t",
+                "schedule-prompt-missing-ab-c:": "t"}
+        notify._save(self.cfg, dict(sent))
+        p = dispatch.Pass(self.cfg, now=self.NOW)
+        self.assertFalse(p.held(dispatch.backoff_key("scheduled", self.get("ab"))))  # forgets ab's
+        self.assertTrue(p.prompt_ready(self.get("ab")))
+        with mock.patch.object(dispatch.process, "spawn", return_value="process:999999999:x"):
+            self.assertTrue(p.run_schedule(self.get("ab")))   # a start forgets ab's start failure
+        self.assertEqual(notify._load(self.cfg), sent)
 
     def test_the_schedules_time_out(self):  # R430
         self.start_loop()
@@ -522,7 +544,7 @@ class TestScriptRuns(PassCase):
             self.assertFalse(p.run_schedule(self.get("job")))
         self.assertEqual(self.get("job")["due_at"], "2026-11-14T13:00:00Z")
         self.assertEqual([(n[0], n[3]) for n in p.notices],
-                         [("Schedule job couldn't start its script", "schedule-start-failed-job")])
+                         [("Schedule job couldn't start its script", "schedule-start-failed-job:")])
         [s] = [s for s in self.sessions("scheduled", closed=True)]
         self.assertEqual(s["status"], "expired")
 

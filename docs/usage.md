@@ -215,7 +215,7 @@ msm schedule remove <name>
 A schedule's fields:
 
 - `name`: lower case, `[a-z][a-z0-9-]*`, unique, not ending in a digit; not a role (`planner`, `worker`, `curator`, `operator`), `scheduled` or `cycle`, nor starting `cycle<digit>` or `operator-`. Its runs are sessions named after it, `<name><n>-<random>` (the Auditor's are `auditor<n>-<random>`), with role `scheduled` (`auditor` for the Auditor's) and `schedule` set to it.
-- `times`: a list, any of which fires: 5-field cron expressions (`minute hour day-of-month month day-of-week`, with numbers, `*`, lists, ranges and steps; Sunday is 0 or 7; with both day fields restricted, either matches, and one starting with `*`, as `*/2`, counts as unrestricted; an expression that never fires, such as `0 0 30 2 *`, is refused), `@hourly`, `@daily`, `@weekly`, `@monthly`, and `@cycles N`, every N curated cycles.
+- `times`: a list, any of which fires: 5-field cron expressions (`minute hour day-of-month month day-of-week`, with numbers, `*`, lists, ranges and steps; Sunday is 0 or 7; a day matching either day field matches, but when one of them starts with `*` (`*`, `*/2`) this switches from OR to AND, as in Vixie cron; an expression that never fires, such as `0 0 30 2 *`, is refused), `@hourly`, `@daily`, `@weekly`, `@monthly`, and `@cycles N`, every N curated cycles.
 - `timezone`: the IANA zone `times` are read in, e.g. `Europe/Oslo`; null is UTC.
 - `run`: `prompt <file>` or `script <command>` (below).
 - `timeout`: seconds; its runs' time-out instead of their role's (`AUDITOR_TIMEOUT`, or `SESSION_TIMEOUT`).

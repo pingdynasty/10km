@@ -223,7 +223,8 @@ class Pass:
         if limit <= 0:
             return False
         streak = self.streaks[role] = self.quick_deaths(role)
-        prefix = f"launch-held-{role}-"
+        # A schedule's ends in `:`, which names can't hold, so `ab` doesn't forget `ab-c`.
+        prefix = f"launch-held-{role}:" if role.startswith("scheduled:") else f"launch-held-{role}-"
         label = f"schedule {role[len('scheduled:'):]}" if role.startswith("scheduled:") else role
         if len(streak) < limit:
             notify.forget(self.cfg, prefix)
@@ -349,7 +350,7 @@ class Pass:
         with msm.transaction(self.cfg.db) as m:
             m.session_update(name, {"handle": handle})
             self.started(m, schedule, name)
-        notify.forget(self.cfg, f"schedule-start-failed-{schedule['name']}")
+        notify.forget(self.cfg, start_failed_key(schedule["name"]))
         log(f"launched {name} ({handle})")
         return True
 
@@ -364,7 +365,7 @@ class Pass:
             m.schedule_set_due(name, cron.next_time(json.loads(row["times"]), row["timezone"],
                                                     self.now))
         self.notice(f"Schedule {name} couldn't start its script", f"{error}. It runs again "
-                    "at its next time.", key=f"schedule-start-failed-{name}")
+                    "at its next time.", key=start_failed_key(name))
 
     def close_scripts(self):
         """R427: close the script runs that have ended. Closing stops what they left
@@ -492,7 +493,7 @@ class Pass:
         if not schedule["run"].startswith("prompt "):
             return True
         file = schedule["run"][len("prompt "):].strip()
-        key = f"schedule-prompt-missing-{schedule['name']}"
+        key = f"schedule-prompt-missing-{schedule['name']}:"  # `:` ends it (as start_failed_key)
         if os.path.isfile(os.path.join(self.cfg.central, "loop", file)):
             notify.forget(self.cfg, key)
             return True
@@ -553,6 +554,12 @@ class Pass:
     def flush(self):
         for title, body, priority, key in self.notices:
             notify.send(self.cfg, title, body, priority, key)
+
+
+def start_failed_key(name):
+    """The notice key of a schedule's failed script start, ending in `:`, which names
+    can't hold, so forgetting it (a prefix) forgets only this one."""
+    return f"schedule-start-failed-{name}:"
 
 
 def backoff_key(role, schedule):
