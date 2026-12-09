@@ -11,9 +11,9 @@ MAP = {
              "tests/test_loop.py:TestDispatch.test_unstopped_escalation_has_no_number_in_its_title",
              "tests/test_budget.py:TestBudgetCheck.test_at_the_budget_stop_escalate_and_notify_once",
              "tests/test_mcp_write.py:TestArgv.test_each_tool_runs_its_command"],
-    "R409": ["tests/test_requirements_msm.py:TestIssuesAndAudits."
+    "R409": ["tests/test_requirements_msm.py:TestIssues."
              "test_issue_ids_are_numbers_from_last_issue_never_reused",
-             "tests/test_requirements_msm.py:TestIssuesAndAudits.test_issue_get_and_update",
+             "tests/test_requirements_msm.py:TestIssues.test_issue_get_and_update",
              "tests/test_loop.py:TestDispatch.test_unstopped_escalation_has_no_number_in_its_title",
              "tests/test_budget.py:TestBudgetCheck.test_a_budget_still_reached_stops_the_loop_again",
              "tests/test_status_json.py:TestCollect.test_operator_escalations_and_answers",

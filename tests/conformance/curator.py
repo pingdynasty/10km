@@ -89,7 +89,8 @@ MAP = {
     "R228": (P, "Read the plan, goals, the open issues assigned to Curators"),
     "R229": (P, "Read the plan, goals, the open issues assigned to Curators, whatever their type "
                 "(`msm issue list '{\"status\":\"open\",\"assignee_role\":\"curator\"}'`), "
-                "the cycle (`msm cycle get`) and audits since it was planned"),
+                "the cycle (`msm cycle get`) and the reports of Auditor sessions since it was "
+                "planned"),
     # Step 6: Evaluate
     "R230": (P, "Evaluate each included Worker session's commits and diffs"),
     "R231": (P, "against its task"),

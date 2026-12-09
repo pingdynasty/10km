@@ -3,7 +3,7 @@ SECTION = "Dispatcher"
 
 D = "tests/test_scripts.py:TestDispatchScript."
 L = "tests/test_loop.py:TestDispatch."
-A = "tests/test_loop.py:TestAuditorDue."
+SCH = "tests/test_schedules.py:"
 RD = "tests/test_requirements_dispatch.py:"
 SC = "tests/test_scenarios.py:"
 RM = "tests/test_requirements_msm.py:"
@@ -70,28 +70,21 @@ MAP = {
     "R137": [D + "test_stopped_loop_launches_nothing", LAUNCHES],
     "R138": [TIME_OUT, STOP_RESUME],
     "R139": [D + "test_stopped_loop_launches_nothing",
-             L + "test_stopped_loop_starts_nothing_and_notifies_nothing", NO_WORK],
+             L + "test_stopped_loop_starts_nothing_and_notifies_nothing", NO_WORK,
+             SCH + "TestScriptRuns.test_runs_while_the_loop_is_stopped_and_holds_no_agents_place"],
     "R140": [D + "test_contributions_get_a_curator_in_any_phase",
              RD + "TestDispatchRules.test_done_auditor_gets_a_curator_in_the_execute_phase",
              OFF_PHASE, RD + "TestDispatchRules.test_curate_phase_launches_a_curator_without_waiting"],
     "R141": LAUNCHES,
     "R142": D + "test_workers_up_to_max_then_as_slots_free",
     "R325": [D + "test_agent_limit_caps_every_role_curator_first",
-             "tests/test_loop.py:TestLaunchOrder.test_a_due_auditor_launches_first",
-             "tests/test_loop.py:TestLaunchOrder.test_at_one_agent_a_due_audit_gets_the_place",
-             "tests/test_loop.py:TestLaunchOrder.test_after_an_auditor_left_no_audit_it_goes_last",
+             SCH + "TestDispatchOrder.test_a_due_run_goes_first_and_one_per_pass",
+             SCH + "TestDispatchOrder.test_after_a_run_without_a_report_it_goes_last",
              D + "test_agent_limit_refuses_the_planner_too"],
     "R326": [D + "test_agents_get_max_tasks_per_cycle_in_their_environment",
              RM + "TestLoopRecord.test_cycle_create_refuses_more_tasks_than_the_limit"],
     "R144": [D + "test_workers_up_to_max_then_as_slots_free",
              D + "test_rerun_launches_nothing_twice"],
-    "R145": [A + "test_daily_time_in_timezone",
-             A + "test_missed_trigger_from_yesterday_is_due_after_midnight",
-             A + "test_cycle_limit",
-             "tests/test_requirements_auditor.py:TestAuditorLaunch."
-             "test_auditor_is_launched_with_its_session_name_and_prompt", OFF_PHASE],
-    "R146": A + "test_either_trigger_can_be_disabled",
-    "R147": A + "test_never_before_first_curated_cycle",
     "R148": [RD + "TestLaunching.test_taken_branch_name_is_tried_three_times", LAUNCHES,
              "tests/test_curate.py:TestGitCalls."
              "test_a_pass_reads_each_repos_setup_once_for_all_its_launches"],
