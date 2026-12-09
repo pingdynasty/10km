@@ -9,9 +9,10 @@ MAP = {
     "R261": (A, "Read your session (`msm session get <session>`)"),
     "R262": [f"{T}:TestAuditorLaunch.test_auditor_is_launched_with_its_session_name_and_prompt",
              (A, "the last audit: the `report` of the newest earlier Auditor session that has one")],
-    "R263": (A, "LEARNINGS.md, the open issues assigned to Auditors"),
-    "R264": [(A, "the open issues assigned to Auditors, whatever their type "
-                 "(`msm issue list '{\"status\":\"open\",\"assignee_role\":\"auditor\"}'`)"),
+    "R263": (A, "LEARNINGS.md, the open issues assigned to your role"),
+    "R264": [("prompts/common.md", "Unless you are a Worker, read the open issues assigned to your "
+                                   "role, whatever their type"),
+             "tests/test_schedules.py:TestDispatchOrder.test_a_prompt_run_and_its_state",
              (A, "all open escalations (`msm issue list '{\"type\":\"escalation\",\"status\":\"open\"}'`)")],
     "R265": [(A, "Time, commits and harness metrics per role and cycle: `10km metrics --json`"),
              (A, "commits per session: `git log --since=<from>")],

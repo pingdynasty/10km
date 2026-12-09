@@ -30,11 +30,10 @@ MAP = {
     "R412": [("prompts/common.md", "Escalate when you need an answer or a decision you can't make "
                                    "yourself"),
              ("prompts/common.md", "A backlog item is one scope"),
-             ("prompts/common.md", "Your role prompt says how you handle the open issues assigned to "
-                                   "your role."),
+             ("prompts/common.md", "handle them as your role prompt says"),
              ("prompts/planner.md", "Read the open issues assigned to Planners, whatever their type"),
              ("prompts/curator.md", "the open issues assigned to Curators, whatever their type"),
-             ("prompts/auditor.md", "the open issues assigned to Auditors, whatever their type"),
+             ("prompts/auditor.md", "the open issues assigned to\n   your role (`prompts/common.md`)"),
              ("prompts/session.md", "Answer the open issues assigned to the operator, whatever their type")],
     "R175": [("prompts/common.md", "`branch`: the branch holding unmerged work (expired, "
                                    "incomplete or rejected), if any."),

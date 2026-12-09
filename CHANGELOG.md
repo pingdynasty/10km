@@ -35,11 +35,14 @@ longer migrated: upgrade a 0.3 loop to 0.4 first. Upgrade in this order:
      on one session are joined, each headed `Audit <id> (<from> to <to>)`); an
      audit older than every Auditor session is dropped (the backup keeps it). The
      `audits` table goes;
-   - sessions gain `schedule` (`auditor` for Auditor sessions) and `report`; the
+   - sessions gain `schedule` (`auditor` for Auditor sessions) and `report`, and
+     sessions and issues lose the checks on their roles (a prompt schedule's name
+     is a role); Auditor sessions keep their role, `auditor`, and their names; the
      loop record's `last_audit` is dropped;
    - after the commit, `AUDIT_TIME`, `AUDIT_TIMEZONE` and `AUDIT_CYCLES_LIMIT` are
-     removed from `config.json` (if that fails, the result says so: remove them
-     with `10km config unset`).
+     removed from `config.json`, and `AUDITOR_AGENT` and `AUDITOR_TIMEOUT` become
+     `SCHEDULE_AGENT` and `SCHEDULE_TIMEOUT` (if that fails, the result says so:
+     change them with `10km config set` and `unset`).
 
    Rerunning it changes nothing. The result lists the schedule it made and any
    setting it couldn't read.
@@ -53,7 +56,9 @@ Also:
   (`msm session update "$LOOP_SESSION" '{"report": "..."}'`) instead of
   `msm audit create`, and reads the last audit from the newest Auditor session's
   `report` (`msm session list '{"schedule":"auditor"}'`); the Curator and the status
-  prompt read audits the same way. `msm audit` is gone. Compare the loop's
+  prompt read audits the same way. `msm audit` is gone. The common prompt now says
+  how every role but the Worker finds the open issues assigned to it (the
+  Dispatcher's preamble has a `Role:` line), so a role prompt needn't. Compare the loop's
   `prompts/auditor.md`, `curator.md`, `status.md`, `common.md` and `kickoff.md` with
   this release's.
 - Over MCP, `audits.list` and `audits.get` are gone, and `loop.live` has
@@ -79,6 +84,16 @@ Also:
   `schedules.create`, `schedules.update`, `schedules.run` (write); `sessions.get`
   adds a session's `schedule` and `report`, and `sessions.search` filters by
   `schedule`.
+- Roles: the fixed roles are the Planner, Worker, Curator and operator; each prompt
+  schedule is a role, its name (the Auditor's, `auditor`), to which issues can be
+  assigned; a script schedule's runs have the role `script`. msm checks an issue's
+  `assignee_role` (a fixed role but `worker`, or a prompt schedule's), and refuses
+  to remove a schedule, or make it a script, while open issues are assigned to it.
+  Runs are named `schedule-<name>-<n>-<random>`.
+- `SCHEDULE_AGENT` and `SCHEDULE_TIMEOUT`, for every prompt schedule's runs (the
+  time-out for script runs too); a schedule's `timeout` wins.
+- `10km doctor` warns about an enabled schedule whose prompt file isn't in the
+  central loop worktree or whose script's program isn't found.
 - A session's `report` (`msm session update <name> '{"report": ...}'`), the
   outcome of a schedule's run.
 - `10km status` lists the schedules, with when each is next due and its last run.
@@ -94,6 +109,8 @@ Also:
   waits for a first curated cycle (R147): it runs at its first time.
 - `msm audit`, the `audits` table and `Loop.last_audit`; Auditor sessions are
   numbered by the `auditor` schedule's sessions (R124).
+- `AUDITOR_AGENT` and `AUDITOR_TIMEOUT`: `SCHEDULE_AGENT` and `SCHEDULE_TIMEOUT`
+  replace them.
 
 ## [0.4.0] - 2026-12-06
 

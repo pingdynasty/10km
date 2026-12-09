@@ -151,9 +151,9 @@ The state machine returns exit status:
 
 ### Role Preconditions
 - **R90** Planner: phase = plan AND not stopped AND no active Planner AND no active Curator
-- **R91** Curator: not stopped AND no active Curator AND (phase = curate OR an inactive operator, Auditor or scheduled prompt-run session exists)
+- **R91** Curator: not stopped AND no active Curator AND (phase = curate OR an inactive operator session or prompt run of a schedule exists)
 - **R92** Worker: phase = execute AND not stopped AND a waiting task exists
-- **R93** Auditor, and any schedule's run (R417): no open session of its schedule AND, for a prompt run, not stopped
+- **R93** A schedule's run (the Auditor's included, R417): no open session of its schedule AND, for a prompt run, not stopped
 - **R94** Operator: always
 
 ### State
@@ -166,7 +166,7 @@ Loop    { current_cycle: number,  # R95
           updated_at: time }
 
 Session { name: string,  # R96
-          role: planner|worker|curator|auditor|scheduled|operator,
+          role: string,
           cycle: number|null,
           status: active|done|expired|cancelled,
           handle: string|null,
@@ -208,8 +208,8 @@ Issue   { id: number,  # R99, R409
           title: string,
           description: string,
           assigner_session: string|null,
-          assigner_role: planner|curator|auditor|scheduled|operator|worker,
-          assignee_role: planner|curator|auditor|operator,
+          assigner_role: string,
+          assignee_role: string,
           severity: low|high|blocking,
           urgent_if: string,
           status: open|answered|resolved,
@@ -260,9 +260,9 @@ When a session is instantiated, these are created:
 **R119** When the agent finishes, the session status is set to done.
 **R120** A session is considered inactive if its status is done or expired and it isn't closed. Closed sessions are neither active nor inactive.
 **R121** Sessions expire after a configurable amount of time.
-**R122** Sessions are named `cycle#-planner|curator|worker#`, `<schedule>#` (`auditor#` for the Auditor), or `operator-username`.
+**R122** Sessions are named `cycle#-planner|curator|worker#`, `schedule-<schedule>-#`, or `operator-username`.
 **R123** The assigned worker number is the number of the cycle's Worker sessions, closed ones included, + 1.
-**R124** The number of a schedule's run (an Auditor's included) is the number of its schedule's sessions, closed ones included, + 1.
+**R124** The number of a schedule's run is the number of its schedule's sessions, closed ones included, + 1.
 **R125** The session name is used as that session's git branch across all repos.
 **R126** A short, unique string of readable characters shall be appended to ensure branch uniqueness.
 e.g. `cycle12-worker3-abcd1234`, `auditor123-abcd2345`, `operator-mars-abcd3456`.
@@ -314,7 +314,7 @@ Then, by phase:
 **R150** If it succeeds it reads the role prompt.
 **R151** It writes the role prompt to a file in the session directory, launches the agent through the configured launcher with the session name and prompt file path in its first message, and records the launcher's handle in the session.
 **R152** The launcher is configured for the loop. **R153** The default process launcher runs an agent command, set by the operator (R14) or specialised for each role:
-**R154** `LOOP|PLANNER|WORKER|CURATOR|AUDITOR_AGENT=...`
+**R154** `LOOP|PLANNER|WORKER|CURATOR|SCHEDULE_AGENT=...`
 
 ### Session Time-out
 **R155** The Dispatcher times out sessions that have run longer than the configured limit. **R156** Operator sessions are never timed out.
@@ -371,7 +371,7 @@ Notes:
 **R319** Only open issues wait for an answer.
 
 ## Escalations
-**R176** Issues can be escalated by any role to the Planner, Auditor or Curator.
+**R176** Issues can be escalated by any role to the Planner, the Curator or a prompt schedule's role (the Auditor's, say).
 **R177** The Planner, Curator, Auditor and the Dispatcher escalate to the operator; Workers escalate to the Planner, Curator or Auditor (R176).
 **R178** The escalation prompt says how to write an escalation to the operator; the common prompt says when (R412).
 
@@ -503,11 +503,11 @@ If the selection includes a Planner session:
 **R282** The Auditor will not run until the previous audit has been curated.
 
 ## Schedules
-**R414** A schedule runs a prompt or a script at its times. A loop has any number, kept with msm (R55, R415), by agents and the operator alike. A name matches `[a-z][a-z0-9-]*`, doesn't end in a digit, and isn't a role's, `scheduled`, `cycle`, or like a cycle's or operator's session name (EINVAL); `due_at`, `last_session` and `created_at` are set only by msm and the Dispatcher (EPERM). `msm schedule due <name>` makes an enabled schedule due now; `10km schedule run <name>` does so and wakes `run-loop`, so a pass comes at once. The `auditor` schedule is built in: `msm init` creates it, daily at 07:00 UTC, running `prompt prompts/auditor.md`; it can be changed or disabled, not removed. The status report lists each schedule, when it is next due and its last run.
+**R414** A schedule runs a prompt or a script at its times. A loop has any number, kept with msm (R55, R415), by agents and the operator alike. A name matches `[a-z][a-z0-9-]*` and isn't `planner`, `worker`, `curator`, `operator` or `script` (EINVAL); `due_at`, `last_session` and `created_at` are set only by msm and the Dispatcher (EPERM). `msm schedule due <name>` makes an enabled schedule due now; `10km schedule run <name>` does so and wakes `run-loop`, so a pass comes at once. The `auditor` schedule is built in: `msm init` creates it, daily at 07:00 UTC, running `prompt prompts/auditor.md`; it can be changed or disabled, not removed. The status report lists each schedule, when it is next due and its last run.
 **R416** `times` are 5-field cron expressions (with Vixie cron's day rules), `@hourly`, `@daily`, `@weekly`, `@monthly` or `@cycles N`, any of which fires, read in `timezone` (IANA; null is UTC); msm refuses times that are invalid or never fire. A schedule is due when it is enabled and `due_at` has passed. msm sets `due_at` to the next time on create, when `times` or `timezone` change, and when it is enabled; when the Dispatcher starts a run it sets `last_session`, and `due_at` to the next time after the start, so a missed time runs once, without backfill. With `@cycles N` it is due once the current cycle is N past its last run's (before its first run, the cycle it was created in).
-**R417** A run is a session of its schedule (`schedule`, in the loop's current cycle), with role `auditor` for the `auditor` schedule's and `scheduled` for the others', and a `report`, its outcome (`msm session update`). A schedule has at most one open run, and at most one schedule's run starts per Dispatcher pass, the longest overdue first (R325); one that can't start doesn't hold up the next, and the launch backoff (R401) of `scheduled` runs is kept per schedule. A `timeout` replaces the role's time-out. `scheduled` runs are assigned no issues: they raise them for the Planner or the operator.
-**R418** A prompt run (`prompt <file>`, relative to the loop repo) is an agent session launched as the Dispatcher launches a role, with the common prompt and the file; the Curator merges it as it merges operator sessions. It starts only while the loop runs and once its file is in the central loop worktree: until then it stays due, and that isn't a failed launch.
-**R419** A script run (`script <command>`) runs the command with `sh -c` in its session's scratch directory, with an agent session's environment but no agent, worktrees or branches, also while the loop is stopped. Its output goes to the session's `agent.log`, whose end is its report; exit status 0 sets it done, any other, or its time-out, expired. It merges nothing and doesn't count toward the concurrent agents; the Dispatcher closes it once it has ended. One that can't start waits for its next time, and the operator is notified once.
+**R417** A prompt schedule is a role, its name: its runs' sessions have that role, and issues may be assigned to it as to the Planner, the Curator or the operator (msm refuses any other assignee, EINVAL); it can't be removed, or made a script, while open issues are assigned to it (EPERM). An assigned issue doesn't make it due. A script schedule's runs have the role `script`. Every run is a session of its schedule (`schedule`, in the loop's current cycle) with a `report`, its outcome (`msm session update`). A schedule has at most one open run, and at most one schedule's run starts per Dispatcher pass, the longest overdue first (R325); one that can't start doesn't hold up the next. Runs take `SCHEDULE_TIMEOUT`, or the schedule's `timeout`.
+**R418** A prompt run (`prompt <file>`, relative to the loop repo) is an agent session launched as the Dispatcher launches a role (by `SCHEDULE_AGENT`), with the common prompt and the file; the Curator merges it as it merges operator sessions. It starts only while the loop runs and once its file is in the central loop worktree: until then it stays due, and that isn't a failed launch.
+**R419** A script run (`script <command>`) runs the command with `sh -c` in its session's scratch directory, with an agent session's environment but no agent, worktrees or branches, also while the loop is stopped. Its output goes to the session's `agent.log`, whose end is its report; exit status 0 sets it done, any other, or its time-out, expired. It merges nothing, doesn't count toward the concurrent agents and has no launch backoff (R401); the Dispatcher closes it once it has ended. One that can't start waits for its next time.
 
 ## Prompts
 **R283** Every role, the common prompt shared by all roles, and some actions (Kickoff, Session, Status, Escalation) have a prompt. **R284** Most prompts can and should be adapted to the project either during Kickoff, or while the loop is running: by the auditor, curator or planner, or operator sessions.

@@ -68,14 +68,9 @@
           ]
         },
         "role": {
-          "enum": [
-            "planner",
-            "worker",
-            "curator",
-            "auditor",
-            "scheduled",
-            "operator",
-            null
+          "type": [
+            "string",
+            "null"
           ]
         },
         "cycle": {
@@ -386,23 +381,15 @@
           ]
         },
         "assigner_role": {
-          "enum": [
-            "planner",
-            "curator",
-            "auditor",
-            "scheduled",
-            "operator",
-            "worker",
-            null
+          "type": [
+            "string",
+            "null"
           ]
         },
         "assignee_role": {
-          "enum": [
-            "planner",
-            "curator",
-            "auditor",
-            "operator",
-            null
+          "type": [
+            "string",
+            "null"
           ]
         },
         "severity": {
