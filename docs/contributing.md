@@ -7,7 +7,8 @@ requirements are in [requirements.md](requirements.md); how a loop is used is in
 ## Layout
 
 - `tenkm/`: the Python library. `msm` (the state machine), config, git, sessions,
-  launchers, notifications, dispatch. Rules live here, not in the CLI.
+  launchers, notifications, dispatch, schedules' times (`cron`) and script runs
+  (`schedrun`). Rules live here, not in the CLI.
 - `bin/`: entry points. Python entry points are thin wrappers over `tenkm`; Bash is
   only for light scripts.
 - `hooks/`: git hooks (Bash).

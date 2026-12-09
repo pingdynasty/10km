@@ -14,6 +14,10 @@ In 10km, agents have four roles:
 
 And there's you, the operator.
 
+The Auditor runs on a schedule, daily by default. The loop can have more schedules,
+each running a prompt as an agent session or a script, at cron times or every few
+cycles ([docs/usage.md](docs/usage.md#schedules)).
+
 You kick off a Monkey loop with goals, deliverables and a high-level plan. If you're
 short on hard specs, don't worry: just tell the loop what you want it to do. You
 can always change it later.

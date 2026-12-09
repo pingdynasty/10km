@@ -53,7 +53,7 @@ Repos and their settings (curated branch, author, remotes) are the git repos in
 |---|---|---|
 | `defaults.env`, in 10km's code | 10km's defaults, for every 10km setting, as `KEY=value` lines | 10km's updates only |
 | `central/loop/loop.env`, in the loop repo | the loop's own settings: `WORKER_GATES`, `VALIDATION_GATES`, `GATE_WAIT`, `CURATOR_CACHE`, `CURATOR_CACHE_VAR`, and the setup the project needs (variables its gates and agents use, such as a tool's location, and additions to `PATH`), sourced as shell into agents' environment at their launch | agents and you, in a session (or kickoff); applies once a Curator merges it |
-| `<root>/.10km/config.json` | the 10km settings you set: time-outs, limits, audit schedule, history, `NOTIFY_CMD`, `LAUNCHER`, `BUDGET_TOTAL`, `PROJECT_NAME`, the agent commands, `AGENT_PATH` | you, with `10km config set` or `10km doctor --fix` (agents' sessions are refused) |
+| `<root>/.10km/config.json` | the 10km settings you set: time-outs, limits, history, `NOTIFY_CMD`, `LAUNCHER`, `BUDGET_TOTAL`, `PROJECT_NAME`, the agent commands, `AGENT_PATH` | you, with `10km config set` or `10km doctor --fix` (agents' sessions are refused) |
 
 A change applies from the next launch of anything: an agent, a Dispatcher pass, a
 `10km` command or a gate, even under a running `run-loop` or `10km mcp`. Running
@@ -196,7 +196,42 @@ msm issue update <id> '{"status": "resolved", "resolution": "Budget raised to 20
 
 An agent that can't start (lapsed credentials, a broken agent command) dies soon after each launch, or its launch fails (say, on a repo without its curated branch), and the Dispatcher would relaunch it every pass. Instead, after `LAUNCH_FAIL_LIMIT` (default 3) quick deaths of a role in a row (a session that expired within `LAUNCH_FAIL_WINDOW` seconds of its launch, default 900, or a launch that failed), it holds that role's launches: for `LAUNCH_BACKOFF` seconds (default 180) after the newest one ended, doubling with each further quick death, up to `LAUNCH_BACKOFF_MAX` (default 1800), then it launches one session of the role at a time until one outlives the window (a trial, so a burst of Workers can't all die at once). The other roles launch as usual. A session of the role that is done or outlives the window ends the streak, and so do `10km resume` and `pause --now` or `stop --now`. It notifies you (critical) once per streak, with the launch error when the newest quick death is a failed launch, and logs `launch <role> held: <n> quick deaths, retry after <time>` in `.10km/run-loop.log` each pass it holds. The window must be longer than `START_GRACE` (an agent that dies is expired only after it) and shorter than the roles' time-outs (else every time-out is a quick death). Fix the cause (the notice's error, or the newest session's `agent.log`) and the next launch after the wait goes ahead; `10km config set launch.fail.limit 0` turns the backoff off.
 
-The other settings, each described in `defaults.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due Auditor first; operator sessions don't count), `BACKLOG_SIZE`, `AUDIT_TIME`, `AUDIT_TIMEZONE`, `AUDIT_CYCLES_LIMIT`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `LAUNCHER`, `HISTORY_LOGS`, `HISTORY_LOG_MAX`, `BUDGET_TOTAL` and the launch backoff's `LAUNCH_FAIL_LIMIT`, `LAUNCH_FAIL_WINDOW`, `LAUNCH_BACKOFF` and `LAUNCH_BACKOFF_MAX` (`10km config set`); `GATE_WAIT` (how long `gate` waits before exiting 3, default 540; keep it under the agent's tool-call limit; `loop.env`); `MSM_DB`, `MSM_LOG` and `USAGE_LOG` (where the state is, not settings: the environment).
+The other settings, each described in `defaults.env`: `SESSION_TIMEOUT` (and per-role `PLANNER_TIMEOUT` etc.), `MAX_TASKS_PER_CYCLE` (tasks per cycle, default no limit), `MAX_CONCURRENT_AGENTS` (agents the Dispatcher runs at once, a due schedule's run first; operator sessions and script runs don't count), `BACKLOG_SIZE`, `DISPATCH_INTERVAL`, `KILL_GRACE`, `START_GRACE`, `LAUNCHER`, `HISTORY_LOGS`, `HISTORY_LOG_MAX`, `BUDGET_TOTAL` and the launch backoff's `LAUNCH_FAIL_LIMIT`, `LAUNCH_FAIL_WINDOW`, `LAUNCH_BACKOFF` and `LAUNCH_BACKOFF_MAX` (`10km config set`); `GATE_WAIT` (how long `gate` waits before exiting 3, default 540; keep it under the agent's tool-call limit; `loop.env`); `MSM_DB`, `MSM_LOG` and `USAGE_LOG` (where the state is, not settings: the environment). When the Auditor and other scheduled work run is not a setting: see [Schedules](#schedules).
+
+## Schedules
+
+A schedule runs a prompt or a script at its times. Schedules are kept in the loop's database, with `msm schedule`, and agents may create and change them as you can (with the same trust as the gates in `loop.env`): an Auditor tuning its own times, say. 10km ships one, `auditor`, which `msm init` creates daily at 07:00 UTC; it can be changed or disabled, not removed.
+
+```sh
+msm schedule list                                  # every schedule, with when it is next due
+msm schedule get auditor
+msm schedule update auditor '{"times": ["30 6 * * 1-5"], "timezone": "Europe/Oslo"}'
+msm schedule create '{"name": "<name>", "times": ["@daily"], "run": "script <command>"}'
+msm schedule update <name> '{"enabled": false}'
+msm schedule remove <name>
+10km schedule run <name>                           # once, now
+```
+
+A schedule's fields:
+
+- `name`: lower case, `[a-z][a-z0-9-]*`, unique; not a role (`planner`, `worker`, `curator`, `operator`), `cycle`, nor starting `cycle<digit>` or `operator-`. Its runs are sessions named after it, `<name><n>-<random>` (the Auditor's are `auditor<n>-<random>`), with role `scheduled` (`auditor` for the Auditor's) and `schedule` set to it.
+- `times`: a list, any of which fires: 5-field cron expressions (`minute hour day-of-month month day-of-week`, with numbers, `*`, lists, ranges and steps; Sunday is 0 or 7; with both day fields restricted, either matches), `@hourly`, `@daily`, `@weekly`, `@monthly`, and `@cycles N`, every N curated cycles.
+- `timezone`: the IANA zone `times` are read in, e.g. `Europe/Oslo`; null is UTC.
+- `run`: `prompt <file>` or `script <command>` (below).
+- `timeout`: seconds; its runs' time-out instead of their role's (`AUDITOR_TIMEOUT`, or `SESSION_TIMEOUT`).
+- `enabled`: true or false (default true).
+- Set by msm and the Dispatcher only: `due_at`, when it next runs; `last_session`, its last run, whose session has its start, end, cycle and status (how it went); `created_at`. Re-enabling a schedule makes it wait for its next time.
+
+msm checks times and zones, and sets `due_at` to the next time on create and whenever `times` or `timezone` change, so a new schedule waits for its first time. A schedule is due once `due_at` has passed; when the Dispatcher starts a run it sets `due_at` to the next time after the start, so a time missed while the loop was stopped runs once, with no backfill. `@cycles N` has no clock time: the Dispatcher makes it due once the loop's cycle is N past its last run's (a run's session has the loop's cycle when it started), or, before its first run, N past the cycle it was created in.
+
+How runs start: at most one run of a schedule is open at a time (until its session is closed), and at most one schedule's run starts per Dispatcher pass, the longest overdue first; it takes a free place before the Curator and the phase's role, so at `MAX_CONCURRENT_AGENTS=1` a due audit runs before curation. A schedule whose last run ended without a report waits for the others, after the phase's role; one that can't start (held, or at the agent limit) doesn't hold up the next.
+
+- **A prompt** runs as an agent session, as the Planner or the Auditor does: worktrees and a branch in every repo, the common prompt and the file (relative to the loop repo) as its prompt, `LOOP_AGENT` as its agent command (`AUDITOR_AGENT` for the Auditor's). The Curator merges its work as it merges operator sessions. It starts only while the loop runs, and only once its file is in the curated loop worktree (`central/loop`): until then it waits, still due, and you get one passive notice. Create a schedule in an operator session: write the file on the session's branch and run `msm schedule create`; it runs once the Curator has merged the session.
+- **A script** runs with `sh -c` in its session's scratch directory, with an agent's environment (`LOOP_SESSION`, `MSM_DB`, the settings, `loop.env`) and rights, but no agent, worktrees or branches: it acts through msm, issues and `10km notify`. Its output goes to the session's `agent.log`, as any session's does (`sessions.log`, the kept log), and the last 4 KB of it become the session's report. Exit status 0 marks the session done; any other, or its time-out, expires it. The Dispatcher closes it once it has ended, stopping anything it left running; nothing is merged. It also runs while the loop is stopped, and doesn't count toward `MAX_CONCURRENT_AGENTS`.
+
+A run's report is on its session (`msm session get <name>`, `report`); a prompt run sets it with `msm session update "$LOOP_SESSION" '{"report": "..."}'`, as the Auditor does. Runs of schedules other than `auditor` are assigned no issues; they raise them for the Planner or you.
+
+`10km schedule run <name>` makes a schedule due now (`msm schedule due <name>`) and wakes run-loop (`SIGUSR1`), so the next pass comes at once. The other rules still apply: an open run is waited for, and a prompt waits for the loop to run. Asking twice before it starts gives one run; after it, the schedule keeps its times. `10km status` lists the schedules, with when each is next due and how its last run went.
 
 ## Interacting with a loop
 
@@ -205,7 +240,7 @@ There are two ways to act on a running loop: change its state directly with `msm
 Run the commands from your own shell, with `LOOP_ROOT` and `PATH` set as in [Run it on a host](../README.md#run-it-on-a-host); in the container both are set already. Unset `LOOP_SESSION`: msm treats a set `LOOP_SESSION` as an agent's session.
 
 ```sh
-10km status               # phase, cycle, Dispatcher, budget, tasks, sessions, issues, audits, repos
+10km status               # phase, cycle, Dispatcher, budget, tasks, sessions, issues, schedules, repos
 10km status --json        # the same, as JSON (below)
 10km version              # 10km's version and the 10km commit the loop runs
 ```
@@ -235,7 +270,8 @@ Other open issues: 3
   curator: 1 escalation
   planner: 2 backlog
 Answered, for the operator to resolve: 0
-Audits: 0
+Schedules: 1
+  auditor: due Nov 16 08:00, last 08:00, 11h47m ago (done)
 
 Repository  Branch  Commit   When     Message
 loop        myloop  47b55b0  0s ago   Kickoff: goals, plan and settings
@@ -244,7 +280,7 @@ loop        myloop  47b55b0  0s ago   Kickoff: goals, plan and settings
 10km 0.4.0 (e6075ca)
 ```
 
-Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or an audit shows when it happened and how long ago. It lists four of the open escalations to you, the open issues assigned to you whatever their type: the highest severity first (blocking, high, low), then the most recent, with the rest counted by severity (`and 6 more: 2 blocking, 3 high, 1 low`); it counts the other open issues by the role they are assigned to and their type; and it lists four of the issues you raised that are answered, for you to act on and resolve (`"status": "resolved"`), the same way by their answer. Issues are named by their number, `issue3`. `msm issue list` has the rest. Free text is cut with `...` to keep the report about a page: stop reasons and cycle headlines at 120 characters, cycle reports at 300, task names at 40, issue titles at 80, commit subjects at 72. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that the loop repo's curated branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`; code on a branch `main` hasn't merged shows only the commit where it left `main`, so unmerged changes aren't visible in it. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one), or when the checkout has no `main` (local or a remote's).
+Times are local (`TZ`, else the system zone), with the zone in the first line. A session or an open escalation shows when it started and how long it has lasted (an active session against its role's time-out; an operator's has none); a plan, a pass, an answer or a schedule's last run shows when it happened and how long ago; a schedule also shows when it is next due (`disabled`; `due after cycles` with only `@cycles N`) and its last run's status. It lists four of the open escalations to you, the open issues assigned to you whatever their type: the highest severity first (blocking, high, low), then the most recent, with the rest counted by severity (`and 6 more: 2 blocking, 3 high, 1 low`); it counts the other open issues by the role they are assigned to and their type; it lists four of the issues you raised that are answered, for you to act on and resolve (`"status": "resolved"`), the same way by their answer. Issues are named by their number, `issue3`. `msm issue list` has the rest. Free text is cut with `...` to keep the report about a page: stop reasons and cycle headlines at 120 characters, cycle reports at 300, task names at 40, issue titles at 80, commit subjects at 72. With a budget set, a `Budget:` line follows the Dispatcher's (see [Budget](#budget)). The last line is `10km version`'s: the 10km version and the 10km the loop runs, as the newest commit of 10km's `main` that the loop repo's curated branch includes (the 10km it was created from or last merged; the loop branch's own commits are under Repository). In a 10km checkout on `main` it is `HEAD`; code on a branch `main` hasn't merged shows only the commit where it left `main`, so unmerged changes aren't visible in it. It is `(unknown)` when git is missing or can't read the checkout (dubious ownership, for one), or when the checkout has no `main` (local or a remote's).
 
 Agents raise escalations as issues for the Planner, Curator, Auditor or you; any open issue assigned to you is an escalation to you. The loop notifies you only of blocking escalations to you and fatal errors, through `NOTIFY_CMD`. Test it with `10km notify <title> [body]`.
 
@@ -256,7 +292,8 @@ The JSON has the same content and cuts as the text report. Without a database, `
 
 ```
 {
- "format": 2,                       the shape's version (2: escalations by assignee, other_issues, no empty_cycles)
+ "format": 3,                       the shape's version (2: escalations by assignee, other_issues, no empty_cycles;
+                                    3: schedules where audits were)
  "project": "proj",                 PROJECT_NAME, else the first project repo
  "generated_at": "2026-11-15T18:47:10Z",
  "version": {"tenkm": "0.4.0", "commit": "e6075ca"},   as `10km version`; commit null: unknown
@@ -295,7 +332,10 @@ The JSON has the same content and cuts as the text report. Without a database, `
  "answered": [{"id": 2, "type": "escalation", "severity": "low",   raised by the operator,
                "title": "...", "answered_at": "..."}],   answered: at most 4, as escalations
  "answered_more": {"blocking": 0, "high": 0, "low": 0},     the rest, by severity
- "audits": {"count": 0, "last_at": null},
+ "schedules": [{"name": "auditor", "enabled": true,   each schedule, by name
+                "due_at": "2026-11-16T07:00:00Z",      next due; null: only @cycles N
+                "last_at": "2026-11-15T07:00:00Z",     its last run's start, and its
+                "last_status": "done"}],               session's status (null: none)
  "repos": [{"name": "loop", "branch": "curated-branch",   each repo's curated branch ("": unset)
             "commit": "47b55b0",                          and its latest commit;
             "committed_at": "2026-11-15T18:47:10Z",       commit, committed_at and
@@ -339,7 +379,7 @@ Search first (`msm issue list '{"status": "open"}'`) and update a similar item i
 msm loop get                # stopped or not, the reason, phase and cycle
 ```
 
-Without `--now`, running agents finish their work: msm accepts their changes (a Planner's cycle, a Curator's pass, tasks, issues, audits, marking their sessions done) and moves the phase as usual, but the Dispatcher launches no new agent until you resume, then the next phase's; with it, they and their gate runs are stopped and their sessions expired (operator sessions are left alone). After `pause` the Dispatcher still runs, so it expires timed-out sessions and records usage; after `stop` nothing does until `10km start`. `run-loop` logs to `<root>/.10km/run-loop.log`; only one runs per loop. In the container `run-loop` is the main process, so `10km stop` ends the container: use `pause` there.
+Without `--now`, running agents finish their work: msm accepts their changes (a Planner's cycle, a Curator's pass, tasks, issues, reports, marking their sessions done) and moves the phase as usual, but the Dispatcher launches no new agent until you resume, then the next phase's; with it, they and their gate runs are stopped and their sessions expired (operator sessions are left alone). After `pause` the Dispatcher still runs, so it expires timed-out sessions and records usage; after `stop` nothing does until `10km start`. `run-loop` logs to `<root>/.10km/run-loop.log`; only one runs per loop. In the container `run-loop` is the main process, so `10km stop` ends the container: use `pause` there.
 
 `run-loop` is optional: anything that runs `10km dispatch` every `DISPATCH_INTERVAL` seconds will do, such as cron (`* * * * * LOOP_ROOT=<root> <root>/central/loop/bin/dispatch >> <root>/.10km/dispatch.log 2>&1`), a systemd timer or launchd. Then use `pause` and `resume`, and start or stop the scheduler yourself. `10km status` shows the last Dispatcher pass, and flags it OVERDUE when passes stop coming while the loop runs.
 
@@ -444,7 +484,7 @@ has, it says so (`check MSM_DB`) and leaves it to you, since a
 new, empty database would split the loop's state. `10km init` (which `10km create`
 runs) records the database's path in `.10km/database`, so a loop created with its
 database elsewhere (`MSM_DB`) and not started yet is caught too, and the message names
-where its database was created. To start over with a fresh, empty database on purpose (the loop's cycles, sessions, issues and audits are lost), stop the loop (`10km stop --now`), then remove the database and what says the loop has one: `loop.db` and its `loop.db-wal` and `loop.db-shm` (or the files at `MSM_DB`), `actions.log` (or `MSM_LOG`), `dispatch.json` and `database`, all in `<root>/.10km/` by default; `10km init` then creates a new database. `10km init`, kickoff and `10km start` refuse the same way, and `10km
+where its database was created. To start over with a fresh, empty database on purpose (the loop's cycles, sessions, issues and schedules are lost), stop the loop (`10km stop --now`), then remove the database and what says the loop has one: `loop.db` and its `loop.db-wal` and `loop.db-shm` (or the files at `MSM_DB`), `actions.log` (or `MSM_LOG`), `dispatch.json` and `database`, all in `<root>/.10km/` by default; `10km init` then creates a new database. `10km init`, kickoff and `10km start` refuse the same way, and `10km
 doctor` reports it as `missing, but this loop has run before: check MSM_DB`. It lists each fix (`fix  ...`, or
 `fix  nothing to fix`); the rest (a broken `config.json`, settings in `loop.env`, a
 missing agent) is yours to fix.
@@ -517,7 +557,7 @@ context, and clients may pass larger limits):
 
 | Tool | Parameters | Returns |
 |---|---|---|
-| `loop.live` | | the live summary: state, current cycle and tasks, sessions, open issues of type `escalation` and of type `backlog`, latest audits, counts and cost, repos |
+| `loop.live` | | the live summary: state, current cycle and tasks, sessions, open issues of type `escalation` and of type `backlog`, schedules, counts and cost, repos |
 | `loop.changes` | `since?` | `{token, changed}`: pass the token back as `since` to learn whether to re-read (it changes with loop.db, its WAL, usage.jsonl and dispatch.json, and at least every 15 s; agent.log and terminal.log are not covered) |
 | `loop.schema` | | `{user_version, supported, missing}` |
 | `cycles.list` | `q?, offset=0, limit=20` | a page of cycles, newest first |
@@ -525,10 +565,10 @@ context, and clients may pass larger limits):
 | `tasks.get` | `id` | one task, its instructions and report |
 | `issues.list` | `type?, status?, severity?, assignee_role?, assigner_role?, q?, offset=0, limit=20` | a page of issues, newest first; `type` matched exactly, `all` for any |
 | `issues.get` | `id` | one issue; ids are integers |
-| `audits.list` | `limit=20` | `{rows}`: the latest audits |
-| `audits.get` | `id` | one audit |
-| `sessions.get` | `name` | one session: its record, usage and task; for an operator session, its `kind` (`one_shot`, `interactive`, or null without a detached agent), `exit_code` (the agent's last exit code; null while it runs, before it has run, or when unknown), `cancelled` (true after `session cancel`, with `cancelled_at`, `user` and `branches`: each repo's kept branch and its last commit) and, once closed, `commits`: those on each curated branch whose `Loop-Session:` trailer names it |
-| `sessions.search` | `role?, cycle?, status?, closed?, from?, to?, q?, offset=0, limit=20` | sessions, open and closed, newest first, with their times, costs and usage (runs, agent time, turns, tokens), and `totals` of cost and credits |
+| `schedules.list` | | `{rows}`: every schedule, with its last run's `last_started_at`, `last_ended_at` and `last_status` |
+| `schedules.get` | `name` | one schedule |
+| `sessions.get` | `name` | one session: its record (with `schedule` and `report`, for a schedule's run), usage and task; for an operator session, its `kind` (`one_shot`, `interactive`, or null without a detached agent), `exit_code` (the agent's last exit code; null while it runs, before it has run, or when unknown), `cancelled` (true after `session cancel`, with `cancelled_at`, `user` and `branches`: each repo's kept branch and its last commit) and, once closed, `commits`: those on each curated branch whose `Loop-Session:` trailer names it |
+| `sessions.search` | `role?, schedule?, cycle?, status?, closed?, from?, to?, q?, offset=0, limit=20` | sessions, open and closed, newest first, with their times, costs and usage (runs, agent time, turns, tokens), and `totals` of cost and credits |
 | `sessions.worktrees` | `name, max_commits=50, max_files=200` | per repo, the session's worktree: path, branch, curated branch and its commit (`curated_branch`, `curated_commit`), commits not on the curated branch and those it lacks (`ahead`, `behind`), uncommitted files (`git status --porcelain`) and a diffstat since the merge base |
 | `sessions.log` | `name, tail_bytes=65536` | the end of its agent.log, as events (a kiro-cli run: only its closing summary, with its credits) |
 | `sessions.terminal_read` | `name, offset=0, max_bytes=8192` | `{data, offset, alive, code}`: an interactive session's terminal.log from `offset`, base64, exactly the bytes after it (at most `max_bytes`, up to 1 MB); `offset` to read from next; whether the agent runs; its exit code once it has exited |
@@ -556,6 +596,9 @@ The write tools run the same commands an operator would, from the server's own
 | `loop.stop(reason?)`, `loop.kill(reason?)` | `10km pause [reason]`, `10km pause --now [reason]` |
 | `loop.resume()`, `loop.dispatch()` | `10km resume`, `10km dispatch` |
 | `loop.start()` | `10km start`, detached, so run-loop outlives the server |
+| `schedules.create(name, times, run, timezone?, timeout?, enabled?)` | `msm schedule create` |
+| `schedules.update(name, times?, run?, timezone?, timeout?, enabled?)` | `msm schedule update <name>` with the fields given |
+| `schedules.run(name)` | `10km schedule run <name>` |
 | `sessions.start_one_shot(user, message)` | `10km session start <user> --detach -- <message>` |
 | `sessions.start_interactive(user, cols=120, rows=36)` | `10km session start <user> --terminal --cols <cols> --rows <rows>` |
 | `sessions.restart_interactive(name)` | `10km session run <name> --terminal` |
