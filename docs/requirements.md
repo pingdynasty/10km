@@ -306,7 +306,7 @@ Then, by phase:
   **R141** plan    -> launch Planner
   **R142** execute -> launch Workers while launches succeed
 **R144** Launches fail harmlessly if the role's preconditions are not met.
-**R325** The Dispatcher launches at most the configured number of concurrent agents. It launches in this order: a due schedule's run (R417; the Auditor's, say), the Curator, the phase's role; after a run that expired, a due run of its schedule goes last. At one agent, a due run (an audit, say) runs before the Curator curates.
+**R325** The Dispatcher launches at most the configured number of concurrent agents. It launches in this order: a due schedule's run (R417; the Auditor's, say), the Curator, the phase's role. At one agent, a due run (an audit, say) runs before the Curator curates.
 **R326** The Planner creates at most the configured number of tasks per cycle: `cycle create` with more refuses with EINVAL.
 **R148** To launch a role, it attempts to create a session. **R149** If it fails with EAGAIN (4) it tries again, up to 3 times.
 **R150** If it succeeds it reads the role prompt.
@@ -477,7 +477,7 @@ If the selection includes a Planner session:
 **R262** It reads its prompt.
 **R263** It reads previous learnings from LEARNINGS.md.
 **R264** It reads the open issues assigned to Auditors, and all open escalations. **R322** It reads answered issues raised by Auditors (`assigner_role` auditor).
-**R265** It retrieves a git log summary since last audit.
+**R265** It retrieves a git log summary since the previous Auditor run.
 **R266** It analyses git history for time spent per role and cycle.
 **R267** It may analyse agent harness metrics for tokens or credits used per role and cycle.
 **R268** It retrieves the sizes and growth of prompt files.

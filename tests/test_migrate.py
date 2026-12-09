@@ -360,6 +360,15 @@ class TestMigration(MigrateCase):
                        "'pending:999999999', '2026-11-05T00:00:00Z', '/x')")
         self.assertEqual(init.run(self.cfg, migrate=True)["database"], "migrated")
 
+    def test_an_auditor_past_its_old_time_out_doesnt_hold_it(self):
+        """Version 4's AUDITOR_TIMEOUT (1200 here, renamed only after the commit) is the
+        Auditor's time-out, not SCHEDULE_TIMEOUT's default."""
+        started = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with sqlite3.connect(self.cfg.db) as db:
+            db.execute("UPDATE sessions SET status = 'active', closed = 0, handle = "
+                       "'pending:999999999', started_at = ? WHERE name = 'auditor3-cccc'", (started,))
+        self.assertEqual(init.run(self.cfg, migrate=True)["database"], "migrated")
+
     def test_10km_init_migrates(self):
         env = dict(os.environ, LOOP_ROOT=self.root)
         env.pop("LOOP_SESSION", None)

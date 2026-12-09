@@ -63,7 +63,11 @@ def holds_migration(cfg, session, now):
     try:
         started = datetime.strptime(session["started_at"], "%Y-%m-%dT%H:%M:%SZ").replace(
             tzinfo=timezone.utc)
-        if (now - started).total_seconds() > cfg.timeout(session["role"]):
+        # Version 4's Auditor time-out: AUDITOR_TIMEOUT, renamed only after the commit.
+        stored = config.read_store_file(cfg.root)[0] if session["role"] == msm.AUDITOR else {}
+        limit = (int(stored["AUDITOR_TIMEOUT"]) if str(stored.get("AUDITOR_TIMEOUT", "")).isdigit()
+                 else cfg.timeout(session["role"]))
+        if (now - started).total_seconds() > limit:
             return False
     except (TypeError, ValueError):
         pass

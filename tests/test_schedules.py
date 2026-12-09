@@ -1,4 +1,4 @@
-"""Schedules (R414-R419): their times, msm's `schedule` commands, the Dispatcher's runs
+"""Schedules (R414-R418): their times, msm's `schedule` commands, the Dispatcher's runs
 of prompts, `10km schedule run` and run-loop's SIGUSR1, and what the
 Curator, the status report and the MCP read tools make of them.
 
@@ -308,7 +308,7 @@ class TestDispatchOrder(PassCase):
         self.due_at("health", self.NOW + timedelta(minutes=1))
         self.assertEqual(self.order(p), ["auditor", "curator", "planner"])
 
-    def test_one_that_cant_start_doesnt_hold_up_the_others(self):  # R417 R419
+    def test_one_that_cant_start_doesnt_hold_up_the_others(self):  # R417
         self.start_loop()
         self.schedule("digest", ["@daily"], prompt="p.md")
         self.schedule("health", ["@hourly"])
@@ -316,7 +316,9 @@ class TestDispatchOrder(PassCase):
         p = dispatch.Pass(self.cfg, now=self.NOW)
         self.assertEqual(self.order(p, refuse={"digest"}), ["digest", "health", "curator", "planner"])
 
-    def test_after_a_run_that_expired_it_goes_last(self):  # R325 R417
+    def test_a_run_that_expired_doesnt_demote_its_schedule(self):  # R325 R401
+        """Only the launch backoff holds a failing schedule: an expired last run keeps
+        its place before the Curator, so it is never starved."""
         self.start_loop()
         with self.m() as m:
             m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed) "
@@ -324,14 +326,19 @@ class TestDispatchOrder(PassCase):
                          "'2026-11-14T10:00:00Z', '2026-11-14T11:00:00Z', 1)")
             m.db.execute("UPDATE schedules SET last_session = 'auditor1-x' WHERE name = 'auditor'")
         self.due_at("auditor", self.NOW - timedelta(hours=1))
-        self.schedule("health", ["@hourly"])
-        p = dispatch.Pass(self.cfg, now=self.NOW)
-        self.assertEqual(self.order(p), ["health", "curator", "planner"])  # though less overdue
-        self.due_at("health", self.NOW + timedelta(minutes=1))
-        self.assertEqual(self.order(p), ["curator", "planner", "auditor"])
-        with self.m() as m:
-            m.db.execute("UPDATE sessions SET status = 'done' WHERE name = 'auditor1-x'")
+        p = dispatch.Pass(self.reload(MAX_CONCURRENT_AGENTS="1"), now=self.NOW)
         self.assertEqual(self.order(p), ["auditor", "curator", "planner"])
+
+    def test_discarding_a_failed_run_restores_the_last_one(self):  # R417
+        self.start_loop()
+        with self.m() as m:
+            first = m.session_create("auditor", None, self.cfg.root)["name"]
+            m.session_close(first)
+            second = m.session_create("auditor", None, self.cfg.root)["name"]
+        self.assertEqual(self.get("auditor")["last_session"], second)
+        with self.m() as m:
+            m.session_discard(second)  # its setup failed (R131)
+        self.assertEqual(self.get("auditor")["last_session"], first)
 
     def test_not_due_disabled_open_or_while_stopped(self):  # R417 R418
         self.schedule("health", ["@hourly"])

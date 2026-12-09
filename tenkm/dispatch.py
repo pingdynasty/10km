@@ -381,11 +381,9 @@ class Pass:
                 m.schedule_set_due(s["name"], self.now)
 
     def due_schedules(self, m):
-        """R417, R325: the due schedules, in the order this pass tries them, as
-        (schedule, whether it goes before the Curator). Due: enabled, due_at passed, no
+        """R417, R325: the due schedules, in the order this pass tries them. Due: enabled, due_at passed, no
         open run of it, and its prompt file in the central loop worktree (R418). The longest
-        overdue first, after those whose last run expired, which go after the phase's
-        role, so a failing schedule doesn't starve the others."""
+        overdue first; a failing schedule is held by the launch backoff (R401)."""
         rows = []
         for s in m.list("schedule", '{"enabled": true}'):
             if not s["due_at"] or parse_time(s["due_at"]) > self.now:
@@ -394,8 +392,8 @@ class Pass:
                 continue
             if not self.prompt_ready(s):
                 continue
-            rows.append((self.last_run_expired(m, s), s["due_at"], s["name"], s))
-        return [(r[3], not r[0]) for r in sorted(rows, key=lambda r: r[:3])]
+            rows.append((s["due_at"], s["name"], s))
+        return [r[2] for r in sorted(rows, key=lambda r: r[:2])]
 
     def run_one(self, candidates):
         """R417: start the first of `candidates` that can start (one that can't, say
@@ -409,15 +407,6 @@ class Pass:
         """R418: a prompt run starts only once its file is in the central loop worktree
         (a merged session added it); until then it stays due. Not a failed launch."""
         return os.path.isfile(os.path.join(self.cfg.central, "loop", schedule["prompt"]))
-
-    @staticmethod
-    def last_run_expired(m, schedule):
-        """Whether the schedule's last run expired (failed, timed out, or never
-        launched), so its next run waits its turn (R325)."""
-        if not schedule["last_session"]:
-            return False
-        row = m.one("SELECT status FROM sessions WHERE name = ?", schedule["last_session"])
-        return row is not None and row["status"] == "expired"
 
     def run_schedule(self, schedule):
         return self.launch(schedule["name"], schedule)  # R417: its name is its role
@@ -442,16 +431,13 @@ class Pass:
             due = self.due_schedules(m)
         if loop["stopped"]:
             return
-        # R325: before the Curator, so one runs even at MAX_CONCURRENT_AGENTS=1
-        started = self.run_one(s for s, first in due if first)
+        self.run_one(due)  # R325: before the Curator, so one runs even at MAX_CONCURRENT_AGENTS=1
         self.launch("curator")
         if loop["phase"] == "plan":
             self.launch("planner")
         elif loop["phase"] == "execute":
             while self.launch("worker"):
                 pass
-        if not started:  # last, after a run that expired (R325)
-            self.run_one(s for s, first in due if not first)
 
     def flush(self):
         for title, body, priority, key in self.notices:

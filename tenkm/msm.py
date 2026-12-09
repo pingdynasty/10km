@@ -537,8 +537,18 @@ class MSM:
 
     def session_discard(self, name):
         """Delete the record of a session whose creation failed (R131): it never ran,
-        so it leaves no history."""
+        so it leaves no history. A schedule it was the last run of (R417) gets its
+        previous run back as `last_session`."""
+        row = self.one("SELECT name, role FROM sessions WHERE name = ?", name)
         self.db.execute("DELETE FROM sessions WHERE name = ?", (name,))
+        schedule = row and session_schedule(row)
+        if schedule:
+            runs = [r["name"] for r in self.db.execute(
+                "SELECT name, role FROM sessions WHERE role = ? OR name LIKE ? "
+                "ORDER BY started_at DESC, rowid DESC", (schedule, f"schedule-{schedule}-%"))
+                if session_schedule(r) == schedule]
+            self.db.execute("UPDATE schedules SET last_session = ? WHERE name = ? AND "
+                            "last_session = ?", (runs[0] if runs else None, schedule, name))
 
     # --- tasks -------------------------------------------------------------
     def task_update(self, task, data):
@@ -729,7 +739,7 @@ class MSM:
         self.log(f"{res} remove", id=key)
         return {"removed": key}
 
-    # --- schedules (R414-R419) ----------------------------------------------
+    # --- schedules (R414-R418) ----------------------------------------------
     @staticmethod
     def schedule_fields(data):
         """Check and convert a schedule's given fields for the database; EINVAL."""

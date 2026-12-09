@@ -78,7 +78,7 @@ MAP = {
     "R142": D + "test_workers_up_to_max_then_as_slots_free",
     "R325": [D + "test_agent_limit_caps_every_role_curator_first",
              SCH + "TestDispatchOrder.test_a_due_run_goes_first_and_one_per_pass",
-             SCH + "TestDispatchOrder.test_after_a_run_that_expired_it_goes_last",
+             SCH + "TestDispatchOrder.test_a_run_that_expired_doesnt_demote_its_schedule",
              D + "test_agent_limit_refuses_the_planner_too"],
     "R326": [D + "test_agents_get_max_tasks_per_cycle_in_their_environment",
              RM + "TestLoopRecord.test_cycle_create_refuses_more_tasks_than_the_limit"],

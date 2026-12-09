@@ -161,8 +161,8 @@ def select(cfg):
         except msm.MSMError:
             cur = None
     inactive = [s for s in everything if s["status"] != "active"]
-    chosen = [s for s in inactive if s["role"] not in ("planner", "worker", "curator")]  # operator
-    # sessions and schedules' runs (the Auditor's, say)  # R212, R418; script runs merge nothing (R419)
+    # R212, R418: operator sessions and schedules' runs (the Auditor's, say)
+    chosen = [s for s in inactive if s["role"] not in ("planner", "worker", "curator")]
     if not chosen and loop["phase"] == "curate" and cur and cur["status"] == "open":
         chosen = [s for s in inactive if s["role"] in ("planner", "worker")
                   and s["cycle"] == cur["id"]]
