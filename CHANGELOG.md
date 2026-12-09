@@ -93,7 +93,8 @@ Also:
 - `SCHEDULE_AGENT` and `SCHEDULE_TIMEOUT`, for every prompt schedule's runs (the
   time-out for script runs too); a schedule's `timeout` wins.
 - `10km doctor` warns about an enabled schedule whose prompt file isn't in the
-  central loop worktree or whose script's program isn't found.
+  central loop worktree or whose script's program isn't found, and about a
+  disabled one with open issues assigned to it (which `10km status` marks too).
 - A session's `report` (`msm session update <name> '{"report": ...}'`), the
   outcome of a schedule's run.
 - `10km status` lists the schedules, with when each is next due and its last run.

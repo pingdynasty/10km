@@ -99,7 +99,7 @@ CREATE TABLE issues (
   resolution TEXT);
 CREATE TABLE schedules (
   name TEXT PRIMARY KEY CHECK (name GLOB '[a-z]*' AND name NOT GLOB '*[^a-z0-9-]*'
-         AND name NOT IN ('planner','worker','curator','operator','script')),
+         AND name NOT IN ('planner','worker','curator','operator','script','all')),
   times TEXT NOT NULL,
   timezone TEXT,
   run TEXT NOT NULL CHECK (run GLOB 'prompt ?*' OR run GLOB 'script ?*'),
@@ -131,7 +131,7 @@ RESOURCES = {
 # A schedule's fields only msm and the Dispatcher set (R414).
 SCHEDULE_STATE = ("name", "due_at", "last_session", "created_at")
 SCHEDULE_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
-RESERVED = ROLES + (SCRIPT,)  # R414: a schedule's name is its runs' role
+RESERVED = ROLES + (SCRIPT, "all")  # R414: its name is its runs' role; `all`: any, in filters
 AUDITOR = "auditor"  # the built-in schedule (R414)
 # msm init's auditor schedule: daily at 07:00 UTC.
 AUDITOR_DEFAULT = {"times": ["0 7 * * *"], "timezone": None, "run": "prompt prompts/auditor.md"}
@@ -834,8 +834,8 @@ class MSM:
         if name == AUDITOR:  # R414
             raise MSMError(EPERM, "the auditor schedule can't be removed; disable it instead")
         if self.open_issues_for(name):  # R417
-            raise MSMError(EPERM, f"open issues are assigned to {name}: answer or reassign "
-                                  "them first, or disable the schedule")
+            raise MSMError(EPERM, f"open issues are assigned to {name}: answer, resolve or "
+                                  "reassign them first")
         self.db.execute("DELETE FROM schedules WHERE name = ?", (name,))
         self.log("schedule remove", name=name)
         return {"removed": name}

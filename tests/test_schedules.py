@@ -21,8 +21,8 @@ import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from testenv import BIN  # noqa: E402
 from test_loop import LoopCase  # noqa: E402
 from test_scripts import ScriptCase  # noqa: E402
-from tenkm import (control, cron, curate, dispatch, loopdata, msm, notify, schedrun,  # noqa: E402
-                   sessions, status)
+from tenkm import (config, control, cron, curate, dispatch, loopdata, msm, notify,  # noqa: E402
+                   schedrun, sessions, status)
 from tenkm.launchers import process  # noqa: E402
 
 
@@ -146,7 +146,7 @@ class TestMsmSchedules(LoopCase):
                 {"name": name, "times": ["@daily"], "run": "script true"}))
         for name in ("a-b", "cycle", "a1", "operator-x"):  # session names are schedule-<name>-...
             create(name)
-        for name in ("planner", "worker", "curator", "operator", "script",
+        for name in ("planner", "worker", "curator", "operator", "script", "all",
                      "Upper", "1st", "-x", "a_b", "a b", "", 5):
             with self.subTest(name=name):
                 with self.assertRaises(msm.MSMError) as e:
@@ -661,17 +661,44 @@ class TestDoctor(PassCase):
         self.schedule("simple", ["@daily"], run="script true")
         self.schedule("rooted", ["@daily"], run="script X=1 $LOOP_ROOT/central/loop/bin/msm list")
         self.schedule("lost", ["@daily"], run="script /nonexistent/check --all")
+        tools = os.path.join(self.tmp.name, "tools")
+        os.makedirs(os.path.join(tools, "bin"))
+        with open(os.path.join(tools, "bin", "check"), "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(os.path.join(tools, "bin", "check"), 0o755)
+        with open(config.loop_env_path(self.root), "a") as f:
+            f.write(f"TOOLS={tools}\n")  # as an agent's environment has it
+        self.schedule("tooled", ["@daily"], run="script $TOOLS/bin/check")
         self.schedule("off", ["@daily"], run="prompt prompts/off.md", file=False)
+        self.schedule("idle", ["@daily"], run="prompt prompts/idle.md")
         with self.m() as m:
+            m.create("issue", {"type": "backlog", "title": "t", "assignee_role": "idle"})
             m.schedule_update("off", {"enabled": False})
+            m.schedule_update("idle", {"enabled": False})
         got = {name: ok for ok, name, _ in doctor.check_schedules(self.cfg)}
         self.assertEqual(got, {"schedule auditor": True, "schedule present": True,
                                "schedule absent": doctor.WARN, "schedule simple": True,
-                               "schedule rooted": True, "schedule lost": doctor.WARN})
+                               "schedule rooted": True, "schedule lost": doctor.WARN,
+                               "schedule tooled": True,
+                               "schedule idle": doctor.WARN})  # disabled, issues waiting
         self.assertIn("schedule absent", {name for _, name, _ in doctor.checks(self.cfg)})
 
 
 class TestReports(PassCase):
+    def test_status_shows_a_runs_own_time_out_and_waiting_issues(self):  # R361 R414
+        self.start_loop()
+        self.schedule("digest", ["@daily"], run="prompt p.md", timeout=600)
+        with self.m() as m:
+            run = m.session_create("digest", None, self.cfg.root)
+            m.create("issue", {"type": "backlog", "title": "t", "assignee_role": "digest"})
+            m.schedule_update("digest", {"enabled": False})
+        data = status.collect(self.cfg)
+        [active] = [a for a in data["sessions"]["active"] if a["name"] == run["name"]]
+        self.assertEqual(active["timeout_secs"], 600)  # the schedule's, as expiry applies it
+        [row] = [r for r in data["schedules"] if r["name"] == "digest"]
+        self.assertEqual((row["enabled"], row["open_issues"]), (False, 1))
+        self.assertIn("digest: disabled; 1 open issue(s) assigned, waiting", status.text(data))
+
     def test_status_and_the_read_tools(self):  # R414 M115 M50
         self.start_loop()
         self.schedule("health", ["@hourly"], run="script true")

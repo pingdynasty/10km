@@ -267,18 +267,29 @@ def check_schedules(cfg):
         try:
             if db.execute("PRAGMA user_version").fetchone()[0] != msm.SCHEMA_VERSION:
                 return []  # check_database says why
-            rows = db.execute("SELECT name, run FROM schedules WHERE enabled = 1 "
-                              "ORDER BY name").fetchall()
+            rows = db.execute("SELECT s.name, s.run, s.enabled, (SELECT COUNT(*) FROM issues i "
+                              "WHERE i.assignee_role = s.name AND i.status = 'open') "
+                              "FROM schedules s ORDER BY s.name").fetchall()
         finally:
             db.close()
     except sqlite3.Error:
         return []
     path, loop = agent_path(cfg), cfg.repo_path("loop")
-    env = dict(os.environ, LOOP_ROOT=cfg.root, MSM_DB=cfg.db, MSM_LOG=cfg.action_log,
-               USAGE_LOG=cfg.usage_log)
+    scratch = os.path.join(cfg.root, "<run>", "scratch")
+    # A script run's environment, as an agent's (R384): loop.env's, the settings, the
+    # session's variables.
+    env = dict(config.launch_env(cfg, os.environ)[0], **config.shown_settings(cfg),
+               LOOP_ROOT=cfg.root, MSM_DB=cfg.db, MSM_LOG=cfg.action_log,
+               USAGE_LOG=cfg.usage_log, SCRATCH_DIR=scratch)
     out = []
-    for name, run in rows:
+    for name, run, enabled, waiting in rows:
         label = f"schedule {name}"
+        if not enabled:
+            if waiting:  # R417: they wait for its next run
+                out.append((WARN, label, f"disabled, with {waiting} open issue(s) assigned to it: "
+                            "they wait until it runs again; enable it, or answer or reassign "
+                            "them"))
+            continue
         if run.startswith("prompt "):
             file = run[len("prompt "):].strip()
             if os.path.isfile(os.path.join(loop, file)):
@@ -295,7 +306,7 @@ def check_schedules(cfg):
             continue
         if word:
             word = VARIABLE.sub(lambda m: env.get(m.group(1) or m.group(2), m.group(0)), word)
-        where = resolve(word, path, os.path.join(cfg.root, "<run>", "scratch")) if word else None
+        where = resolve(word, path, scratch) if word else None
         out.append((True, label, f"{word} ({where})") if where else
                    (WARN, label, f"{word or command!r}: not found, as its script run would look "
                     "for it (agents' PATH; relative paths from the run's scratch directory)"))

@@ -160,8 +160,11 @@ def run(cfg, now=None):
         try:
             remove_settings(cfg)
         except (OSError, ValueError) as e:
-            result["notes"].append(f"{', '.join(OLD_SETTINGS)} not removed from config.json "
-                                   f"({e}): remove them with `10km config unset`")
+            result["notes"].append(f"{', '.join(OLD_SETTINGS)} not removed from config.json, "
+                                   f"and {', '.join(RENAMED)} not renamed to "
+                                   f"{', '.join(RENAMED.values())} ({e}): remove them with "
+                                   "`10km config unset`, and set the new names with "
+                                   "`10km config set`")
     return result
 
 
