@@ -226,7 +226,7 @@ msm checks times and zones, and sets `due_at` to the next time on create and whe
 
 How runs start: at most one run of a schedule is open at a time (until its session is closed), and at most one schedule's run starts per Dispatcher pass, the longest overdue first; it takes a free place before the Curator and the phase's role, so at `MAX_CONCURRENT_AGENTS=1` a due audit runs before curation. A schedule whose last run ended without a report waits for the others, after the phase's role; one that can't start (held, or at the agent limit) doesn't hold up the next.
 
-- **A prompt** runs as an agent session, as the Planner or the Auditor does: worktrees and a branch in every repo, the common prompt and the file (relative to the loop repo) as its prompt, `LOOP_AGENT` as its agent command (`AUDITOR_AGENT` for the Auditor's). The Curator merges its work as it merges operator sessions. It starts only while the loop runs, and only once its file is in the curated loop worktree (`central/loop`): until then it waits, still due, and you get one passive notice. Create a schedule in an operator session: write the file on the session's branch and run `msm schedule create`; it runs once the Curator has merged the session.
+- **A prompt** runs as an agent session, as the Planner or the Auditor does: worktrees and a branch in every repo, the common prompt and the file (relative to the loop repo) as its prompt, `LOOP_AGENT` as its agent command (`AUDITOR_AGENT` for the Auditor's). The Curator merges its work as it merges operator sessions. It starts only while the loop runs, and only once its file is in the curated loop worktree (`central/loop`): until then it waits, still due (`10km doctor` warns about it). Create a schedule in an operator session: write the file on the session's branch and run `msm schedule create`; it runs once the Curator has merged the session.
 - **A script** runs with `sh -c` in its session's scratch directory, with an agent's environment (`LOOP_SESSION`, `MSM_DB`, the settings, `loop.env`) and rights, but no agent, worktrees or branches: it acts through msm, issues and `10km notify`. Its output goes to the session's `agent.log`, as any session's does (`sessions.log`, the kept log), and the last 4 KB of it become the session's report. Exit status 0 marks the session done; any other, or its time-out, expires it. A script that can't be started at all waits for its next time, and you get one notice. The Dispatcher closes it once it has ended, stopping anything it left running; nothing is merged. It also runs while the loop is stopped, and doesn't count toward `MAX_CONCURRENT_AGENTS`.
 
 A run's report is on its session (`msm session get <name>`, `report`); a prompt run sets it with `msm session update "$LOOP_SESSION" '{"report": "..."}'`, as the Auditor does. Runs of schedules other than `auditor` are assigned no issues; they raise them for the Planner or you.
@@ -459,7 +459,7 @@ After kickoff, a configuration change, or when agents fail to start. None of the
 creates a session or writes to the database.
 
 ```sh
-10km doctor                    # tools, repos, database, settings, agents, gates: ok or FAIL
+10km doctor                    # tools, repos, database, settings, agents, gates, schedules: ok or FAIL
 10km doctor --fix              # first fix what it safely can, and say what it did
 10km launch-test [role]        # launch a role's agent with a trivial prompt (default: worker)
 ```
@@ -470,7 +470,8 @@ the `PATH` agents get doesn't find the loop's own `msm` and `10km` (in
 `central/loop/bin`), when `loop.env` sets 10km settings or session variables (10km
 doesn't read them there; they only reach agents), when it doesn't set a gate tier
 (`gate` then fails closed), and when `config.json` holds ones `set` doesn't accept
-(ignored); a `config.json` that can't be read, or a `loop.env` that can't be
+(ignored), and when an enabled schedule's prompt file isn't in `central/loop` or its
+script's program isn't found (as its run would look for it); a `config.json` that can't be read, or a `loop.env` that can't be
 sourced, fails. It looks up the gates `loop.env` sets. `doctor --fix` (yours: refused from an agent's session) fixes, then
 checks: it sets a missing `AGENT_PATH` as `10km create` does (the loop's
 `central/loop/bin`, then the `PATH` you run it with), removes from `config.json` what

@@ -287,7 +287,7 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
                             "loop.resume to resume a stopped loop, or restart the container.")
         return run(["10km", "start"])
 
-    def schedule_fields(tool, arguments, names):  # M117
+    def schedule_fields(tool, arguments, names):  # M116
         data = {k: arguments[k] for k in names if k in arguments}
         if "times" in data and (not isinstance(data["times"], list)
                                 or not all(isinstance(t, str) for t in data["times"])):
@@ -296,14 +296,14 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
             data["timezone"] = None  # UTC
         return data
 
-    def schedule_create(arguments):  # M117
+    def schedule_create(arguments):  # M116
         tool = "schedules.create"
         _non_empty(tool, arguments, "name")
         _non_empty(tool, arguments, "run")
         return run(["msm", "schedule", "create", json.dumps(schedule_fields(
             tool, arguments, ("name", "times", "run", "timezone", "timeout", "enabled")))])
 
-    def schedule_update(arguments):  # M117
+    def schedule_update(arguments):  # M116
         tool = "schedules.update"
         name = _non_empty(tool, arguments, "name")
         data = schedule_fields(tool, arguments, ("times", "run", "timezone", "timeout", "enabled"))
@@ -311,7 +311,7 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
             raise ToolError(f"{tool}: give at least one of times, run, timezone, timeout, enabled")
         return run(["msm", "schedule", "update", name, json.dumps(data)])
 
-    def schedule_run(arguments):  # M117
+    def schedule_run(arguments):  # M116
         return run(["10km", "schedule", "run", _non_empty("schedules.run", arguments, "name")])
 
     def session_command(tool, verb):  # M66, M83

@@ -240,7 +240,7 @@ def _migrate(cfg, db, path, now, settings):
     times, zone, enabled, notes = auditor_times(settings)
     t = cron.iso(now)
     last = auditors[-1] if auditors else None
-    # R421: a run's session has the loop's cycle when it ran; for the Auditor sessions
+    # R417: a run's session has the loop's cycle when it ran; for the Auditor sessions
     # of version 4, the newest cycle planned at or before their start.
     db.execute("UPDATE sessions SET cycle = (SELECT COALESCE(MAX(c.id), 0) FROM cycles c "
                "WHERE c.planned_at <= sessions.started_at) WHERE role = 'auditor' AND cycle IS NULL")

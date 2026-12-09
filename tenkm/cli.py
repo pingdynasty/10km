@@ -302,7 +302,7 @@ def main(argv=None):
         return _metrics(args, cfg)
     if command == "dispatch":  # R384: acts for the operator, not for a session
         return dispatch.refused_in_session("dispatch") or dispatch.run_pass(cfg)
-    if command == "schedule":  # R425
+    if command == "schedule":  # R414
         if len(args) != 2 or args[0] != "run":
             print("usage: 10km schedule run <name>  (msm schedule create|get|list|update|"
                   "remove|due: the rest)", file=sys.stderr)

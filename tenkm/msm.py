@@ -127,11 +127,11 @@ RESOURCES = {
                      required=("name", "times", "run"),
                      update=("times", "timezone", "run", "timeout", "enabled")),
 }
-# A schedule's fields only msm and the Dispatcher set (R419).
+# A schedule's fields only msm and the Dispatcher set (R414).
 SCHEDULE_STATE = ("name", "due_at", "last_session", "created_at")
 SCHEDULE_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
-RESERVED = ("planner", "worker", "curator", "operator", "scheduled", "cycle")  # R415
-AUDITOR = "auditor"  # the built-in schedule (R424)
+RESERVED = ("planner", "worker", "curator", "operator", "scheduled", "cycle")  # R414
+AUDITOR = "auditor"  # the built-in schedule (R414)
 # msm init's auditor schedule: daily at 07:00 UTC.
 AUDITOR_DEFAULT = {"times": ["0 7 * * *"], "timezone": None, "run": "prompt prompts/auditor.md"}
 
@@ -286,7 +286,7 @@ class MSM:
         self.db.execute("INSERT INTO loop (id, current_cycle, last_issue, "
                         "phase, stopped, reason, updated_at) VALUES (1, 0, 0, 'curate', 1, NULL, ?)",
                         (t,))
-        self.insert_schedule(dict(AUDITOR_DEFAULT, name=AUDITOR), t)  # R424
+        self.insert_schedule(dict(AUDITOR_DEFAULT, name=AUDITOR), t)  # R414
         return to_dict(self.loop())
 
     def loop_get(self):
@@ -348,14 +348,14 @@ class MSM:
 
     def pending_contributions(self):
         """Inactive operator sessions and prompt runs of schedules (R91); closed ones
-        aren't (R120), and script runs have no work to merge (R427)."""
+        aren't (R120), and script runs have no work to merge (R419)."""
         return self.one("SELECT 1 FROM sessions WHERE role IN ('operator', 'auditor', 'scheduled') "
                         "AND status != 'active' AND closed = 0 AND kind IS NOT 'script'")
 
     def session_create(self, role, username=None, root=None, kind=None):
         """R44; kind (R360): how an operator session's agent is launched, set here and
         never changed: one_shot, interactive, or None. A scheduled session's second
-        argument is its schedule's name (R421); an Auditor's schedule is `auditor`."""
+        argument is its schedule's name (R417); an Auditor's schedule is `auditor`."""
         self.check_caller()
         if role not in ROLES:
             raise MSMError(EINVAL, f"unknown role {role}")
@@ -399,14 +399,14 @@ class MSM:
                 raise MSMError(EINVAL, "the auditor schedule's sessions are auditor sessions")
             row = self.get_row("schedule", schedule)
             kind = "script" if row["run"].startswith("script ") else None
-            if stopped and kind is None:  # R93, R423: a prompt runs only while the loop runs
+            if stopped and kind is None:  # R93, R418: a prompt runs only while the loop runs
                 raise MSMError(EPERM, f"{role} ({schedule}) needs not stopped, no open "
                                       f"{schedule} session")
             if self.one("SELECT 1 FROM sessions WHERE schedule = ? AND closed = 0", schedule):
                 raise MSMError(EPERM, f"{role} ({schedule}) needs no open {schedule} session")
             n = self.one("SELECT COUNT(*) FROM sessions WHERE schedule = ?", schedule)[0]
             base = f"{schedule}{n + 1}"  # R124: closed ones included
-            cycle = current  # R421: the loop's cycle when it ran
+            cycle = current  # R417: the loop's cycle when it ran
         else:
             if not USERNAME.match(username):
                 raise MSMError(EINVAL, "username must match [a-z0-9]+(-[a-z0-9]+)*")
@@ -702,7 +702,7 @@ class MSM:
         self.log(f"{res} remove", id=key)
         return {"removed": key}
 
-    # --- schedules (R414-R426) ----------------------------------------------
+    # --- schedules (R414-R419) ----------------------------------------------
     @staticmethod
     def schedule_fields(data):
         """Check and convert a schedule's given fields for the database; EINVAL."""
@@ -734,7 +734,7 @@ class MSM:
 
     @staticmethod
     def check_schedule_name(name):
-        """R415: lower case, [a-z][a-z0-9-]*, not ending in a digit (its sessions are
+        """R414: lower case, [a-z][a-z0-9-]*, not ending in a digit (its sessions are
         `<name><n>-...`), not a role or `cycle`, and not like a cycle's or an operator's
         session names (`cycle<n>`, `operator-`)."""
         if not isinstance(name, str) or not SCHEDULE_NAME.match(name) or name[-1].isdigit():
@@ -747,7 +747,7 @@ class MSM:
     def insert_schedule(self, data, t):
         row = self.schedule_fields(data)
         times, zone = json.loads(row["times"]), row.get("timezone")
-        row.update(due_at=cron.iso(cron.next_time(times, zone, cron.parse_iso(t))),  # R416
+        row.update(due_at=cron.iso(cron.next_time(times, zone, cron.parse_iso(t))),  # 
                    created_at=t)
         try:
             self.db.execute(f"INSERT INTO schedules ({', '.join(row)}) VALUES "
@@ -782,7 +782,7 @@ class MSM:
         row = self.get_row("schedule", name)
         fields = self.schedule_fields(data)
         t = now()
-        # R416; re-enabled, it waits for its next time, as a new one does
+        # ; re-enabled, it waits for its next time, as a new one does
         if "times" in fields or "timezone" in fields or (fields.get("enabled") and not row["enabled"]):
             times = json.loads(fields.get("times", row["times"]))
             zone = fields["timezone"] if "timezone" in fields else row["timezone"]
@@ -793,7 +793,7 @@ class MSM:
         return to_dict(self.get_row("schedule", name))
 
     def schedule_due(self, name):
-        """R425: due now; it runs once, when the run rules allow."""
+        """R414: due now; it runs once, when the run rules allow."""
         self.check_caller()
         row = self.get_row("schedule", name)
         if not row["enabled"]:
@@ -805,14 +805,14 @@ class MSM:
     def schedule_remove(self, name):
         self.check_caller()
         self.get_row("schedule", name)
-        if name == AUDITOR:  # R424
+        if name == AUDITOR:  # R414
             raise MSMError(EPERM, "the auditor schedule can't be removed; disable it instead")
         self.db.execute("DELETE FROM schedules WHERE name = ?", (name,))
         self.log("schedule remove", name=name)
         return {"removed": name}
 
     def schedule_started(self, name, session, at):
-        """The Dispatcher, when it has launched a run (R417): its session, and the next
+        """The Dispatcher, when it has launched a run (R416): its session, and the next
         due time from `times` after `at`, null with only `@cycles N`. The run's time and
         cycle are its session's (`started_at`, `cycle`)."""
         row = self.get_row("schedule", name)
@@ -821,12 +821,12 @@ class MSM:
 
     def cycle_at(self, at):
         """The loop's cycle at time `at`: the newest cycle planned then or before, 0
-        before the first (R418)."""
+        before the first (R416)."""
         return self.one("SELECT COALESCE(MAX(id), 0) FROM cycles WHERE planned_at <= ?", at)[0]
 
     def schedule_set_due(self, name, at):
-        """The Dispatcher: for `@cycles N` (R418), and after a script run that
-        couldn't start (R426)."""
+        """The Dispatcher: for `@cycles N` (R416), and after a script run that
+        couldn't start (R419)."""
         self.update_row("schedule", name, {"due_at": cron.iso(at)})
 
     def list(self, res, filt=None):

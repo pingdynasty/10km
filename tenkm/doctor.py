@@ -1,4 +1,4 @@
-"""tenkm.doctor: `10km doctor` checks that a loop can run, changing nothing (see
+"""tenkm.doctor: `10km doctor` checks that a loop can run (schedules included), changing nothing (see
 docs/usage.md, "Checking a loop"). Commands are only resolved, never run; the database
 is opened read-only. `10km doctor --fix` (the operator's) first fixes what it safely
 can, says what it did, then checks.
@@ -22,6 +22,7 @@ GIT_MIN = (2, 26)  # `10km init` reads config with --show-scope
 PYTHON_MIN = (3, 9)
 ROLES = ("planner", "worker", "curator", "auditor", "operator")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+VARIABLE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
 WARN = "warn"  # a check's status when the loop runs but should be fixed
 
 
@@ -253,13 +254,61 @@ def check_gates(cfg):
             for i, (repo, command) in enumerate(gate.gates(cfg, tier, loop_set) or [], 1)]
 
 
+def check_schedules(cfg):
+    """Each enabled schedule's run can start: a prompt's file is in the central loop
+    worktree, a script's program resolves as its run would find it (on the PATH agents
+    get, `$LOOP_ROOT` and the like expanded, a relative path from the run's scratch
+    directory). A warning, not a failure: the run waits, or fails, on its own."""
+    if not os.path.exists(cfg.db):
+        return []
+    try:
+        uri = pathlib.Path(os.path.abspath(cfg.db)).as_uri() + "?mode=ro"
+        db = sqlite3.connect(uri, uri=True, timeout=10)
+        try:
+            if db.execute("PRAGMA user_version").fetchone()[0] != msm.SCHEMA_VERSION:
+                return []  # check_database says why
+            rows = db.execute("SELECT name, run FROM schedules WHERE enabled = 1 "
+                              "ORDER BY name").fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+    path, loop = agent_path(cfg), cfg.repo_path("loop")
+    env = dict(os.environ, LOOP_ROOT=cfg.root, MSM_DB=cfg.db, MSM_LOG=cfg.action_log,
+               USAGE_LOG=cfg.usage_log)
+    out = []
+    for name, run in rows:
+        label = f"schedule {name}"
+        if run.startswith("prompt "):
+            file = run[len("prompt "):].strip()
+            if os.path.isfile(os.path.join(loop, file)):
+                out.append((True, label, file))
+            else:
+                out.append((WARN, label, f"{file} is not in {loop}: the schedule waits until a "
+                            "merged session adds it"))
+            continue
+        command = run[len("script "):].strip()
+        try:
+            word = first_word(command)
+        except ValueError as e:
+            out.append((WARN, label, f"can't parse {command!r}: {e}"))
+            continue
+        if word:
+            word = VARIABLE.sub(lambda m: env.get(m.group(1) or m.group(2), m.group(0)), word)
+        where = resolve(word, path, os.path.join(cfg.root, "<run>", "scratch")) if word else None
+        out.append((True, label, f"{word} ({where})") if where else
+                   (WARN, label, f"{word or command!r}: not found, as its script run would look "
+                    "for it (agents' PATH; relative paths from the run's scratch directory)"))
+    return out
+
+
 def checks(cfg):
     """Every check, in order, as (ok, name, detail); ok is True, False or WARN."""
     out = check_tools(cfg) + check_config(cfg)
     if not shutil.which("git"):
         return out
     for group in (check_repos, check_database, check_launcher, check_agent_path, check_agents,
-                  check_gates):
+                  check_gates, check_schedules):
         out += group(cfg)
     return out
 

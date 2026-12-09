@@ -1,4 +1,4 @@
-"""Schedules (R414-R431): their times, msm's `schedule` commands, the Dispatcher's runs
+"""Schedules (R414-R419): their times, msm's `schedule` commands, the Dispatcher's runs
 of prompts and scripts, `10km schedule run` and run-loop's SIGUSR1, and what the
 Curator, the status report and the MCP read tools make of them.
 
@@ -31,7 +31,7 @@ def utc(*args):
 
 
 class TestCron(unittest.TestCase):
-    def test_fields_lists_ranges_steps_and_macros(self):  # R416
+    def test_fields_lists_ranges_steps_and_macros(self):  # 
         after = utc(2026, 11, 14, 10, 7)  # a Saturday
         for times, want in ((["*/15 * * * *"], utc(2026, 11, 14, 10, 15)),
                             (["5,50 * * * *"], utc(2026, 11, 14, 10, 50)),
@@ -47,7 +47,7 @@ class TestCron(unittest.TestCase):
             with self.subTest(times=times):
                 self.assertEqual(cron.next_time(cron.check_times(times), None, after), want)
 
-    def test_strictly_after_and_in_the_timezone(self):  # R416
+    def test_strictly_after_and_in_the_timezone(self):  # 
         self.assertEqual(cron.next_time(["0 7 * * *"], None, utc(2026, 11, 14, 7, 0)),
                          utc(2026, 11, 15, 7, 0))
         # 07:00 in Madrid is 06:00 UTC in November, 05:00 in July.
@@ -63,19 +63,19 @@ class TestCron(unittest.TestCase):
         self.assertEqual(cron.next_time(["30 2 * * *"], "Europe/Madrid", first),
                          utc(2026, 10, 26, 1, 30))
 
-    def test_a_late_run_in_the_repeated_hour_doesnt_fire_again(self):  # R416
+    def test_a_late_run_in_the_repeated_hour_doesnt_fire_again(self):  # 
         # 02:30 in Oslo on the fall-back day: 00:30 UTC; a run started at 01:10 UTC (the
         # repeated hour, in its second pass) is next due the day after.
         self.assertEqual(cron.next_time(["30 2 * * *"], "Europe/Oslo", utc(2026, 10, 25, 1, 10)),
                          utc(2026, 10, 26, 1, 30))
 
-    def test_cycles_have_no_clock_time(self):  # R418
+    def test_cycles_have_no_clock_time(self):  # R416
         self.assertIsNone(cron.next_time(["@cycles 3"], None, utc(2026, 1, 1)))
         self.assertEqual(cron.cycles(["@daily", "@cycles 5", "@cycles 2"]), 2)
         self.assertIsNone(cron.cycles(["@daily"]))
         self.assertIsNone(cron.next_time(["0 0 31 2 *"], None, utc(2026, 1, 1)))  # never comes
 
-    def test_vixie_day_fields(self):  # R416
+    def test_vixie_day_fields(self):  # 
         # A `*`-led day field switches OR to AND; its values still count.
         after = utc(2026, 11, 14)  # a Saturday
         for times, want in ((["0 6 */2 * 1"], utc(2026, 11, 23, 6, 0)),   # odd day and Monday
@@ -90,7 +90,7 @@ class TestCron(unittest.TestCase):
         self.assertEqual(cron.next_time(["0 0 29 2 *"], None, utc(2097, 3, 1)),
                          utc(2104, 2, 29, 0, 0))  # 2100 is no leap year
 
-    def test_bad_times_and_zones(self):  # R416
+    def test_bad_times_and_zones(self):  # 
         for times in ([], "@daily", [""], [3], ["* * * *"], ["60 * * * *"], ["* 24 * * *"],
                       ["* * 0 * *"], ["* * * 13 *"], ["* * * * 8"], ["5-1 * * * *"],
                       ["*/0 * * * *"], ["a * * * *"], ["@yearly"], ["@cycles"], ["@cycles 0"],
@@ -115,7 +115,7 @@ class TestMsmSchedules(LoopCase):
         self.assertEqual(e.exception.code, code, e.exception.message)
         return e.exception.message
 
-    def test_create_get_list_update_remove(self):  # R414 R416 R419
+    def test_create_get_list_update_remove(self):  # R414
         s = self.run_msm("schedule", "create", json.dumps(
             {"name": "health", "times": ["*/15 * * * *"], "run": "script check-host",
              "timezone": "Europe/Oslo", "timeout": 120}))
@@ -140,7 +140,7 @@ class TestMsmSchedules(LoopCase):
         self.assertEqual(self.run_msm("schedule", "remove", "health"), {"removed": "health"})
         self.fails(msm.ENOENT, "schedule", "get", "health")
 
-    def test_names(self):  # R415
+    def test_names(self):  # R414
         def create(name):
             return self.run_msm("schedule", "create", json.dumps(
                 {"name": name, "times": ["@daily"], "run": "script true"}))
@@ -158,7 +158,7 @@ class TestMsmSchedules(LoopCase):
                     create(name)
                 self.assertEqual(e.exception.code, msm.EPERM)
 
-    def test_fields_checked(self):  # R416 R419
+    def test_fields_checked(self):  #  R414
         base = {"name": "x", "times": ["@daily"], "run": "script true"}
         for bad in ({"times": ["61 * * * *"]}, {"timezone": "Nowhere/Here"}, {"run": "bash x"},
                     {"run": "script "}, {"timeout": 0}, {"timeout": "60"}, {"enabled": 1},
@@ -176,7 +176,7 @@ class TestMsmSchedules(LoopCase):
         self.fails(msm.EPERM, "schedule", "update", "auditor", '{"name": "other"}')  # no renaming
         self.fails(msm.EINVAL, "schedule", "update", "auditor", '{"times": null}')
 
-    def test_due_at_from_times_on_create_and_on_change(self):  # R416
+    def test_due_at_from_times_on_create_and_on_change(self):  # 
         before = datetime.now(timezone.utc).replace(microsecond=0)
         s = self.run_msm("schedule", "create", json.dumps(
             {"name": "x", "times": ["@hourly"], "run": "script true"}))
@@ -192,7 +192,7 @@ class TestMsmSchedules(LoopCase):
         self.assertEqual((s["timezone"], s["timeout"]), (None, None))
         self.assertEqual(cron.parse_iso(s["due_at"]).hour, 7)  # 07:00 UTC now
 
-    def test_due_and_the_auditor_stays(self):  # R424 R425
+    def test_due_and_the_auditor_stays(self):  # R414
         s = self.run_msm("schedule", "due", "auditor")
         self.assertLessEqual(cron.parse_iso(s["due_at"]), datetime.now(timezone.utc))
         self.fails(msm.EPERM, "schedule", "remove", "auditor")
@@ -200,7 +200,7 @@ class TestMsmSchedules(LoopCase):
         self.fails(msm.EPERM, "schedule", "due", "auditor")
         self.fails(msm.ENOENT, "schedule", "due", "nope")
 
-    def test_agents_use_them_as_the_operator_does(self):  # R414 R429
+    def test_agents_use_them_as_the_operator_does(self):  # R414 R417
         with self.m() as m:
             m.loop_start()
         planner = sessions.create(self.cfg, "planner")["name"]
@@ -211,7 +211,7 @@ class TestMsmSchedules(LoopCase):
         self.run_msm("schedule", "due", "digest", session=planner)
         with self.m() as m:
             run = m.session_create("scheduled", "digest", self.cfg.root)
-        self.assertRegex(run["name"], rf"^digest1-{testenv.SUFFIX}$")  # R421
+        self.assertRegex(run["name"], rf"^digest1-{testenv.SUFFIX}$")  # R417
         self.assertEqual((run["role"], run["schedule"], run["kind"]), ("scheduled", "digest", None))
         with msm.transaction(self.cfg.db, caller=run["name"]) as m:
             issue = m.create("issue", {"type": "backlog", "title": "t", "assignee_role": "planner"})
@@ -223,7 +223,7 @@ class TestMsmSchedules(LoopCase):
             m.session_status(planner, "expired")
         self.fails(msm.EPERM, "schedule", "update", "digest", '{"enabled": false}', session=planner)
 
-    def test_session_create_for_a_schedule(self):  # R421 R423
+    def test_session_create_for_a_schedule(self):  # R417 R418
         self.run_msm("schedule", "create", json.dumps(
             {"name": "health", "times": ["@hourly"], "run": "script true"}))
         self.run_msm("schedule", "create", json.dumps(
@@ -283,7 +283,7 @@ class PassCase(LoopCase):
 
 
 class TestDispatchOrder(PassCase):
-    def test_a_due_run_goes_first_and_one_per_pass(self):  # R325 R420
+    def test_a_due_run_goes_first_and_one_per_pass(self):  # R325 R417
         self.start_loop()
         p = dispatch.Pass(self.reload(MAX_CONCURRENT_AGENTS="1"), now=self.NOW)
         self.assertEqual(self.order(p), ["curator", "planner"])
@@ -293,7 +293,7 @@ class TestDispatchOrder(PassCase):
         self.due_at("health", self.NOW + timedelta(minutes=1))
         self.assertEqual(self.order(p), ["auditor", "curator", "planner"])
 
-    def test_one_that_cant_start_doesnt_hold_up_the_others(self):  # R420 R427
+    def test_one_that_cant_start_doesnt_hold_up_the_others(self):  # R417 R419
         self.start_loop()
         self.schedule("digest", ["@daily"], run="prompt p.md")
         self.schedule("health", ["@hourly"])
@@ -301,7 +301,7 @@ class TestDispatchOrder(PassCase):
         p = dispatch.Pass(self.cfg, now=self.NOW)
         self.assertEqual(self.order(p, refuse={"digest"}), ["digest", "health", "curator", "planner"])
 
-    def test_after_a_run_without_a_report_it_goes_last(self):  # R325 R420
+    def test_after_a_run_without_a_report_it_goes_last(self):  # R325 R417
         self.start_loop()
         with self.m() as m:
             m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed, "
@@ -318,7 +318,7 @@ class TestDispatchOrder(PassCase):
             m.db.execute("UPDATE sessions SET report = 'r' WHERE name = 'auditor1-x'")
         self.assertEqual(self.order(p), ["auditor", "curator", "planner"])
 
-    def test_not_due_disabled_open_or_a_prompt_while_stopped(self):  # R420 R423
+    def test_not_due_disabled_open_or_a_prompt_while_stopped(self):  # R417 R418
         self.schedule("health", ["@hourly"])
         self.schedule("digest", ["@daily"], run="prompt p.md")
         p = dispatch.Pass(self.cfg, now=self.NOW)
@@ -341,7 +341,7 @@ class TestDispatchOrder(PassCase):
         with self.m() as m:
             m.db.execute("UPDATE loop SET current_cycle = ?", (cycle,))
 
-    def test_cycles(self):  # R418
+    def test_cycles(self):  # R416
         self.start_loop()
         with self.m() as m:
             m.schedule_update("auditor", {"times": ["@cycles 2"]})
@@ -363,7 +363,7 @@ class TestDispatchOrder(PassCase):
         self.current(5)
         self.assertEqual(self.order(p), ["auditor", "curator", "planner"])
 
-    def test_a_prompt_run_and_its_state(self):  # R417 R422
+    def test_a_prompt_run_and_its_state(self):  # R416 R418
         self.start_loop()
         self.close_cycle()
         os.makedirs(os.path.join(self.cfg.central, "loop", "prompts"), exist_ok=True)
@@ -379,8 +379,8 @@ class TestDispatchOrder(PassCase):
         with open(os.path.join(run["working_directory"], "prompt.txt")) as f:
             prompt = f.read()
         self.assertIn("Write the digest.", prompt)
-        self.assertIn("put your report on your session", prompt)  # R428
-        self.assertEqual(run["cycle"], 0)  # R421: the loop's current cycle
+        self.assertIn("put your report on your session", prompt)  # R417
+        self.assertEqual(run["cycle"], 0)  # R417: the loop's current cycle
         s = self.get("digest")
         self.assertEqual((s["last_session"], s["due_at"]),
                          (run["name"], "2026-11-15T07:00:00Z"))  # no backfill
@@ -391,13 +391,12 @@ class TestDispatchOrder(PassCase):
                 m.session_status(run["name"], "done")
             self.assertIn(run["name"], [s["name"] for s in curate.select(self.cfg)])  # R212
 
-    def test_a_prompt_waits_for_its_file_without_failing(self):  # R434
+    def test_a_prompt_waits_for_its_file_without_failing(self):  # R418
         self.start_loop()
         self.schedule("digest", ["@daily"], run="prompt prompts/digest.md", file=False)
         p = dispatch.Pass(self.cfg, now=self.NOW)
         self.assertEqual(self.order(p), ["curator", "planner"])
-        self.assertEqual([n[0] for n in p.notices], ["Schedule digest waits for its prompt"])
-        self.assertEqual(p.notices[0][2:], ("passive", "schedule-prompt-missing-digest:"))
+        self.assertEqual(p.notices, [])
         self.assertEqual(dispatch.launch_failures(self.cfg, "scheduled:digest"), [])  # no failed launch
         self.assertEqual(self.sessions("scheduled"), [])
         self.schedule("digest-b", ["@daily"], run="prompt prompts/digest.md")  # writes the file
@@ -405,7 +404,7 @@ class TestDispatchOrder(PassCase):
         self.assertEqual(self.order(p), ["digest", "curator", "planner"])  # still due: runs now
         self.assertEqual(p.notices, [])
 
-    def test_launch_backoff_is_per_schedule(self):  # R401 R420
+    def test_launch_backoff_is_per_schedule(self):  # R401 R417
         self.start_loop()
         self.schedule("broken", ["@daily"], run="prompt p.md")
         self.schedule("fine", ["@daily"], run="prompt p.md")
@@ -421,21 +420,19 @@ class TestDispatchOrder(PassCase):
         self.assertEqual([n[0] for n in p.notices], ["schedule broken launches held: 3 quick deaths"])
         self.assertEqual(dispatch.backoff_key("auditor", self.get("auditor")), "auditor")
 
-    def test_a_schedules_notices_are_its_own(self):  # R401 R426 R434
+    def test_a_schedules_notices_are_its_own(self):  # R401 R419
         """Forgetting `ab`'s notices keeps `ab-c`'s: keys end in `:`, which names can't hold."""
         for name in ("ab", "ab-c"):
             self.schedule(name, ["@hourly"], run="script true")
-        sent = {"launch-held-scheduled:ab-c:ab-c1-x": "t", dispatch.start_failed_key("ab-c"): "t",
-                "schedule-prompt-missing-ab-c:": "t"}
+        sent = {"launch-held-scheduled:ab-c:ab-c1-x": "t", dispatch.start_failed_key("ab-c"): "t"}
         notify._save(self.cfg, dict(sent))
         p = dispatch.Pass(self.cfg, now=self.NOW)
         self.assertFalse(p.held(dispatch.backoff_key("scheduled", self.get("ab"))))  # forgets ab's
-        self.assertTrue(p.prompt_ready(self.get("ab")))
         with mock.patch.object(dispatch.process, "spawn", return_value="process:999999999:x"):
             self.assertTrue(p.run_schedule(self.get("ab")))   # a start forgets ab's start failure
         self.assertEqual(notify._load(self.cfg), sent)
 
-    def test_the_schedules_time_out(self):  # R430
+    def test_the_schedules_time_out(self):  # R417
         self.start_loop()
         self.schedule("digest", ["@daily"], run="prompt p.md", timeout=60)
         with self.m() as m:
@@ -463,7 +460,7 @@ class TestScriptRuns(PassCase):
         with self.m() as m:
             return msm.to_dict(m.get_row("session", name))
 
-    def test_exit_0_is_done_and_the_output_is_the_report(self):  # R426 R428
+    def test_exit_0_is_done_and_the_output_is_the_report(self):  # R419 R417
         out = os.path.join(self.tmp.name, "env.txt")
         run = self.run_script(f"env > {out}; pwd >> {out}; echo all well")
         s = self.session(run["name"])
@@ -479,18 +476,18 @@ class TestScriptRuns(PassCase):
         self.assertFalse(os.path.exists(os.path.join(run["working_directory"], "loop")))  # no worktrees
         self.assertEqual(self.get("job")["last_session"], run["name"])
         self.assertTrue(testenv.wait_for(lambda: process.alive(self.cfg, s["handle"]) is False))
-        dispatch.Pass(self.cfg, now=self.NOW).close_scripts()  # R427: closed, not curated
+        dispatch.Pass(self.cfg, now=self.NOW).close_scripts()  # R419: closed, not curated
         s = self.session(run["name"])
         self.assertTrue(s["closed"])
         self.assertFalse(os.path.exists(run["working_directory"]))
         with open(self.cfg.usage_log if os.path.exists(self.cfg.usage_log) else os.devnull) as f:
             self.assertNotIn(run["name"], f.read())  # no harness, no usage line
 
-    def test_a_silent_script_still_has_a_report(self):  # R426 R325
+    def test_a_silent_script_still_has_a_report(self):  # R419 R325
         run = self.run_script("true")
         self.assertEqual(self.session(run["name"])["report"], "(no output; exit status 0)")
 
-    def test_what_it_leaves_running_doesnt_keep_it_open(self):  # R427
+    def test_what_it_leaves_running_doesnt_keep_it_open(self):  # R419
         run = self.run_script("sleep 60 >/dev/null 2>&1 &")
         s = self.session(run["name"])
         self.assertEqual(s["status"], "done")
@@ -498,14 +495,14 @@ class TestScriptRuns(PassCase):
         self.assertTrue(self.session(run["name"])["closed"])
         self.assertFalse(process.alive(self.cfg, s["handle"]))  # stopped by the closing
 
-    def test_a_failing_script_is_expired_with_its_output(self):  # R426
+    def test_a_failing_script_is_expired_with_its_output(self):  # R419
         run = self.run_script("echo broken >&2; exit 3")
         s = self.session(run["name"])
         self.assertEqual((s["status"], s["report"]), ("expired", "broken\n"))
         with open(self.cfg.action_log) as f:
             self.assertIn('"reason": "exit status 3"', f.read())
 
-    def test_its_time_out_stops_it(self):  # R426 R430
+    def test_its_time_out_stops_it(self):  # R419 R417
         """The runner's time-out path, in this process, with no real time passing: the
         command's wait times out at once (mocked), and the group kill is mocked, so
         nothing is signalled."""
@@ -537,7 +534,7 @@ class TestScriptRuns(PassCase):
         with open(self.cfg.action_log) as f:
             self.assertIn('"reason": "timed out after 60 seconds"', f.read())
 
-    def test_a_script_that_cant_start_waits_for_its_next_time(self):  # R426
+    def test_a_script_that_cant_start_waits_for_its_next_time(self):  # R419
         self.schedule("job", ["@hourly"], run="script true")
         p = dispatch.Pass(self.cfg, now=self.NOW)
         with mock.patch.object(dispatch.process, "spawn", side_effect=OSError("no sh")):
@@ -548,7 +545,7 @@ class TestScriptRuns(PassCase):
         [s] = [s for s in self.sessions("scheduled", closed=True)]
         self.assertEqual(s["status"], "expired")
 
-    def test_runs_while_the_loop_is_stopped_and_holds_no_agents_place(self):  # R423 R427
+    def test_runs_while_the_loop_is_stopped_and_holds_no_agents_place(self):  # R418 R419
         out = os.path.join(self.tmp.name, "ran")
         self.schedule("job", ["@hourly"], run=f"script touch {out}")
         dispatch.Pass(self.reload(MAX_CONCURRENT_AGENTS="1"), now=self.NOW).run()
@@ -559,7 +556,7 @@ class TestScriptRuns(PassCase):
 
 
 class TestScheduleRun(ScriptCase):
-    def test_10km_schedule_run_makes_it_due_and_wakes_run_loop(self):  # R425
+    def test_10km_schedule_run_makes_it_due_and_wakes_run_loop(self):  # R414
         with mock.patch.dict(os.environ, self.loop.env, clear=True):
             cfg = control.config.load(self.loop.root)
         kills = []
@@ -582,7 +579,7 @@ class TestScheduleRun(ScriptCase):
                 self.assertEqual(kills, [])
                 self.assertIn("next Dispatcher pass", out.getvalue())
 
-    def test_unknown_or_disabled(self):  # R425
+    def test_unknown_or_disabled(self):  # R414
         p = self.loop.run("10km", "schedule", "run", "nope")
         self.assertExit(p, msm.ENOENT)
         self.loop.msm("schedule", "update", "auditor", '{"enabled": false}')
@@ -591,7 +588,7 @@ class TestScheduleRun(ScriptCase):
         self.assertIn("disabled", p.stderr)
         self.assertExit(self.loop.run("10km", "schedule", "due", "auditor"), 1)  # only `run`
 
-    def test_sigusr1_ends_run_loops_wait(self):  # R425
+    def test_sigusr1_ends_run_loops_wait(self):  # R414
         """The test's own run-loop, with an hour between passes: SIGUSR1 brings the
         next pass at once."""
         log = os.path.join(self.tmp, "passes.log")
@@ -623,8 +620,28 @@ class TestScheduleRun(ScriptCase):
             p.wait()
 
 
+class TestDoctor(PassCase):
+    def test_doctor_warns_about_runs_that_cant_start(self):
+        """`10km doctor`: an enabled schedule's prompt file or script program is
+        missing: a warning; a disabled one isn't checked."""
+        from tenkm import doctor
+        self.schedule("present", ["@daily"], run="prompt prompts/present.md")
+        self.schedule("absent", ["@daily"], run="prompt prompts/absent.md", file=False)
+        self.schedule("simple", ["@daily"], run="script true")
+        self.schedule("rooted", ["@daily"], run="script X=1 $LOOP_ROOT/central/loop/bin/msm list")
+        self.schedule("lost", ["@daily"], run="script /nonexistent/check --all")
+        self.schedule("off", ["@daily"], run="prompt prompts/off.md", file=False)
+        with self.m() as m:
+            m.schedule_update("off", {"enabled": False})
+        got = {name: ok for ok, name, _ in doctor.check_schedules(self.cfg)}
+        self.assertEqual(got, {"schedule auditor": True, "schedule present": True,
+                               "schedule absent": doctor.WARN, "schedule simple": True,
+                               "schedule rooted": True, "schedule lost": doctor.WARN})
+        self.assertIn("schedule absent", {name for _, name, _ in doctor.checks(self.cfg)})
+
+
 class TestReports(PassCase):
-    def test_status_and_the_read_tools(self):  # R431 M115 M116 M50
+    def test_status_and_the_read_tools(self):  # R414 M115 M50
         self.start_loop()
         self.schedule("health", ["@hourly"], run="script true")
         with self.m() as m:

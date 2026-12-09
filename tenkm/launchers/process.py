@@ -101,7 +101,7 @@ def launch(cfg, session, role, env, log_path):
 
 def spawn(argv, cwd, env, log_path):
     """Run argv in cwd as a new process group, its output appended to log_path; its
-    handle. A schedule's script runs (R426) are started this way, whatever LAUNCHER is."""
+    handle. A schedule's script runs (R419) are started this way, whatever LAUNCHER is."""
     with open(log_path, "ab") as log:
         p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log,
                              stderr=log, start_new_session=True)

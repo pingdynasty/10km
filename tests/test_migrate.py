@@ -1,5 +1,5 @@
 """`10km init`'s migration of a version 4 loop.db to version 5 (tenkm.migrate; R359,
-R414, R424, R428). The migration is in the code and the changelog, not the
+R414, R417). The migration is in the code and the changelog, not the
 requirements.
 
 Each test builds a version 4 database as 10km 0.4 made it (its schema, copied here),
@@ -181,21 +181,21 @@ class TestMigration(MigrateCase):
         with self.assertRaises(msm.MSMError):  # kickoff, start: init without the migration
             init.run(self.cfg)
 
-    def test_the_auditor_schedule_from_the_settings(self):  # R424
+    def test_the_auditor_schedule_from_the_settings(self):  # R414
         result = self.migrate()
         self.assertEqual((result["from"], result["to"]), (4, 5))
         s = self.schedule()
         self.assertEqual((s["times"], s["timezone"], s["run"], s["enabled"]),
                          (["30 6 * * *", "@cycles 3"], "Europe/Oslo", "prompt prompts/auditor.md", True))
         self.assertEqual(s["last_session"], "auditor3-cccc")
-        self.assertEqual([self.session(n)["cycle"] for n, *_ in AUDITORS], [1, 1, 2])  # R421
+        self.assertEqual([self.session(n)["cycle"] for n, *_ in AUDITORS], [1, 1, 2])  # R417
         # The first 06:30 in Oslo (05:30 UTC in November) after the last run started.
         self.assertEqual(s["due_at"], "2026-11-19T05:30:00Z")
         for k in migrate.OLD_SETTINGS:
             self.assertNotIn(k, self.stored())
         self.assertIn("LOOP_AGENT", self.stored())   # the other settings stay
 
-    def test_audits_become_their_sessions_reports(self):  # R428
+    def test_audits_become_their_sessions_reports(self):  # R417
         result = self.migrate()
         self.assertEqual((result["reports"], result["dropped"]), (3, 1))
         self.assertEqual(self.session("auditor1-aaaa")["report"],

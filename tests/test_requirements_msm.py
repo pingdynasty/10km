@@ -85,7 +85,7 @@ class TestInit(MsmCase):
                           "phase": "curate", "stopped": True})
         self.assertNotIn("empty_cycles", loop)
         self.assertNotIn("last_audit", loop)
-        auditor = self.ok("schedule", "get", "auditor")  # R424
+        auditor = self.ok("schedule", "get", "auditor")  # R414
         self.assertEqual((auditor["times"], auditor["timezone"], auditor["run"], auditor["enabled"]),
                          (["0 7 * * *"], None, "prompt prompts/auditor.md", True))
         self.assertTrue(auditor["due_at"].endswith("T07:00:00Z"))
@@ -546,7 +546,7 @@ class TestResults(MsmCase):
         err = json.loads(self.fails(3, "session", "get", "nope"))
         self.assertEqual(err["code"], 3)
 
-    def test_records_have_the_fields_of_the_state_block(self):  # R95 R96 R97 R98 R99 R432
+    def test_records_have_the_fields_of_the_state_block(self):  # R95 R96 R97 R98 R99 R415
         self.ok("loop", "start")
         planner = self.plan("a")
         issue = self.ok("issue", "create", '{"type": "backlog", "title": "t"}')

@@ -227,7 +227,7 @@ def stop(cfg, now=False):
 
 
 def schedule_run(cfg, name, kill=os.kill):
-    """`10km schedule run <name>` (R425): make the schedule due now (`msm schedule
+    """`10km schedule run <name>` (R414): make the schedule due now (`msm schedule
     due`), then wake run-loop with SIGUSR1 so the next pass comes at once. Its exit
     status."""
     try:

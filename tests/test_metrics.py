@@ -196,7 +196,7 @@ class TestCollect(MetricsCase):
     def test_cycleless_sessions_get_only_an_open_cycle(self):
         """R266: an operator session is in the cycle open when it starts; one started
         after curation is in no cycle. An Auditor session has its own cycle, the loop's
-        when it started (R421)."""
+        when it started (R417)."""
         self.start_loop()
         with self.m() as m:
             planner = m.session_create("planner")["name"]

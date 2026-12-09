@@ -36,7 +36,7 @@ GIT_ID = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME
 # commit) out of test loops; tests of inherited config set their own.
 # The auditor schedule as test loops have it: no clock time, so a pass on a real
 # clock never finds it due by chance (07:00 UTC, msm init's); `msm schedule due
-# auditor` (R425) still makes it due.
+# auditor` (R414) still makes it due.
 QUIET_AUDITOR = {"times": ["@cycles 1000000"]}
 
 

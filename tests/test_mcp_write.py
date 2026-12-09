@@ -218,7 +218,7 @@ class TestArgv(WriteCase):
             self.assertEqual(run["LOOP_ROOT"], self.root)
             self.assertEqual(os.path.realpath(run["cwd"]), os.path.realpath(self.root))
 
-    def test_schedule_tools_run_msm_and_10km(self):  # M117
+    def test_schedule_tools_run_msm_and_10km(self):  # M116
         calls = [
             ("schedules.create", {"name": "health", "times": ["*/15 * * * *"], "run": "script check",
                                   "timezone": "Europe/Oslo", "timeout": 60, "enabled": False},

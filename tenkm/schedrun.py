@@ -1,4 +1,4 @@
-"""tenkm.schedrun: run a schedule's script in its session (R426).
+"""tenkm.schedrun: run a schedule's script in its session (R419).
 
     python3 -m tenkm.schedrun <log> <timeout> <command>
 

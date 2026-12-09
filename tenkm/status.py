@@ -15,7 +15,7 @@ from . import budget, control, dispatch, gitutil, msm, runloop, timefmt, version
 from .metrics import table
 
 FORMAT = 3  # 2: operator escalations by assignee (R411), other open issues by role and type;
-#            3: schedules (R431) where audits were
+#            3: schedules (R414) where audits were
 # Free text agents, the operator or git wrote is cut to these characters, ending in
 # CUT (R394), so the text report stays about a page and status.get small (M57).
 LIMITS = {"reason": 120, "headline": 120, "report": 300, "shortname": 40, "title": 80,
@@ -176,7 +176,7 @@ def collect(cfg, now=None):
         issues = m.list("issue", '{"status": "open"}')
         answered = m.list("issue", '{"status": "answered"}')
         schedules = m.list("schedule")
-        last = {s["name"]: s for s in m.list("session") if s.get("schedule")}  # R431
+        last = {s["name"]: s for s in m.list("session") if s.get("schedule")}  # R414
         runs = {s["name"]: last.get(s["last_session"]) for s in schedules}
     mine = [i for i in issues if i.get("assignee_role") == "operator"]  # R411, as R313
     shown, more = _top(mine, "created_at")
@@ -207,7 +207,7 @@ def collect(cfg, now=None):
                       "title": _cut(i["title"], "title"),
                       "answered_at": timefmt.iso(i.get("answered_at"))} for i in answers],
         "answered_more": answers_more,
-        # R431: each schedule, when it is next due and its last run
+        # R414: each schedule, when it is next due and its last run
         "schedules": [{"name": s["name"], "enabled": s["enabled"],
                        "due_at": timefmt.iso(s["due_at"]),
                        "last_at": timefmt.iso((runs[s["name"]] or {}).get("started_at")),

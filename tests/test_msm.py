@@ -216,7 +216,7 @@ class MsmTest(unittest.TestCase):
             lines = [json.loads(x) for x in f.read().splitlines()]
         got = [(x["command"], x["session"], x["name"], x["role"], x["cycle"]) for x in lines
                if x["command"].startswith("session ")]
-        self.assertEqual(got, [("session create", None, a, "auditor", 0),   # R421: the loop's cycle
+        self.assertEqual(got, [("session create", None, a, "auditor", 0),   # R417: the loop's cycle
                                ("session create", None, b, "operator", None),
                                ("session done", a, a, "auditor", 0),
                                ("session expired", None, b, "operator", None),
@@ -250,7 +250,7 @@ class MsmTest(unittest.TestCase):
         self.assertIsNone(loop_actions[2]["session"])
         self.assertTrue(all(x["at"] for x in loop_actions))
 
-    def test_auditor_naming_and_report(self):  # R93 R124 R428
+    def test_auditor_naming_and_report(self):  # R93 R124 R417
         self.ok("loop", "start")
         a = self.ok("session", "create", "auditor")
         self.assertTrue(a["name"].startswith("auditor1-"))

@@ -530,7 +530,7 @@ class LoopData:
         s = self._row(self.q1(f'select {SESSION_COLS} from sessions where name = ?', (name,)))
         us = self.usage.by_session.get(name, [])
         t = self.q1(f'select {TASK_SHORT} from tasks where session = ?', (name,))
-        if s is not None:  # M50: a schedule's run's report (R428)
+        if s is not None:  # M50: a schedule's run's report (R417)
             s['report'] = (self.q1('select report from sessions where name = ?', (name,)) or {}).get('report')
         out = {'session': s, 'usage': us, 'task': t, 'name': name}
         if s is None:
@@ -593,7 +593,7 @@ class LoopData:
             if a.get(k) not in (None, 'all'):
                 where.append(f'{k} = ?')
                 args.append(a[k])
-        if a.get('schedule') is not None:                                     # M116
+        if a.get('schedule') is not None:                                     # M115
             where.append('schedule = ?')
             args.append(a['schedule'])
         if a.get('cycle') is not None:

@@ -86,7 +86,7 @@ class TestStatus(LoopCase):
         self.assertRegex(text, rf"\n  {planner}\s+started 19:47\s+running for 10s of 1h\s+pid 20940\n")
         self.assertRegex(text, rf"\n  {op}\s+started Nov 14 22:00\s+ran 1h5m\s+done\n")
         self.assertIn("Schedules: 1\n  auditor: due Nov 16 08:00, last Nov 14 2025 23:05, "
-                      "365d20h ago (done)", text)  # R431
+                      "365d20h ago (done)", text)  # R414
         self.assertRegex(text, r"\nRepository\s+Branch\s+Commit\s+When\s+Message\n")
         self.assertRegex(text, r"\nproject\s+main\s+[0-9a-f]{7,}\s+54m ago\s+"
                                r"Metrics: skip control characters")

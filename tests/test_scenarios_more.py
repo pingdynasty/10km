@@ -42,7 +42,7 @@ class TestPlannerStop(ScenarioCase):
 
 class TestOffPhaseCurator(ScenarioCase):
     def test_done_auditor_and_operator_work_is_curated_outside_the_curate_phase(self):
-        """R418, R140, R91, R90, R212, R167, R250, R256, R111."""
+        """R416, R140, R91, R90, R212, R167, R250, R256, R111."""
         settings = dict(FAKE_CYCLE2_WORKER1="hang", WORKER_TIMEOUT="3600")
         self.loop.msm("schedule", "update", "auditor", '{"times": ["@cycles 1"]}')
         self.loop.start()
