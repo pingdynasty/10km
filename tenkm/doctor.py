@@ -22,7 +22,6 @@ GIT_MIN = (2, 26)  # `10km init` reads config with --show-scope
 PYTHON_MIN = (3, 9)
 ROLES = ("planner", "worker", "curator", "schedule", "operator")  # schedule: SCHEDULE_AGENT
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-VARIABLE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
 WARN = "warn"  # a check's status when the loop runs but should be fixed
 
 
@@ -255,10 +254,9 @@ def check_gates(cfg):
 
 
 def check_schedules(cfg):
-    """Each enabled schedule's run can start: a prompt's file is in the central loop
-    worktree, a script's program resolves as its run would find it (on the PATH agents
-    get, `$LOOP_ROOT` and the like expanded, a relative path from the run's scratch
-    directory). A warning, not a failure: the run waits, or fails, on its own."""
+    """Each enabled schedule's prompt file is in the central loop worktree, and no
+    disabled one has open issues assigned to it. A warning, not a failure: the run, or
+    the issues, wait."""
     if not os.path.exists(cfg.db):
         return []
     try:
@@ -267,22 +265,16 @@ def check_schedules(cfg):
         try:
             if db.execute("PRAGMA user_version").fetchone()[0] != msm.SCHEMA_VERSION:
                 return []  # check_database says why
-            rows = db.execute("SELECT s.name, s.run, s.enabled, (SELECT COUNT(*) FROM issues i "
+            rows = db.execute("SELECT s.name, s.prompt, s.enabled, (SELECT COUNT(*) FROM issues i "
                               "WHERE i.assignee_role = s.name AND i.status = 'open') "
                               "FROM schedules s ORDER BY s.name").fetchall()
         finally:
             db.close()
     except sqlite3.Error:
         return []
-    path, loop = agent_path(cfg), cfg.repo_path("loop")
-    scratch = os.path.join(cfg.root, "<run>", "scratch")
-    # A script run's environment, as an agent's (R384): loop.env's, the settings, the
-    # session's variables.
-    env = dict(config.launch_env(cfg, os.environ)[0], **config.shown_settings(cfg),
-               LOOP_ROOT=cfg.root, MSM_DB=cfg.db, MSM_LOG=cfg.action_log,
-               USAGE_LOG=cfg.usage_log, SCRATCH_DIR=scratch)
+    loop = cfg.repo_path("loop")
     out = []
-    for name, run, enabled, waiting in rows:
+    for name, prompt, enabled, waiting in rows:
         label = f"schedule {name}"
         if not enabled:
             if waiting:  # R417: they wait for its next run
@@ -290,26 +282,11 @@ def check_schedules(cfg):
                             "they wait until it runs again; enable it, or answer or reassign "
                             "them"))
             continue
-        if run.startswith("prompt "):
-            file = run[len("prompt "):].strip()
-            if os.path.isfile(os.path.join(loop, file)):
-                out.append((True, label, file))
-            else:
-                out.append((WARN, label, f"{file} is not in {loop}: the schedule waits until a "
-                            "merged session adds it"))
-            continue
-        command = run[len("script "):].strip()
-        try:
-            word = first_word(command)
-        except ValueError as e:
-            out.append((WARN, label, f"can't parse {command!r}: {e}"))
-            continue
-        if word:
-            word = VARIABLE.sub(lambda m: env.get(m.group(1) or m.group(2), m.group(0)), word)
-        where = resolve(word, path, scratch) if word else None
-        out.append((True, label, f"{word} ({where})") if where else
-                   (WARN, label, f"{word or command!r}: not found, as its script run would look "
-                    "for it (agents' PATH; relative paths from the run's scratch directory)"))
+        if os.path.isfile(os.path.join(loop, prompt)):
+            out.append((True, label, prompt))
+        else:
+            out.append((WARN, label, f"{prompt} is not in {loop}: the schedule waits until a "
+                        "merged session adds it"))
     return out
 
 

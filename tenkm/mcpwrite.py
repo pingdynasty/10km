@@ -299,16 +299,16 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
     def schedule_create(arguments):  # M116
         tool = "schedules.create"
         _non_empty(tool, arguments, "name")
-        _non_empty(tool, arguments, "run")
+        _non_empty(tool, arguments, "prompt")
         return run(["msm", "schedule", "create", json.dumps(schedule_fields(
-            tool, arguments, ("name", "times", "run", "timezone", "timeout", "enabled")))])
+            tool, arguments, ("name", "times", "prompt", "timezone", "timeout", "enabled")))])
 
     def schedule_update(arguments):  # M116
         tool = "schedules.update"
         name = _non_empty(tool, arguments, "name")
-        data = schedule_fields(tool, arguments, ("times", "run", "timezone", "timeout", "enabled"))
+        data = schedule_fields(tool, arguments, ("times", "prompt", "timezone", "timeout", "enabled"))
         if not data:
-            raise ToolError(f"{tool}: give at least one of times, run, timezone, timeout, enabled")
+            raise ToolError(f"{tool}: give at least one of times, prompt, timezone, timeout, enabled")
         return run(["msm", "schedule", "update", name, json.dumps(data)])
 
     def schedule_run(arguments):  # M116
@@ -401,29 +401,29 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
          "it starts or expires isn't undone. Refused when this server runs in a session "
          "(LOOP_SESSION set)."),
         ("schedules.create",
-         _obj({"name": S, "times": {"type": "array", "items": S}, "run": S,
+         _obj({"name": S, "times": {"type": "array", "items": S}, "prompt": S,
                "timezone": {"type": ["string", "null"]}, "timeout": {"type": ["integer", "null"]},
-               "enabled": {"type": "boolean"}}, ("name", "times", "run")),
+               "enabled": {"type": "boolean"}}, ("name", "times", "prompt")),
          schedule_create,
          "Create a schedule: runs `msm schedule create`. name: [a-z][a-z0-9-]*; times: a list of "
          "5-field cron expressions, @hourly, @daily, @weekly, @monthly or '@cycles N' (any of "
-         "them fires); run: 'prompt <file>' (an agent session with worktrees, merged by the "
-         "Curator) or 'script <command>' (sh -c, no agent); timezone: an IANA name (default "
+         "them fires); prompt: its prompt file in the loop repo (its runs are agent sessions "
+         "with worktrees, merged by the Curator; its name is their role); timezone: an IANA name (default "
          "UTC); timeout: seconds; enabled (default true). It runs first at its first time. "
          "It can't be removed here (`msm schedule remove` can); change or disable it with "
          "schedules.update."),
         ("schedules.update",
-         _obj({"name": S, "times": {"type": "array", "items": S}, "run": S,
+         _obj({"name": S, "times": {"type": "array", "items": S}, "prompt": S,
                "timezone": {"type": ["string", "null"]}, "timeout": {"type": ["integer", "null"]},
                "enabled": {"type": "boolean"}}, ("name",)),
          schedule_update,
          "Change a schedule: runs `msm schedule update <name>` with the given fields (times, "
-         "run, timezone, timeout, enabled; null clears timezone, to UTC, or timeout, to its "
+         "prompt, timezone, timeout, enabled; null clears timezone, to UTC, or timeout, to its "
          "role's); a change to times or timezone sets when it is next due from now. The previous values are not kept: update again to change them back."),
         ("schedules.run", _obj({"name": S}, ("name",)), schedule_run,
          "Run a schedule once, now: runs `10km schedule run <name>`, which makes it due now "
          "and wakes run-loop. It starts when a free place allows, after any open run of it, "
-         "and a prompt only while the loop runs; then it keeps its times. A started run "
+         "and only while the loop runs; then it keeps its times. A started run "
          "can't be taken back."),
         ("sessions.start_one_shot", _obj({"user": S, "message": S}, ("user", "message")),
          start_one_shot,

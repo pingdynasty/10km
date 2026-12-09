@@ -86,8 +86,8 @@ class TestInit(MsmCase):
         self.assertNotIn("empty_cycles", loop)
         self.assertNotIn("last_audit", loop)
         auditor = self.ok("schedule", "get", "auditor")  # R414
-        self.assertEqual((auditor["times"], auditor["timezone"], auditor["run"], auditor["enabled"]),
-                         (["0 7 * * *"], None, "prompt prompts/auditor.md", True))
+        self.assertEqual((auditor["times"], auditor["timezone"], auditor["prompt"], auditor["enabled"]),
+                         (["0 7 * * *"], None, "prompts/auditor.md", True))
         self.assertTrue(auditor["due_at"].endswith("T07:00:00Z"))
         self.fails(2, "init")
 
@@ -563,7 +563,7 @@ class TestResults(MsmCase):
             "issue": (issue, "id type title description assigner_session assigner_role "
                              "assignee_role severity urgent_if status branch created_at "
                              "answered_at resolved_at resolution"),
-            "schedule": (schedule, "name times timezone run timeout enabled due_at "
+            "schedule": (schedule, "name times timezone prompt timeout enabled due_at "
                                    "last_session created_at"),
         }
         for kind, (record, fields) in expected.items():

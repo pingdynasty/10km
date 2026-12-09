@@ -176,11 +176,11 @@ CREATE TABLE loop_v5 (id INTEGER PRIMARY KEY CHECK (id = 1), current_cycle INTEG
 INSERT INTO loop_v5 SELECT id, current_cycle, last_issue, phase, stopped, reason, updated_at FROM loop;
 DROP TABLE loop;
 ALTER TABLE loop_v5 RENAME TO loop;
-CREATE TABLE schedules (name TEXT PRIMARY KEY, times TEXT NOT NULL, timezone TEXT, run TEXT NOT NULL,
+CREATE TABLE schedules (name TEXT PRIMARY KEY, times TEXT NOT NULL, timezone TEXT, prompt TEXT NOT NULL,
   timeout INTEGER, enabled INTEGER NOT NULL DEFAULT 1, due_at TEXT, last_session TEXT,
   created_at TEXT NOT NULL);
-INSERT INTO schedules (name, times, run, due_at, created_at) SELECT 'auditor', '["0 7 * * *"]',
-  'prompt prompts/auditor.md', '2026-11-24T07:00:00Z', updated_at FROM loop;
+INSERT INTO schedules (name, times, prompt, due_at, created_at) SELECT 'auditor', '["0 7 * * *"]',
+  'prompts/auditor.md', '2026-11-24T07:00:00Z', updated_at FROM loop;
 DROP TABLE audits;
 PRAGMA user_version = 5;
 """)

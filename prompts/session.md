@@ -20,7 +20,7 @@ What an operator session is for:
 - **Direct work.** Change the project repos yourself, as a Worker would.
 - **Schedules.** Create or change the loop's schedules (`docs/usage.md`,
   "Schedules"): write a prompt run's file in your loop worktree (`prompts/<name>.md`)
-  and run `msm schedule create '{"name": ..., "times": [...], "run": "prompt prompts/<name>.md"}'`
+  and run `msm schedule create '{"name": ..., "times": [...], "prompt": "prompts/<name>.md"}'`
   or `msm schedule update <name> '<json>'`. A prompt run starts only once its file
   is merged, after your session is done.
 - **Settings.** Read them with `10km config get KEY` or `10km config list` (every

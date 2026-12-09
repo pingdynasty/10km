@@ -5,7 +5,7 @@ E = "prompts/escalation.md"
 
 MAP = {
     "R176": ("prompts/common.md", "Assign it to the role that can answer: `planner`, `curator`, "
-                                  "or a prompt schedule's role, such as `auditor`"),
+                                  "or a schedule's role, such as `auditor`"),
     "R177": [("prompts/common.md", "Only escalations go to the operator, and only from the Planner, "
                                    "Curator and Auditor"),
              ("prompts/common.md", "A Worker escalates to the Curator, which passes operator "

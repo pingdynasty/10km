@@ -147,7 +147,7 @@ out of `loop.env`: it is in the loop repo, and agents read it.
 | `CURATOR_CACHE`, `CURATOR_CACHE_VAR` | (`loop.env`) A cache for the Curator's gates that outlives its sessions, such as a build's output directory: the directory (relative to the loop root unless absolute, e.g. `.10km/cache/curator`), and the variable `gate` passes it in, which the project's gate scripts read (`CURATOR_CACHE_VAR=PROJECT_BUILD_CACHE`). `gate` creates it; only a Curator's gates get the variable, other sessions' gates run without it, even when it is in their environment (an agent can still reach the directory itself). Gate runs that get it take turns: each holds `<cache>.lock` while it runs. Keep it out of `central/` and the session directories, which 10km's git and session clean-up touch; under `.10km/` is fine. Put there only what the project rebuilds correctly from any worktree path; test outputs stay in the session's scratch. Either empty or unset: no cache. |
 | `NOTIFY_CMD` | Notification commands, one per line, run with `TENKM_PRIORITY`, `TENKM_TITLE`, `TENKM_BODY` and `TENKM_PROJECT` set, in the environment of whoever notifies (an agent's, yours, the Dispatcher's). A notification with a key (the Dispatcher's) is sent once: a retry goes only through the commands that failed. Empty: append to `NOTIFICATIONS.md` in the central loop worktree. |
 | `LOOP_AGENT` | Agent command for every role, run with `SESSION`, `PROMPT_FILE` and `FIRST_MESSAGE` set. |
-| `PLANNER_AGENT`, `WORKER_AGENT`, `CURATOR_AGENT`, `SCHEDULE_AGENT` | Per-role overrides of `LOOP_AGENT`, e.g. to choose a model; `SCHEDULE_AGENT` runs every prompt schedule's runs, the Auditor's included. |
+| `PLANNER_AGENT`, `WORKER_AGENT`, `CURATOR_AGENT`, `SCHEDULE_AGENT` | Per-role overrides of `LOOP_AGENT`, e.g. to choose a model; `SCHEDULE_AGENT` runs every schedule's runs, the Auditor's included. |
 | `OPERATOR_AGENT` | The operator's agent, for kickoff and operator sessions; run with `FIRST_MESSAGE` and, for one-shot instructions, `ONE_SHOT=1`. It doesn't fall back to `LOOP_AGENT`. |
 | `AGENT_PATH` | The `PATH` every agent starts with, whatever shell started `run-loop` or the command: the loop's `central/loop/bin` first, then where the harness and tools are. `10km create` sets it; change it when tools move. Unset: agents get the `PATH` of whatever started them. `10km doctor` warns when it is unset or doesn't find the loop's own `msm` and `10km` first; `10km doctor --fix` sets a missing one as `10km create` does, from the `PATH` you run it with. |
 | `PROJECT_NAME` | The name in notifications (`TENKM_PROJECT`) and `10km status`. Empty: the first project repo. |
@@ -200,13 +200,13 @@ The other settings, each described in `defaults.env`: `SESSION_TIMEOUT` (and per
 
 ## Schedules
 
-A schedule runs a prompt or a script at its times. Schedules are kept in the loop's database, with `msm schedule`, and agents may create and change them as you can (with the same trust as the gates in `loop.env`): an Auditor tuning its own times, say. 10km ships one, `auditor`, which `msm init` creates daily at 07:00 UTC; it can be changed or disabled, not removed.
+A schedule runs an agent session on its prompt at its times. Schedules are kept in the loop's database, with `msm schedule`, and agents may create and change them as you can (with the same trust as the gates in `loop.env`): an Auditor tuning its own times, say. 10km ships one, `auditor`, which `msm init` creates daily at 07:00 UTC; it can be changed or disabled, not removed. For scripts, use the host's own cron.
 
 ```sh
 msm schedule list                                  # every schedule, with when it is next due
 msm schedule get auditor
 msm schedule update auditor '{"times": ["30 6 * * 1-5"], "timezone": "Europe/Oslo"}'
-msm schedule create '{"name": "<name>", "times": ["@daily"], "run": "script <command>"}'
+msm schedule create '{"name": "<name>", "times": ["@daily"], "prompt": "prompts/<name>.md"}'
 msm schedule update <name> '{"enabled": false}'
 msm schedule remove <name>
 10km schedule run <name>                           # once, now
@@ -214,22 +214,21 @@ msm schedule remove <name>
 
 A schedule's fields:
 
-- `name`: lower case, `[a-z][a-z0-9-]*`, unique; not `planner`, `worker`, `curator`, `operator`, `script` or `all` (filters' "any"). A prompt schedule's name is a role, its runs': issues can be assigned to it as to the Planner (`"assignee_role": "auditor"`), and it can't be removed or made a script while open issues are assigned to it. A script schedule's runs have the role `script`. Runs are sessions named `schedule-<name>-<n>-<random>`, with `schedule` set to it (Auditor sessions from before schedules keep their `auditor<n>-<random>` names).
+- `name`: lower case, `[a-z][a-z0-9-]*`, unique; not `planner`, `worker`, `curator`, `operator` or `all` (filters' "any"). A schedule's name is a role, its runs': issues can be assigned to it as to the Planner (`"assignee_role": "auditor"`), and it can't be removed while open issues are assigned to it. Runs are sessions named `schedule-<name>-<n>-<random>` (Auditor sessions from before schedules keep their `auditor<n>-<random>` names).
 - `times`: a list, any of which fires: 5-field cron expressions (`minute hour day-of-month month day-of-week`, with numbers, `*`, lists, ranges and steps; Sunday is 0 or 7; a day matching either day field matches, but when one of them starts with `*` (`*`, `*/2`) this switches from OR to AND, as in Vixie cron; an expression that never fires, such as `0 0 30 2 *`, is refused), `@hourly`, `@daily`, `@weekly`, `@monthly`, and `@cycles N`, every N curated cycles.
 - `timezone`: the IANA zone `times` are read in, e.g. `Europe/Oslo`; null is UTC.
-- `run`: `prompt <file>` or `script <command>` (below).
+- `prompt`: its prompt file, relative to the loop repo.
 - `timeout`: seconds; its runs' time-out instead of `SCHEDULE_TIMEOUT` (else `SESSION_TIMEOUT`).
 - `enabled`: true or false (default true).
 - Set by msm and the Dispatcher only: `due_at`, when it next runs; `last_session`, its last run, whose session has its start, end, cycle and status (how it went); `created_at`. Re-enabling a schedule makes it wait for its next time.
 
 msm checks times and zones, and sets `due_at` to the next time on create and whenever `times` or `timezone` change, so a new schedule waits for its first time. A schedule is due once `due_at` has passed; when the Dispatcher starts a run it sets `due_at` to the next time after the start, so a time missed while the loop was stopped runs once, with no backfill. `@cycles N` has no clock time: the Dispatcher makes it due once the loop's cycle is N past its last run's (a run's session has the loop's cycle when it started), or, before its first run, N past the cycle it was created in.
 
-How runs start: at most one run of a schedule is open at a time (until its session is closed), and at most one schedule's run starts per Dispatcher pass, the longest overdue first; it takes a free place before the Curator and the phase's role, so at `MAX_CONCURRENT_AGENTS=1` a due audit runs before curation. A schedule whose last run ended without a report waits for the others, after the phase's role; one that can't start (held, or at the agent limit) doesn't hold up the next.
+How runs start: at most one run of a schedule is open at a time (until its session is closed), and at most one schedule's run starts per Dispatcher pass, the longest overdue first; it takes a free place before the Curator and the phase's role, so at `MAX_CONCURRENT_AGENTS=1` a due audit runs before curation. A schedule whose last run expired waits for the others, after the phase's role; one that can't start (held, or at the agent limit) doesn't hold up the next.
 
-- **A prompt** runs as an agent session, as the Planner or the Auditor does: worktrees and a branch in every repo, the common prompt and the file (relative to the loop repo) as its prompt, `SCHEDULE_AGENT` (else `LOOP_AGENT`) as its agent command. Its prompt's `Role:` line names its role, so it finds the issues assigned to it. The Curator merges its work as it merges operator sessions. It starts only while the loop runs, and only once its file is in the curated loop worktree (`central/loop`): until then it waits, still due (`10km doctor` warns about it). Create a schedule in an operator session: write the file on the session's branch and run `msm schedule create`; it runs once the Curator has merged the session.
-- **A script** runs with `sh -c` in its session's scratch directory, with an agent's environment (`LOOP_SESSION`, `MSM_DB`, the settings, `loop.env`) and rights, but no agent, worktrees or branches: it acts through msm, issues and `10km notify`. Its output goes to the session's `agent.log`, as any session's does (`sessions.log`, the kept log). Exit status 0 marks the session done; any other, or its time-out, expires it. A script that can't be started at all waits for its next time (`10km doctor` warns when its program isn't found). The Dispatcher closes it once it has ended, stopping anything it left running; nothing is merged. It also runs while the loop is stopped, doesn't count toward `MAX_CONCURRENT_AGENTS`, and has no launch backoff.
+A run is an agent session, as the Planner or the Auditor is: worktrees and a branch in every repo, the common prompt and the schedule's prompt file as its prompt, `SCHEDULE_AGENT` (else `LOOP_AGENT`) as its agent command. Its prompt's `Role:` line names its role, so it finds the issues assigned to it. The Curator merges its work as it merges operator sessions. It starts only while the loop runs, and only once its file is in the curated loop worktree (`central/loop`): until then it waits, still due (`10km doctor` warns about it). Create a schedule in an operator session: write the file on the session's branch and run `msm schedule create`; it runs once the Curator has merged the session.
 
-A run's output is what any session's is: its commits (merged by the Curator), the issues it raises, and its `agent.log`. A prompt schedule's runs are its role's sessions (`msm session list '{"role": "<name>"}'`); a script schedule's are those named `schedule-<name>-…`. An issue assigned to a schedule waits for its next run: it doesn't make the schedule due, and while the schedule is disabled it waits (`10km doctor` warns, and `10km status` says so). A script run's issues have `assigner_role` `script`, which no role reads answers for: raise them for the Planner (backlog) or the operator, and treat an answer as the operator's record.
+A run's output is what any session's is: its commits (merged by the Curator), the issues it raises, and its `agent.log`; its sessions are its role's (`msm session list '{"role": "<name>"}'`). An issue assigned to a schedule waits for its next run: it doesn't make the schedule due, and while the schedule is disabled it waits (`10km doctor` warns, and `10km status` says so).
 
 `10km schedule run <name>` makes a schedule due now (`msm schedule due <name>`) and wakes run-loop (`SIGUSR1`), so the next pass comes at once. The other rules still apply: an open run is waited for, and a prompt waits for the loop to run. Asking twice before it starts gives one run; after it, the schedule keeps its times. `10km status` lists the schedules, with when each is next due and how its last run went.
 
@@ -471,9 +470,8 @@ the `PATH` agents get doesn't find the loop's own `msm` and `10km` (in
 `central/loop/bin`), when `loop.env` sets 10km settings or session variables (10km
 doesn't read them there; they only reach agents), when it doesn't set a gate tier
 (`gate` then fails closed), and when `config.json` holds ones `set` doesn't accept
-(ignored), when an enabled schedule's prompt file isn't in `central/loop` or its
-script's program isn't found (as its run would look for it, with `loop.env`'s
-variables), and when a disabled schedule has open issues assigned to it; a `config.json` that can't be read, or a `loop.env` that can't be
+(ignored), when an enabled schedule's prompt file isn't in `central/loop`, and
+when a disabled schedule has open issues assigned to it; a `config.json` that can't be read, or a `loop.env` that can't be
 sourced, fails. It looks up the gates `loop.env` sets. `doctor --fix` (yours: refused from an agent's session) fixes, then
 checks: it sets a missing `AGENT_PATH` as `10km create` does (the loop's
 `central/loop/bin`, then the `PATH` you run it with), removes from `config.json` what

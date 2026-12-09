@@ -1,7 +1,7 @@
 """tenkm.migrate: `10km init`'s migration of a version 4 loop.db to version 5.
 
 Version 5 has schedules (R414): the table `schedules`, with the built-in `auditor`
-schedule; sessions gain the kind `script` and lose the check on `role` (a prompt schedule's name is a role); issues lose the checks on
+schedule; sessions lose the check on `role` (a schedule's name is a role); issues lose the checks on
 their roles; the loop's `last_audit` and the
 table `audits` go. Every other command refuses a version 4 database (R359); only
 `10km init` runs this, once the release is merged: until then the Dispatcher
@@ -231,9 +231,9 @@ def _migrate(cfg, db, path, now, settings):
                "WHERE c.planned_at <= sessions.started_at) WHERE role = 'auditor' AND cycle IS NULL")
     after = cron.parse_iso(last["started_at"]) if last is not None else now
     due = cron.next_time(times, zone, after)
-    db.execute("INSERT INTO schedules (name, times, timezone, run, timeout, enabled, due_at, "
+    db.execute("INSERT INTO schedules (name, times, timezone, prompt, timeout, enabled, due_at, "
                "last_session, created_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)",
-               (msm.AUDITOR, json.dumps(times), zone, msm.AUDITOR_DEFAULT["run"], int(enabled),
+               (msm.AUDITOR, json.dumps(times), zone, msm.AUDITOR_DEFAULT["prompt"], int(enabled),
                 cron.iso(due), last["name"] if last is not None else None, t))
     db.execute(f"PRAGMA user_version = {TO}")
     return {"from": FROM, "to": TO, "audits_dropped": dropped, "backup": backup, "notes": notes,

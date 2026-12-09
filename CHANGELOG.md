@@ -31,7 +31,7 @@ longer migrated: upgrade a 0.3 loop to 0.4 first. Upgrade in this order:
      runs once. Auditor sessions get the cycle planned last before they started
      (for `@cycles N`);
    - the `audits` table and its rows go (the backup keeps them);
-   - sessions and issues lose the checks on their roles (a prompt schedule's name
+   - sessions and issues lose the checks on their roles (a schedule's name
      is a role); Auditor sessions keep their role, `auditor`, and their names; the
      loop record's `last_audit` is dropped;
    - after the commit, `AUDIT_TIME`, `AUDIT_TIMEZONE` and `AUDIT_CYCLES_LIMIT` are
@@ -63,32 +63,30 @@ Also:
 
 ### Added
 
-- Schedules (R414-R419): any number of schedules, kept in the database with
+- Schedules (R414-R418): any number of schedules, kept in the database with
   `msm schedule create|get|list|update|remove|due`, open to agents and the
-  operator. A schedule runs a prompt (an agent session with worktrees, merged by
-  the Curator) or a script (`sh -c` in its session's scratch directory, no agent;
-  its output in the session's `agent.log`; it also runs while the loop is stopped) at its
-  `times`: 5-field cron expressions, `@hourly`, `@daily`, `@weekly`, `@monthly`,
-  or `@cycles N`, in its timezone. At most one run per schedule is open and one
-  schedule's run starts per Dispatcher pass, the longest overdue first, before the
-  Curator, as the Auditor did. The Auditor is the built-in `auditor` schedule,
-  daily at 07:00 UTC for new loops; change it with `msm schedule update auditor`.
+  operator. A schedule runs an agent session on its `prompt` file (worktrees, merged
+  by the Curator) at its `times`: 5-field cron expressions, `@hourly`, `@daily`,
+  `@weekly`, `@monthly`, or `@cycles N`, in its timezone. At most one run per
+  schedule is open and one schedule's run starts per Dispatcher pass, the longest
+  overdue first, before the Curator, as the Auditor did. The Auditor is the built-in
+  `auditor` schedule, daily at 07:00 UTC for new loops; change it with
+  `msm schedule update auditor`. For scripts, use the host's cron.
 - `10km schedule run <name>`: run a schedule once, now (it makes it due and wakes
   run-loop with `SIGUSR1`). Over MCP: `schedules.list`, `schedules.get` (read) and
   `schedules.create`, `schedules.update`, `schedules.run` (write).
-- Roles: the fixed roles are the Planner, Worker, Curator and operator; each prompt
+- Roles: the fixed roles are the Planner, Worker, Curator and operator; each
   schedule is a role, its name (the Auditor's, `auditor`), to which issues can be
-  assigned; a script schedule's runs have the role `script`. msm checks an issue's
-  `assignee_role` (a fixed role but `worker`, or a prompt schedule's), and refuses
-  to remove a schedule, or make it a script, while open issues are assigned to it.
-  Runs are named `schedule-<name>-<n>-<random>`.
-- `SCHEDULE_AGENT` and `SCHEDULE_TIMEOUT`, for every prompt schedule's runs (the
-  time-out for script runs too); a schedule's `timeout` wins.
+  assigned. msm checks an issue's `assignee_role` (a fixed role but `worker`, or a
+  schedule's), and refuses to remove a schedule while open issues are assigned to
+  it. Runs are named `schedule-<name>-<n>-<random>`.
+- `SCHEDULE_AGENT` and `SCHEDULE_TIMEOUT`, for every schedule's runs; a schedule's
+  `timeout` wins.
 - `10km doctor` warns about an enabled schedule whose prompt file isn't in the
-  central loop worktree or whose script's program isn't found, and about a
-  disabled one with open issues assigned to it (which `10km status` marks too).
+  central loop worktree, and about a disabled one with open issues assigned to it
+  (which `10km status` marks too).
 - `10km status` lists the schedules, with when each is next due and its last run.
-- A prompt schedule waits, still due and without a failed launch, until its file is
+- A schedule waits, still due and without a failed launch, until its prompt file is
   in the curated loop worktree, so an operator session can add both the file and
   the schedule (`prompts/session.md`), and it runs once the session is merged
   (R418).

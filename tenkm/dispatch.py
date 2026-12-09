@@ -2,8 +2,7 @@
 
 It records the usage of agents that have exited, checks the budget (R375-R378),
 holds the launches of a role whose agents keep dying soon after launch (R401),
-starts the runs of due schedules (R414-R419), closes ended script runs (R419),
-and notifies only fatal errors and a reached budget (R300), after the pass and
+starts the runs of due schedules (R414-R418), and notifies only fatal errors and a reached budget (R300), after the pass and
 outside the dispatch lock. Each pass records when it
 ended and how in <state dir>/dispatch.json, the heartbeat `10km status` reports
 (R337).
@@ -15,13 +14,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 from . import budget, config, cron, launchers, msm, notify, sessions, usage
-from .config import CODE_ROOT
-from .launchers import process
 from .locks import lock
-
-# How a script run's runner (tenkm.schedrun) is started: from this 10km's code.
-SCHEDRUN = ("import sys; sys.path.insert(0, sys.argv[1]); from tenkm import schedrun; "
-            "sys.exit(schedrun.main(sys.argv[2:]))")
 
 
 def parse_time(text):
@@ -115,9 +108,8 @@ class Pass:
         try:
             with msm.transaction(self.cfg.db) as m:
                 done = [s for s in m.list("session", '{"closed": false}')
-                        if s.get("kind") != "script"  # no harness (R419)
-                        and ((s["role"] == "operator" and s.get("handle"))
-                             or (s["status"] != "active" and s["role"] != "operator"))]
+                        if (s["role"] == "operator" and s.get("handle"))
+                        or (s["status"] != "active" and s["role"] != "operator")]
             seen = usage.recorded(self.cfg)
         except Exception as e:
             log(f"usage not recorded: {e}")
@@ -144,7 +136,7 @@ class Pass:
             return False
         with msm.transaction(self.cfg.db) as m:
             active = m.one("SELECT COUNT(*) FROM sessions WHERE status = 'active' "
-                           "AND role != 'operator' AND kind IS NOT 'script'")[0]  # R419
+                           "AND role != 'operator'")[0]
         return active >= limit
 
     def quick_deaths(self, role):
@@ -166,7 +158,7 @@ class Pass:
         with msm.transaction(self.cfg.db) as m:
             rows = m.db.execute(
                 "SELECT name, status, started_at, ended_at FROM sessions WHERE role = ? "
-                "AND kind IS NOT 'script' ORDER BY started_at DESC, rowid DESC", (role,)).fetchall()
+                "ORDER BY started_at DESC, rowid DESC", (role,)).fetchall()
         events = [(f["at"], None, f) for f in reversed(failures)] + \
                  [(parse_time(s["started_at"]), s, None) for s in rows if s["name"] not in failed]
         events.sort(key=lambda e: e[0], reverse=True)  # stable: ties keep this order
@@ -199,8 +191,7 @@ class Pass:
         window = self.cfg.int("LAUNCH_FAIL_WINDOW", 900)
         with msm.transaction(self.cfg.db) as m:
             rows = m.db.execute("SELECT name, started_at FROM sessions WHERE role = ? "
-                                "AND status = 'active' AND kind IS NOT 'script'",
-                                (role,)).fetchall()
+                                "AND status = 'active'", (role,)).fetchall()
         young = None
         for s in rows:
             started = parse_time(s["started_at"])
@@ -263,7 +254,7 @@ class Pass:
     def launch(self, role, schedule=None):
         """R148-R151, R325, R401; a schedule's prompt run (R418). Returns True if
         launched."""
-        who = role  # R401: per role, a prompt schedule's included
+        who = role  # R401: per role, a schedule's included
         if self.at_agent_limit() or self.held(who):
             return False
         session = None
@@ -318,67 +309,6 @@ class Pass:
         """R416: record a schedule's run, once launched."""
         m.schedule_started(schedule["name"], self.now)
 
-    def launch_script(self, role, schedule):
-        """R419: a schedule's script run, as a session without worktrees, by
-        tenkm.schedrun, as a process group whatever LAUNCHER is; not held by
-        MAX_CONCURRENT_AGENTS or the launch backoff (R419). True if launched."""
-        try:
-            session = sessions.create(self.cfg, msm.SCRIPT, schedule["name"])
-        except sessions.SessionError as e:
-            if e.code != msm.EPERM:
-                self.script_failed(schedule, f"{e.code} {e.message}")
-            return False
-        name, directory = session["name"], session["working_directory"]
-        env = self.agent_env(name, "", "", directory)
-        for k in ("PROMPT_FILE", "FIRST_MESSAGE"):
-            env.pop(k, None)
-        command = schedule["run"][len("script "):].strip()
-        timeout = schedule.get("timeout") or self.cfg.timeout(role)
-        log_path = os.path.join(directory, "agent.log")
-        with msm.transaction(self.cfg.db) as m:
-            m.session_update(name, {"handle": f"pending:{os.getpid()}"})
-        try:
-            handle = process.spawn([sys.executable, "-c", SCHEDRUN, CODE_ROOT, log_path,
-                                    str(timeout), command], env["SCRATCH_DIR"], env, log_path)
-        except Exception as e:  # a failed start must not stop the pass
-            sessions.close(self.cfg, name)
-            self.script_failed(schedule, str(e))
-            return False
-        with msm.transaction(self.cfg.db) as m:
-            m.session_update(name, {"handle": handle})
-            self.started(m, schedule, name)
-        log(f"launched {name} ({handle})")
-        return True
-
-    def script_failed(self, schedule, error):
-        """R419: a script run that couldn't start waits for its next time rather than
-        being retried every pass (with only `@cycles N`, which has none, it is retried).
-        It is logged; `10km doctor` checks a script's program."""
-        name = schedule["name"]
-        log(f"launch {name} failed: {error}")
-        with msm.transaction(self.cfg.db) as m:
-            row = m.get_row("schedule", name)
-            m.schedule_set_due(name, cron.next_time(json.loads(row["times"]), row["timezone"],
-                                                    self.now))
-
-    def close_scripts(self):
-        """R419: close the script runs that have ended. Closing stops what they left
-        running (sessions.close_all), so a background child can't keep a schedule's
-        run open."""
-        try:
-            with msm.transaction(self.cfg.db) as m:
-                ended = [s for s in m.list("session", '{"closed": false, "kind": "script"}')
-                         if s["status"] != "active"]
-        except msm.MSMError as e:
-            log(f"script runs not closed: {e.message}")
-            return
-        names = [s["name"] for s in ended]
-        if names:
-            try:
-                sessions.close_all(self.cfg, names)
-            except Exception as e:  # never stops the pass
-                log(f"script runs not closed: {e}")
-
     def failed(self, role, error, session=None):
         """R401: record a failed launch, newer than the streak held() found, so it
         extends that streak (or starts one)."""
@@ -396,7 +326,7 @@ class Pass:
         paths = [os.path.join(loop, "prompts", "common.md")]
         own = None
         if schedule is not None:
-            own = os.path.join(loop, schedule["run"][len("prompt "):].strip())
+            own = os.path.join(loop, schedule["prompt"])
             paths.append(own)
         else:
             paths.append(os.path.join(loop, "prompts", f"{role}.md"))
@@ -450,10 +380,10 @@ class Pass:
             if current >= base + n:
                 m.schedule_set_due(s["name"], self.now)
 
-    def due_schedules(self, m, stopped):
+    def due_schedules(self, m):
         """R417, R325: the due schedules, in the order this pass tries them, as
         (schedule, whether it goes before the Curator). Due: enabled, due_at passed, no
-        open run of it, and, for a prompt, the loop not stopped (R418). The longest
+        open run of it, and its prompt file in the central loop worktree (R418). The longest
         overdue first, after those whose last run expired, which go after the phase's
         role, so a failing schedule doesn't starve the others."""
         rows = []
@@ -461,8 +391,6 @@ class Pass:
             if not s["due_at"] or parse_time(s["due_at"]) > self.now:
                 continue
             if m.open_run(s):
-                continue
-            if stopped and not s["run"].startswith("script "):
                 continue
             if not self.prompt_ready(s):
                 continue
@@ -480,10 +408,7 @@ class Pass:
     def prompt_ready(self, schedule):
         """R418: a prompt run starts only once its file is in the central loop worktree
         (a merged session added it); until then it stays due. Not a failed launch."""
-        if not schedule["run"].startswith("prompt "):
-            return True
-        file = schedule["run"][len("prompt "):].strip()
-        return os.path.isfile(os.path.join(self.cfg.central, "loop", file))
+        return os.path.isfile(os.path.join(self.cfg.central, "loop", schedule["prompt"]))
 
     @staticmethod
     def last_run_expired(m, schedule):
@@ -495,8 +420,6 @@ class Pass:
         return row is not None and row["status"] == "expired"
 
     def run_schedule(self, schedule):
-        if schedule["run"].startswith("script "):
-            return self.launch_script(msm.SCRIPT, schedule)
         return self.launch(schedule["name"], schedule)  # R417: its name is its role
 
     # --- the pass ----------------------------------------------------------
@@ -512,14 +435,12 @@ class Pass:
         self.check_database()
         self.expire_sessions()
         self.record_usage()
-        self.close_scripts()
         budget.check(self.cfg, self.notice, log)  # R375: may stop the loop
         with msm.transaction(self.cfg.db) as m:
             loop = m.loop_get()
             self.cycles_due(m)
-            due = self.due_schedules(m, loop["stopped"])
-        if loop["stopped"]:  # R139; a due script still runs (R418)
-            self.run_one(s for s, _ in due)
+            due = self.due_schedules(m)
+        if loop["stopped"]:
             return
         # R325: before the Curator, so one runs even at MAX_CONCURRENT_AGENTS=1
         started = self.run_one(s for s, first in due if first)

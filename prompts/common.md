@@ -57,20 +57,19 @@ instructions, and put no other number in a title.
   as written.
 - Escalate when you need an answer or a decision you can't make yourself, after
   trying a workaround, a smaller step or a backlog item. Assign it to the role that
-  can answer: `planner`, `curator`, or a prompt schedule's role, such as `auditor`
-  (each prompt schedule's name is a role: `msm schedule list`). Only escalations go to the
+  can answer: `planner`, `curator`, or a schedule's role, such as `auditor`
+  (each schedule's name is a role: `msm schedule list`). Only escalations go to the
   operator, and only from the Planner, Curator and Auditor, for what the loop can't
   settle: a change to the goals or requirements, a decision only the operator can
   make, missing access or resources, or a blocker the loop failed to clear twice.
   A Worker escalates to the Curator, which passes operator questions on (or to the
-  Planner, about planning). A script schedule's run has no role to assign issues
-  to. Before you
+  Planner, about planning). Before you
   write an escalation to the operator, read `prompts/escalation.md`.
 
 Create an issue with `msm issue create '<json>'`. Fields:
 
 - `type`: `backlog` or `escalation`; `title`: one line; `description`: the details.
-- `assignee_role`: `planner`, `curator`, `operator` or a prompt schedule's role
+- `assignee_role`: `planner`, `curator`, `operator` or a schedule's role
   (`auditor`, say); msm refuses any other.
 - `severity`: `low`, `high` or `blocking`.
 - `urgent_if`: for backlog items, the condition under which the item becomes urgent.

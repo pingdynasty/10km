@@ -50,9 +50,8 @@ the `auditor` schedule (`msm schedule get auditor`).
    - Slow gates: rank gates.jsonl by `secs` per command, leaving out killed runs
      (`killed`); propose speed-ups as backlog items, and make only those that keep
      what the gates check.
-   - Schedules (`msm schedule list`): how each one's runs ended (a prompt
-     schedule's by its role, `msm session list '{"role":"<name>"}'`; a script's are
-     named `schedule-<name>-<n>-...`) and their agent logs.
+   - Schedules (`msm schedule list`): how each one's runs ended (its role's
+     sessions, `msm session list '{"role":"<name>"}'`) and their agent logs.
    - Issues left answered for long (`msm issue list '{"status":"answered"}'`,
      `answered_at`): flag them to the role that raised them.
    - Progress against the goals, deliverables and plan.

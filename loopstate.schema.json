@@ -104,7 +104,6 @@
           "enum": [
             "one_shot",
             "interactive",
-            "script",
             null
           ]
         },
@@ -477,7 +476,7 @@
             "null"
           ]
         },
-        "run": {
+        "prompt": {
           "type": [
             "string",
             "null"
@@ -520,7 +519,7 @@
         "name",
         "times",
         "timezone",
-        "run",
+        "prompt",
         "timeout",
         "enabled",
         "due_at",

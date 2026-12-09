@@ -4,7 +4,6 @@ SECTION = "Schedules"
 T = "tests/test_schedules.py:"
 MSM = T + "TestMsmSchedules."
 ORDER = T + "TestDispatchOrder."
-SCRIPT = T + "TestScriptRuns."
 OFF_PHASE = ("tests/test_scenarios_more.py:TestOffPhaseCurator."
              "test_done_auditor_and_operator_work_is_curated_outside_the_curate_phase")
 
@@ -27,7 +26,7 @@ MAP = {
              ORDER + "test_a_prompt_run_and_its_state", ORDER + "test_cycles", OFF_PHASE],
     "R417": [ORDER + "test_a_due_run_goes_first_and_one_per_pass",
              ORDER + "test_after_a_run_that_expired_it_goes_last",
-             ORDER + "test_not_due_disabled_open_or_a_prompt_while_stopped",
+             ORDER + "test_not_due_disabled_open_or_while_stopped",
              ORDER + "test_one_that_cant_start_doesnt_hold_up_the_others",
              ORDER + "test_launch_backoff_is_per_schedule",
              ORDER + "test_a_roles_notices_are_its_own",
@@ -37,19 +36,13 @@ MAP = {
              "tests/test_msm.py:MsmTest.test_auditor_naming",
              "tests/test_requirements_auditor.py:TestAuditorLaunch."
              "test_no_auditor_until_the_previous_audit_is_curated",
-             ("prompts/common.md", "a prompt schedule's role, such as `auditor`")],
+             ("prompts/common.md", "a schedule's role, such as `auditor`")],
     "R418": [ORDER + "test_a_prompt_run_and_its_state",
              ORDER + "test_a_prompt_waits_for_its_file_without_failing",
-             ORDER + "test_not_due_disabled_open_or_a_prompt_while_stopped",
+             ORDER + "test_not_due_disabled_open_or_while_stopped",
              "tests/test_requirements_auditor.py:TestAuditorLaunch."
              "test_auditor_is_launched_with_its_session_name_and_prompt",
              ("prompts/session.md", "A prompt run starts only once its file is merged")],
-    "R419": [SCRIPT + "test_exit_0_is_done_and_the_output_is_the_report",
-             SCRIPT + "test_a_failing_script_is_expired_with_its_output",
-             SCRIPT + "test_its_time_out_stops_it", SCRIPT + "test_a_silent_script_is_done",
-             SCRIPT + "test_a_script_that_cant_start_waits_for_its_next_time",
-             SCRIPT + "test_what_it_leaves_running_doesnt_keep_it_open",
-             SCRIPT + "test_runs_while_the_loop_is_stopped_and_holds_no_agents_place"],
 }
 
 PENDING = set()

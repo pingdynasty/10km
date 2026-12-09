@@ -315,7 +315,7 @@ class LoopData:
             want = {
                 'loop': ['current_cycle', 'phase', 'stopped'], 'sessions': ['name', 'role', 'status'],
                 'cycles': ['id', 'status', 'headline'], 'tasks': ['id', 'cycle', 'status'],
-                'issues': ['id', 'type', 'status'], 'schedules': ['name', 'times', 'run'],
+                'issues': ['id', 'type', 'status'], 'schedules': ['name', 'times', 'prompt'],
             }
             missing = {}
             for t, cols in want.items():
@@ -990,12 +990,12 @@ def _arr(items):
 LOOP_ROW = _obj({'id': I, 'current_cycle': I, 'phase': S,
                  'stopped': I, 'reason': S0, 'updated_at': S})
 SESSION_ROW = {'name': S, 'role': S, 'cycle': I0, 'status': S, 'handle': S0, 'working_directory': S0,
-               'kind': {'type': ['string', 'null'], 'enum': [*KINDS, 'script', None]},
+               'kind': {'type': ['string', 'null'], 'enum': [*KINDS, None]},
                'started_at': S, 'ended_at': S0, 'closed': B, 'cost_usd': N0, 'credits': N0, 'alive': B0}
-SCHEDULE_ROW = _obj({'name': S, 'times': _arr(S), 'timezone': S0, 'run': S, 'timeout': I0, 'enabled': B,
+SCHEDULE_ROW = _obj({'name': S, 'times': _arr(S), 'timezone': S0, 'prompt': S, 'timeout': I0, 'enabled': B,
                      'due_at': S0, 'last_session': S0, 'created_at': S,
                      'last_started_at': S0, 'last_ended_at': S0, 'last_status': S0},
-                    ('name', 'times', 'timezone', 'run', 'timeout', 'enabled', 'due_at', 'last_session',
+                    ('name', 'times', 'timezone', 'prompt', 'timeout', 'enabled', 'due_at', 'last_session',
                      'created_at', 'last_started_at', 'last_ended_at', 'last_status'))
 CYCLE_SHORT_P = {'id': I, 'status': S, 'planner_session': S0, 'planned_at': S, 'headline': S0,
                  'curator_session': S0, 'curated_at': S0}
@@ -1197,7 +1197,7 @@ DESCRIPTIONS = {
                    'assigner_role ("all" or omitted: any) and q (case-insensitive substring of title, '
                    'description or resolution). Issue ids are integers. Defaults: offset=0, limit=20 (max 500).',
     'issues.get': 'One issue, by its integer id, with its description and resolution.',
-    'schedules.list': "Every schedule (times, timezone, run, timeout, enabled, when it is next due, its last "
+    'schedules.list': "Every schedule (times, timezone, prompt, timeout, enabled, when it is next due, its last "
                       "run), by name, with its last run's session status (last_status).",
     'schedules.get': 'One schedule, by name, as schedules.list has it.',
     'sessions.get': 'One session, open or closed: its loop.db record (with alive, for an open one: true, false or null when '

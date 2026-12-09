@@ -220,14 +220,14 @@ class TestArgv(WriteCase):
 
     def test_schedule_tools_run_msm_and_10km(self):  # M116
         calls = [
-            ("schedules.create", {"name": "health", "times": ["*/15 * * * *"], "run": "script check",
+            ("schedules.create", {"name": "health", "times": ["*/15 * * * *"], "prompt": "prompts/health.md",
                                   "timezone": "Europe/Oslo", "timeout": 60, "enabled": False},
              ["msm", "schedule", "create", {"name": "health", "times": ["*/15 * * * *"],
-                                            "run": "script check", "timezone": "Europe/Oslo",
+                                            "prompt": "prompts/health.md", "timezone": "Europe/Oslo",
                                             "timeout": 60, "enabled": False}]),
-            ("schedules.create", {"name": "digest", "times": ["@daily"], "run": "prompt p.md"},
+            ("schedules.create", {"name": "digest", "times": ["@daily"], "prompt": "p.md"},
              ["msm", "schedule", "create", {"name": "digest", "times": ["@daily"],
-                                            "run": "prompt p.md"}]),
+                                            "prompt": "p.md"}]),
             ("schedules.update", {"name": "health", "times": ["@hourly"], "timezone": ""},
              ["msm", "schedule", "update", "health", {"times": ["@hourly"], "timezone": None}]),
             ("schedules.update", {"name": "health", "timezone": None, "timeout": None},  # R58
@@ -240,8 +240,9 @@ class TestArgv(WriteCase):
             got = [run["exe"]] + [json.loads(a) if a.startswith("{") else a for a in run["argv"]]
             self.assertEqual(got, want, name)
         for name, arguments in (("schedules.update", {"name": "health"}),
-                                ("schedules.create", {"name": " ", "times": ["@daily"], "run": "x"}),
-                                ("schedules.create", {"name": "x", "times": [1], "run": "script x"}),
+                                ("schedules.create", {"name": " ", "times": ["@daily"], "prompt": "x"}),
+                                ("schedules.create", {"name": "x", "times": [1], "prompt": "x"}),
+                                ("schedules.create", {"name": "x", "times": ["@daily"], "prompt": " "}),
                                 ("schedules.run", {"name": ""})):
             with self.subTest(tool=name, arguments=arguments):
                 self.error(name, arguments)

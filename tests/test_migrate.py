@@ -186,8 +186,8 @@ class TestMigration(MigrateCase):
         result = self.migrate()
         self.assertEqual((result["from"], result["to"]), (4, 5))
         s = self.schedule()
-        self.assertEqual((s["times"], s["timezone"], s["run"], s["enabled"]),
-                         (["30 6 * * *", "@cycles 3"], "Europe/Oslo", "prompt prompts/auditor.md", True))
+        self.assertEqual((s["times"], s["timezone"], s["prompt"], s["enabled"]),
+                         (["30 6 * * *", "@cycles 3"], "Europe/Oslo", "prompts/auditor.md", True))
         self.assertEqual(s["last_session"], "auditor3-cccc")
         self.assertEqual([self.session(n)["cycle"] for n, *_ in AUDITORS], [1, 1, 2])  # R417
         # The first 06:30 in Oslo (05:30 UTC in November) after the last run started.
@@ -220,7 +220,7 @@ class TestMigration(MigrateCase):
                 sql = m.one("SELECT sql FROM sqlite_master WHERE name = ?", table)["sql"]
                 self.assertEqual(sql.replace(f'"{table}"', table, 1), migrate.table_sql(table), table)
             # Version 5's roles: a prompt schedule's run and the issue it raises.
-            m.schedule_create({"name": "digest", "times": ["@hourly"], "run": "prompt p.md"})
+            m.schedule_create({"name": "digest", "times": ["@hourly"], "prompt": "p.md"})
             m.loop_resume()
             s = m.session_create("digest")
             self.assertEqual((s["name"][:18], s["kind"], s["role"]), ("schedule-digest-1-", None, "digest"))
