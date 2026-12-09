@@ -4,8 +4,10 @@ A schedule's `times` is a list of strings, any of which fires:
 
 - a 5-field cron expression, `minute hour day-of-month month day-of-week`, each
   field `*`, a number, a range `a-b`, a step `*/n` or `a-b/n`, or a list of
-  those separated by commas; day of week 0-7, 0 and 7 being Sunday. As in cron,
-  when both day fields are restricted, a day matching either one matches;
+  those separated by commas; day of week 0-7, 0 and 7 being Sunday. As in Vixie
+  cron, when both day fields are restricted, a day matching either one matches,
+  and a day field starting with `*` (`*/2` too) is unrestricted. An expression
+  that never fires (`0 0 30 2 *`) is refused;
 - a macro: `@hourly`, `@daily`, `@weekly` (Sunday) or `@monthly`;
 - `@cycles N`: every N curated cycles; it has no clock time.
 
@@ -23,7 +25,7 @@ MACROS = {"@hourly": "0 * * * *", "@daily": "0 0 * * *", "@weekly": "0 0 * * 0",
           "@monthly": "0 0 1 * *"}
 FIELDS = (("minute", 0, 59), ("hour", 0, 23), ("day of month", 1, 31), ("month", 1, 12),
           ("day of week", 0, 7))
-HORIZON_DAYS = 366 * 5  # a day-of-month that never comes (31 February) gives no time
+HORIZON_DAYS = 366 * 9  # covers 29 February across a century's skipped leap year
 
 
 def _number(text, low, high, what):
@@ -54,7 +56,7 @@ def _field(text, low, high, what):
             first = _number(part, low, high, what)
             last = high if step > 1 else first
         values.update(range(first, last + 1, step))
-    return values, text == "*"
+    return values, text.startswith("*")  # Vixie cron: `*/2` is unrestricted too
 
 
 def parse_cron(text):
@@ -88,8 +90,8 @@ def check_times(times):
             not all(isinstance(t, str) and t.strip() for t in times):
         raise ValueError("times must be a non-empty list of strings")
     for t in times:
-        if parse_cycles(t) is None:
-            parse_cron(t)
+        if parse_cycles(t) is None and _next_one(parse_cron(t), timezone.utc, NEVER_FROM) is None:
+            raise ValueError(f"{t!r} never fires")
     return times
 
 
@@ -131,13 +133,17 @@ def _next_one(spec, tz, after):
                         candidate = day.replace(hour=hour, minute=minute)
                         if candidate < local:
                             continue
-                        # A wall time in a DST gap is read with the offset before it, so
-                        # it falls just after the gap; a repeated hour fires once.
+                        # A wall time in a DST gap fires at the offset before the gap:
+                        # 02:30 in a gap from 02:00 to 03:00 fires at 03:30. A repeated
+                        # hour fires once (fold=0 above).
                         at = candidate.replace(tzinfo=tz).astimezone(timezone.utc)
                         if at > after:
                             return at
         day += timedelta(days=1)
     return None
+
+
+NEVER_FROM = datetime(2000, 1, 1, tzinfo=timezone.utc)  # check_times: 9 years, two 29 Februaries
 
 
 def next_time(times, zone, after):

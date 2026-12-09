@@ -97,7 +97,8 @@ CREATE TABLE issues (
   resolution TEXT);
 CREATE TABLE schedules (
   name TEXT PRIMARY KEY CHECK (name GLOB '[a-z]*' AND name NOT GLOB '*[^a-z0-9-]*'
-         AND name NOT IN ('planner','worker','curator','operator','cycle')),
+         AND name NOT GLOB '*[0-9]'
+         AND name NOT IN ('planner','worker','curator','operator','scheduled','cycle')),
   times TEXT NOT NULL,
   timezone TEXT,
   run TEXT NOT NULL CHECK (run GLOB 'prompt ?*' OR run GLOB 'script ?*'),
@@ -129,7 +130,7 @@ RESOURCES = {
 # A schedule's fields only msm and the Dispatcher set (R419).
 SCHEDULE_STATE = ("name", "due_at", "last_session", "created_at")
 SCHEDULE_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
-RESERVED = ("planner", "worker", "curator", "operator", "cycle")  # R415; auditor is a schedule
+RESERVED = ("planner", "worker", "curator", "operator", "scheduled", "cycle")  # R415
 AUDITOR = "auditor"  # the built-in schedule (R424)
 # msm init's auditor schedule: daily at 07:00 UTC.
 AUDITOR_DEFAULT = {"times": ["0 7 * * *"], "timezone": None, "run": "prompt prompts/auditor.md"}
@@ -733,10 +734,12 @@ class MSM:
 
     @staticmethod
     def check_schedule_name(name):
-        """R415: lower case, [a-z][a-z0-9-]*, not a role or `cycle`, and not like a
-        cycle's or an operator's session names (`cycle<n>`, `operator-`)."""
-        if not isinstance(name, str) or not SCHEDULE_NAME.match(name):
-            raise MSMError(EINVAL, "a schedule's name matches [a-z][a-z0-9-]*")
+        """R415: lower case, [a-z][a-z0-9-]*, not ending in a digit (its sessions are
+        `<name><n>-...`), not a role or `cycle`, and not like a cycle's or an operator's
+        session names (`cycle<n>`, `operator-`)."""
+        if not isinstance(name, str) or not SCHEDULE_NAME.match(name) or name[-1].isdigit():
+            raise MSMError(EINVAL, "a schedule's name matches [a-z][a-z0-9-]* and doesn't end "
+                                   "in a digit")
         if name in RESERVED or re.match(r"cycle[0-9]", name) or name.startswith("operator-"):
             raise MSMError(EINVAL, f"{name} is reserved: roles, `cycle`, `cycle<n>...` and "
                                    "`operator-...` can't name a schedule")
@@ -822,7 +825,8 @@ class MSM:
         return self.one("SELECT COALESCE(MAX(id), 0) FROM cycles WHERE planned_at <= ?", at)[0]
 
     def schedule_set_due(self, name, at):
-        """The Dispatcher, for `@cycles N` (R418)."""
+        """The Dispatcher: for `@cycles N` (R418), and after a script run that
+        couldn't start (R426)."""
         self.update_row("schedule", name, {"due_at": cron.iso(at)})
 
     def list(self, res, filt=None):

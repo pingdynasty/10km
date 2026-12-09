@@ -77,6 +77,16 @@ def main(argv=None):
     cfg = config.load()
     os.environ["LOOP_ROOT"] = cfg.root
     os.makedirs(cfg.state_dir, exist_ok=True)
+    # SIGTERM ends run-loop once the current pass is over. The handler only sets a flag;
+    # the wake-up byte Python writes to the pipe ends the wait between passes at once.
+    # Both handlers are in place before the pid is written, so a SIGUSR1 sent as soon as
+    # the pid can be read (`10km schedule run`) never ends a starting run-loop.
+    state = {"stop": False}
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_w, False)
+    signal.set_wakeup_fd(wake_w)
+    signal.signal(signal.SIGTERM, lambda signum, frame: state.update(stop=True))
+    signal.signal(signal.SIGUSR1, lambda signum, frame: None)  # its wake-up byte ends the wait
     lock = open(lock_path(cfg), "a+")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -87,15 +97,6 @@ def main(argv=None):
     lock.truncate(0)
     lock.write(f"{os.getpid()}\n")
     lock.flush()
-
-    # SIGTERM ends run-loop once the current pass is over. The handler only sets a flag;
-    # the wake-up byte Python writes to the pipe ends the wait between passes at once.
-    state = {"stop": False}
-    wake_r, wake_w = os.pipe()
-    os.set_blocking(wake_w, False)
-    signal.set_wakeup_fd(wake_w)
-    signal.signal(signal.SIGTERM, lambda signum, frame: state.update(stop=True))
-    signal.signal(signal.SIGUSR1, lambda signum, frame: None)  # its wake-up byte ends the wait
     log(f"run-loop started (pid {os.getpid()}) for {cfg.root}")
     ready = os.environ.pop(READY_FD, "")  # tenkm.control.spawn waits on it
     if ready.isdigit():

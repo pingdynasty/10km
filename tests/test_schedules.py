@@ -21,7 +21,8 @@ import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from testenv import BIN  # noqa: E402
 from test_loop import LoopCase  # noqa: E402
 from test_scripts import ScriptCase  # noqa: E402
-from tenkm import control, cron, curate, dispatch, loopdata, msm, sessions, status  # noqa: E402
+from tenkm import (control, cron, curate, dispatch, loopdata, msm, schedrun, sessions,  # noqa: E402
+                   status)
 from tenkm.launchers import process  # noqa: E402
 
 
@@ -74,11 +75,18 @@ class TestCron(unittest.TestCase):
         self.assertIsNone(cron.cycles(["@daily"]))
         self.assertIsNone(cron.next_time(["0 0 31 2 *"], None, utc(2026, 1, 1)))  # never comes
 
+    def test_vixie_day_fields(self):  # R416
+        # `*/2` day of month is unrestricted for the OR rule: only Mondays match.
+        self.assertEqual(cron.next_time(["0 6 */2 * 1"], None, utc(2026, 11, 14)),
+                         utc(2026, 11, 16, 6, 0))
+        self.assertEqual(cron.next_time(["0 0 29 2 *"], None, utc(2097, 3, 1)),
+                         utc(2104, 2, 29, 0, 0))  # 2100 is no leap year
+
     def test_bad_times_and_zones(self):  # R416
         for times in ([], "@daily", [""], [3], ["* * * *"], ["60 * * * *"], ["* 24 * * *"],
                       ["* * 0 * *"], ["* * * 13 *"], ["* * * * 8"], ["5-1 * * * *"],
                       ["*/0 * * * *"], ["a * * * *"], ["@yearly"], ["@cycles"], ["@cycles 0"],
-                      ["@cycles x"], ["@cycles 1 2"]):
+                      ["@cycles x"], ["@cycles 1 2"], ["0 0 30 2 *"], ["0 0 31 4 *"]):
             with self.subTest(times=times), self.assertRaises(ValueError):
                 cron.check_times(times)
         for zone in ("", "Mars/Base", 5, "../etc/passwd"):
@@ -128,14 +136,15 @@ class TestMsmSchedules(LoopCase):
         def create(name):
             return self.run_msm("schedule", "create", json.dumps(
                 {"name": name, "times": ["@daily"], "run": "script true"}))
-        create("a-1")
-        for name in ("planner", "worker", "curator", "operator", "cycle", "cycle12", "operator-x",
+        create("a-b")
+        for name in ("planner", "worker", "curator", "operator", "scheduled", "cycle", "cycle12",
+                     "operator-x", "a1", "health-2",
                      "Upper", "1st", "-x", "a_b", "a b", "", 5):
             with self.subTest(name=name):
                 with self.assertRaises(msm.MSMError) as e:
                     create(name)
                 self.assertEqual(e.exception.code, msm.EINVAL)
-        for name in ("auditor", "a-1"):
+        for name in ("auditor", "a-b"):
             with self.subTest(name=name):
                 with self.assertRaises(msm.MSMError) as e:
                     create(name)
@@ -383,10 +392,26 @@ class TestDispatchOrder(PassCase):
         self.assertEqual(p.notices[0][2:], ("passive", "schedule-prompt-missing-digest"))
         self.assertEqual(dispatch.launch_failures(self.cfg, "scheduled"), [])  # no failed launch
         self.assertEqual(self.sessions("scheduled"), [])
-        self.schedule("digest-2", ["@daily"], run="prompt prompts/digest.md")  # writes the file
+        self.schedule("digest-b", ["@daily"], run="prompt prompts/digest.md")  # writes the file
         p = dispatch.Pass(self.cfg, now=self.NOW)
         self.assertEqual(self.order(p), ["digest", "curator", "planner"])  # still due: runs now
         self.assertEqual(p.notices, [])
+
+    def test_launch_backoff_is_per_schedule(self):  # R401 R420
+        self.start_loop()
+        self.schedule("broken", ["@daily"], run="prompt p.md")
+        self.schedule("fine", ["@daily"], run="prompt p.md")
+        with self.m() as m:
+            for i in range(3):  # three quick deaths of broken's runs
+                at = self.NOW - timedelta(seconds=150 - 40 * i)  # the newest a minute ago
+                m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed, "
+                             "schedule) VALUES (?, 'scheduled', 'expired', ?, ?, 1, 'broken')",
+                             (f"broken{i + 1}-x", cron.iso(at), cron.iso(at + timedelta(seconds=10))))
+        p = dispatch.Pass(self.cfg, now=self.NOW)
+        self.assertTrue(p.held(dispatch.backoff_key("scheduled", self.get("broken"))))
+        self.assertFalse(p.held(dispatch.backoff_key("scheduled", self.get("fine"))))
+        self.assertEqual([n[0] for n in p.notices], ["schedule broken launches held: 3 quick deaths"])
+        self.assertEqual(dispatch.backoff_key("auditor", self.get("auditor")), "auditor")
 
     def test_the_schedules_time_out(self):  # R430
         self.start_loop()
@@ -459,11 +484,47 @@ class TestScriptRuns(PassCase):
             self.assertIn('"reason": "exit status 3"', f.read())
 
     def test_its_time_out_stops_it(self):  # R426 R430
-        run = self.run_script("echo started; sleep 30", timeout=1)
+        """The runner's time-out path, in this process, with no real time passing: the
+        command's wait times out at once (mocked), and the group kill is mocked, so
+        nothing is signalled."""
+        self.schedule("job", ["@hourly"], run="script x")
+        with self.m() as m:
+            run = m.session_create("scheduled", "job", self.cfg.root)
+        log = os.path.join(self.tmp.name, "agent.log")
+        with open(log, "w") as f:
+            f.write("started\n")
+
+        class Child:
+            def wait(self, timeout=None):
+                raise subprocess.TimeoutExpired("sh", timeout)
+
+            def kill(self):
+                pass
+        with mock.patch.object(schedrun.subprocess, "Popen", return_value=Child()), \
+                mock.patch.object(schedrun.os, "getpgrp", return_value=os.getpid()), \
+                mock.patch.object(schedrun.os, "killpg") as killpg, \
+                mock.patch.object(schedrun.signal, "signal"), \
+                mock.patch.dict(os.environ, LOOP_SESSION=run["name"], MSM_DB=self.cfg.db):
+            self.assertEqual(schedrun.main([log, "60", "sleep 30"]), 124)
+        self.assertEqual([c.args for c in killpg.call_args_list],
+                         [(os.getpid(), signal.SIGTERM), (os.getpid(), signal.SIGKILL)])
         s = self.session(run["name"])
         self.assertEqual(s["status"], "expired")
         self.assertTrue(s["report"].startswith("started\n"), s["report"])
-        self.assertIn("time-out of 1 seconds", s["report"])
+        self.assertIn("time-out of 60 seconds", s["report"])
+        with open(self.cfg.action_log) as f:
+            self.assertIn('"reason": "timed out after 60 seconds"', f.read())
+
+    def test_a_script_that_cant_start_waits_for_its_next_time(self):  # R426
+        self.schedule("job", ["@hourly"], run="script true")
+        p = dispatch.Pass(self.cfg, now=self.NOW)
+        with mock.patch.object(dispatch.process, "spawn", side_effect=OSError("no sh")):
+            self.assertFalse(p.run_schedule(self.get("job")))
+        self.assertEqual(self.get("job")["due_at"], "2026-11-14T13:00:00Z")
+        self.assertEqual([(n[0], n[3]) for n in p.notices],
+                         [("Schedule job couldn't start its script", "schedule-start-failed-job")])
+        [s] = [s for s in self.sessions("scheduled", closed=True)]
+        self.assertEqual(s["status"], "expired")
 
     def test_runs_while_the_loop_is_stopped_and_holds_no_agents_place(self):  # R423 R427
         out = os.path.join(self.tmp.name, "ran")
