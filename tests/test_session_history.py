@@ -239,7 +239,6 @@ class TestClosedSessionsAreHistory(HistoryCase):
             m.session_status(a, "done")
         sessions.close(self.cfg, a)
         with self.m() as m:
-            m.create("audit", {"period": {"from": "a", "to": "b"}, "summary": "s"})
             self.assertTrue(m.session_create("auditor")["name"].startswith("auditor2-"))
 
     @testenv.slow

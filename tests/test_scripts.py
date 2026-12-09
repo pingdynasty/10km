@@ -47,6 +47,7 @@ class ScriptLoop:
         testenv.loop_repo(os.path.join(self.central, "loop"))
         testenv.project_repo(os.path.join(self.central, "project"))
         self.ok("init")
+        testenv.quiet_auditor(self.db)
 
     def set(self, **values):
         """10km settings into config.json (they stay), the rest into the environment."""

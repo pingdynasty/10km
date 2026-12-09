@@ -48,7 +48,8 @@ the loop repo (`central/loop`). Commit straight to each repo's curated branch.
    per role). `OPERATOR_AGENT` runs kickoff and operator sessions. Check that a
    role's command starts an agent with `10km launch-test <role>` (a short real
    run). Review the other settings (`10km config list`: time-outs,
-   `MAX_TASKS_PER_CYCLE`, audit schedule, `PROJECT_NAME`, `AGENT_PATH`) with the
+   `MAX_TASKS_PER_CYCLE`, `PROJECT_NAME`, `AGENT_PATH`) and the Auditor's schedule
+   (`msm schedule get auditor`; `msm schedule update auditor '{"times": [...]}'`) with the
    operator, and set what they choose with `10km config set`. `AGENT_PATH` is the
    `PATH` every agent starts with: the loop's `central/loop/bin` first (its `msm`,
    `10km` and `gate`), then the directories of the agent harness and the tools.

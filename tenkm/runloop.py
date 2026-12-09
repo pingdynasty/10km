@@ -3,6 +3,8 @@
 One runs per loop (R332): it holds <state dir>/run-loop.lock, with its pid in it,
 while it runs. Each pass runs the central loop repo's own bin/dispatch, so agents
 can adapt it, with the Python interpreter run-loop runs on. SIGTERM ends it once the current pass is over.
+SIGUSR1 (`10km schedule run`, R425) ends the wait: the next pass starts at once, or
+right after the current one.
 
 `run-loop` is optional: anything that runs `10km dispatch` regularly (cron, a
 systemd timer, launchd) does the same job.
@@ -93,6 +95,7 @@ def main(argv=None):
     os.set_blocking(wake_w, False)
     signal.set_wakeup_fd(wake_w)
     signal.signal(signal.SIGTERM, lambda signum, frame: state.update(stop=True))
+    signal.signal(signal.SIGUSR1, lambda signum, frame: None)  # its wake-up byte ends the wait
     log(f"run-loop started (pid {os.getpid()}) for {cfg.root}")
     ready = os.environ.pop(READY_FD, "")  # tenkm.control.spawn waits on it
     if ready.isdigit():

@@ -59,7 +59,8 @@ def create(cfg, role, username=None, setup=None, kind=None):
     """Create a session for a role (R128-R131). Returns its record; raises
     SessionError with the codes of R132-R135. Callers creating several sessions
     share one setup dict; the first to need it fills it with repo_setup(cfg). kind is
-    an operator session's (R360)."""
+    an operator session's (R360). A schedule's script run (kind script) gets only
+    its directory and scratch directory: no worktrees, no branches (R426)."""
     setup = {} if setup is None else setup
     with lock(cfg, "session"):
         try:
@@ -73,6 +74,8 @@ def create(cfg, role, username=None, setup=None, kind=None):
         try:
             try:
                 os.makedirs(scratch_dir(directory), exist_ok=True)  # R18
+                if session["kind"] == "script":
+                    return session
                 if not setup.keys() >= set(cfg.repos()):  # first call, or a repo added
                     setup.update(repo_setup(cfg))
                 for repo in cfg.repos():
@@ -134,7 +137,8 @@ def close_all(cfg, names, protected=(), cancelled=False):
     for name in present:  # R345: a done session's agent may still run (an operator's, at its prompt)
         _stop_running(cfg, name, records[name]["handle"])
     for name in present:
-        usage.safe_record(cfg, dict(records[name]))
+        if records[name]["kind"] != "script":  # a script run has no harness (R427)
+            usage.safe_record(cfg, dict(records[name]))
     with msm.transaction(cfg.db) as m:  # while the files exist (H2)
         for name in present:
             m.session_keep(name, *usage.costs(cfg, name), kept_log(cfg, records[name]))

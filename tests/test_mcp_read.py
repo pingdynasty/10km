@@ -122,7 +122,8 @@ class TestReadTools(ReadCase):
         c = self.start("basic")
         issues = c.tool("issues.list", {"type": "escalation", "q": "LICEN"})["structuredContent"]
         self.assertEqual([r["id"] for r in issues["rows"]], [2])  # M48; M41: ids are integers
-        self.assertEqual(len(c.tool("audits.list", {"limit": 1})["structuredContent"]["rows"]), 1)
+        self.assertEqual([r["name"] for r in c.tool("schedules.list", {})["structuredContent"]["rows"]],
+                         ["auditor"])
         log = c.tool("sessions.log", {"name": "cycle3-worker1-cccc", "tail_bytes": 40})
         self.assertTrue(log["structuredContent"]["truncated"])  # M51
 

@@ -5,8 +5,8 @@ and your worktrees (one per repo) are in your session directory. Work only in yo
 own worktrees; never commit in `$LOOP_ROOT/central/`.
 
 - Loop state: `msm` (`msm --help`). Status report: `10km status`.
-- Settings: if the Dispatcher launched you (a Planner, Worker, Curator or
-  Auditor), every 10km setting but the commands (agent commands, `NOTIFY_CMD`,
+- Settings: if the Dispatcher launched you (a Planner, Worker, Curator,
+  Auditor or a schedule's run), every 10km setting but the commands (agent commands, `NOTIFY_CMD`,
   `LAUNCHER`) is in your environment as `$NAME` (`$BACKLOG_SIZE`, `$BUDGET_TOTAL`),
   as it was when you were launched; operator and kickoff sessions read settings
   with `10km config get|list` instead. `AGENT_PATH` is not a variable: it is your
@@ -29,7 +29,7 @@ own worktrees; never commit in `$LOOP_ROOT/central/`.
 - Never push the loop repo. Its remotes, `origin` and `local`, are 10km's (where
   this loop came from): fetch from them, never push. Updating from them is the
   operator's call (`prompts/session.md`).
-- Only the operator decides when cycles, tasks, audits, issues and closed sessions'
+- Only the operator decides when cycles, tasks, issues and closed sessions'
   records are archived or removed, and may delegate this to an agent. Don't remove
   them unless delegated.
 
@@ -62,7 +62,9 @@ instructions, and put no other number in a title.
   settle: a change to the goals or requirements, a decision only the operator can
   make, missing access or resources, or a blocker the loop failed to clear twice.
   A Worker escalates to the Curator, which passes operator questions on (or to the
-  Planner, about planning). Before you
+  Planner, about planning). A schedule's run other than the Auditor's (role
+  `scheduled`) is assigned no issues: it raises backlog items for the Planner, and
+  escalations to the Planner or the operator. Before you
   write an escalation to the operator, read `prompts/escalation.md`.
 
 Create an issue with `msm issue create '<json>'`. Fields:

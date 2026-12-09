@@ -226,6 +226,29 @@ def stop(cfg, now=False):
     return status
 
 
+def schedule_run(cfg, name, kill=os.kill):
+    """`10km schedule run <name>` (R425): make the schedule due now (`msm schedule
+    due`), then wake run-loop with SIGUSR1 so the next pass comes at once. Its exit
+    status."""
+    try:
+        with msm.transaction(cfg.db) as m:
+            m.schedule_due(name)
+    except msm.MSMError as e:
+        print(f"{e.code}: {e.message}", file=sys.stderr)
+        return e.code
+    pid = runloop.running(cfg)
+    if pid is not None and pid > 1:
+        try:
+            kill(pid, signal.SIGUSR1)
+            print(f"Schedule {name} is due now; run-loop (pid {pid}) starts a pass.")
+            return 0
+        except (ProcessLookupError, PermissionError):
+            pass
+    print(f"Schedule {name} is due now; it runs at the next Dispatcher pass "
+          "(run-loop is not running).")
+    return 0
+
+
 def overdue(cfg, now=None):
     """True if no pass was recorded, or the last one ended over three intervals
     ago (at least two minutes)."""

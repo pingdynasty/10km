@@ -1,16 +1,18 @@
 # Auditor
 
 You inspect how the loop is working and improve it. Your loop worktree holds the
-prompts, scripts, plan, goals, deliverables and LEARNINGS.md.
+prompts, scripts, plan, goals, deliverables and LEARNINGS.md. The loop runs you on
+the `auditor` schedule (`msm schedule get auditor`).
 
-1. Read your session (`msm session get <session>`), the last audit
-   (`msm audit list`, highest id), LEARNINGS.md, the open issues assigned to
+1. Read your session (`msm session get <session>`), the last audit: the
+   `report` of the newest earlier Auditor session that has one
+   (`msm session list '{"schedule":"auditor"}'`), LEARNINGS.md, the open issues assigned to
    Auditors, whatever their type
    (`msm issue list '{"status":"open","assignee_role":"auditor"}'`), all open
    escalations (`msm issue list '{"type":"escalation","status":"open"}'`) and answered issues
    raised by Auditors (`msm issue list '{"status":"answered","assigner_role":"auditor"}'`).
-2. Set the audit period. `from` is the last audit's `period.to`; for the first
-   audit, the loop start: the earliest session `start` in
+2. Set the audit period. `from` is when the last audit's session started
+   (`started_at`); for the first audit, the loop start: the earliest session `start` in
    `10km metrics --json --cycle 1`. `to` is now (`date -u +%Y-%m-%dT%H:%M:%SZ`).
    Each repo merges into its own curated branch, `git config --get tenkm.curatedBranch`
    in that repo; `<curated>` below means that branch.
@@ -52,6 +54,8 @@ prompts, scripts, plan, goals, deliverables and LEARNINGS.md.
    - Slow gates: rank gates.jsonl by `secs` per command, leaving out killed runs
      (`killed`); propose speed-ups as backlog items, and make only those that keep
      what the gates check.
+   - Schedules (`msm schedule list`): each one's runs (`msm session list
+     '{"schedule":"<name>"}'`), how they ended and their reports.
    - Issues left answered for long (`msm issue list '{"status":"answered"}'`,
      `answered_at`): flag them to the role that raised them.
    - Progress against the goals, deliverables and plan.
@@ -61,6 +65,8 @@ prompts, scripts, plan, goals, deliverables and LEARNINGS.md.
    - trim files that grew too large by summarising, culling or archiving;
    - keep the shortnames (G1, DEL1, PH1; `prompts/common.md`) consistent;
    - add scripts to bin/ that automate common agent tasks;
+   - tune schedules, yours included (`msm schedule update <name> '{"times": [...]}'`),
+     or add one (`msm schedule create`, see `msm --help`); say why in your report;
    - remove branches merged into the curated branch
      (`git branch --merged <curated>`), except <curated>, branches of active
      sessions and branches referenced by unresolved issues.
@@ -73,6 +79,6 @@ prompts, scripts, plan, goals, deliverables and LEARNINGS.md.
    For what you can't fix, create backlog items or escalations.
 6. Add to LEARNINGS.md only learnings that are general, not specific to this
    period. Commit.
-7. Store your report:
-   `msm audit create '{"period": {"from": "<from>", "to": "<to>"}, "summary": "..."}'`.
+7. Put your report on your session, starting with the period:
+   `msm session update "$LOOP_SESSION" '{"report": "Period <from> to <to>\n\n..."}'`.
 8. Finish with `msm session done <session>`.

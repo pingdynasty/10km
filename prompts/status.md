@@ -10,7 +10,8 @@ it with `msm session done "$LOOP_SESSION"` is the one change you make.
    (`msm issue list '{"status":"open","assignee_role":"operator"}'`)
    and answered ones still awaiting follow-up (`"status":"answered"`),
    the last cycle report (`msm cycle list`, then `msm cycle get <id>`) and the
-   last audit (`msm audit list`, highest id). Read what you need to assess them,
+   last audit (the `report` of the newest Auditor session that has one:
+   `msm session list '{"schedule":"auditor"}'`). Read what you need to assess them,
    and no more. Trust the database and git, not memory; state only what you
    checked, and say "not verified" otherwise.
 2. **Report**, in this layout, short and factual. The operator reads it without

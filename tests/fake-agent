@@ -139,7 +139,7 @@ case $s in
     echo "- smoke learning" >>"$dir/loop/LEARNINGS.md"
     git -C "$dir/loop" add LEARNINGS.md
     git -C "$dir/loop" commit -q -m "Add learning"
-    "$MSM" audit create '{"period": {"from": "start", "to": "now"}, "summary": "ok"}' >/dev/null
+    "$MSM" session update "$s" '{"report": "ok"}' >/dev/null
     "$MSM" session done "$s" >/dev/null ;;
   *-curator-*)
     give_up

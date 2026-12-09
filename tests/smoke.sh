@@ -34,6 +34,8 @@ git -C "$LOOP_ROOT/central/project" commit -q --allow-empty -m "Initial commit"
 "$here/bin/10km" init >/dev/null
 # Settings come from config.json, never the environment.
 "$here/bin/10km" config set LOOP_AGENT fake-agent >/dev/null
+# The Auditor after each curated cycle, not at its daily time.
+msm schedule update auditor '{"times": ["@cycles 1"]}' >/dev/null
 CENTRAL="$LOOP_ROOT/central"
 echo "Goal: say hello" >"$CENTRAL/loop/GOALS.md"
 git -C "$CENTRAL/loop" add GOALS.md
@@ -65,5 +67,6 @@ fail() { echo "FAIL: $1"; exit 1; }
 grep -q "smoke learning" "$CENTRAL/loop/LEARNINGS.md" || fail "auditor work not on the curated branch"
 git -C "$CENTRAL/project" log --format=%B | grep -q '^Loop-Session: cycle1-worker1-' ||
   fail "no Loop-Session trailer"
-[ "$(msm audit list | jq length)" = 1 ] || fail "no audit"
+[ "$(msm session list '{"schedule": "auditor"}' | jq '[.[] | select(.report == "ok")] | length')" = 1 ] ||
+  fail "no audit"
 echo "PASS"

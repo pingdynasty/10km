@@ -7,8 +7,8 @@ issue with `branch` set to its session: scripts keep branches unresolved issues
 reference.
 
 1. Prepare: `curate-prepare`.
-2. Select: `curate-select`. It prints the sessions to curate: inactive operator and
-   Auditor sessions if there are any; otherwise, in the curate phase, the open
+2. Select: `curate-select`. It prints the sessions to curate: inactive operator
+   sessions and schedules' runs (Auditor sessions among them) if there are any; otherwise, in the curate phase, the open
    cycle's Planner and Worker sessions. If it is empty, skip to step 8.
 3. Merge: `curate-merge <item>...`, items being sessions and commits (SHA or
    `repo:sha`), in order. Always pass the full list: your branch becomes the
@@ -19,7 +19,8 @@ reference.
    work (unless its conflicts aren't worth it); backlog or discard the rest.
 5. Read the plan, goals, the open issues assigned to Curators, whatever their type
    (`msm issue list '{"status":"open","assignee_role":"curator"}'`),
-   the cycle (`msm cycle get`) and audits since it was planned (`msm audit list`),
+   the cycle (`msm cycle get`) and the reports of Auditor sessions since it was
+   planned (`msm session list '{"schedule":"auditor"}'`, `report`),
    and answered issues raised by Curators
    (`msm issue list '{"status":"answered","assigner_role":"curator"}'`).
 6. Evaluate each included Worker session's commits and diffs against its task and

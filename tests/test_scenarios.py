@@ -40,7 +40,6 @@ class ScenarioCase(ScriptCase):
 
     settings = {
         "LOOP_AGENT": testenv.FAKE_AGENT,
-        "AUDIT_TIME": "", "AUDIT_CYCLES_LIMIT": "0",  # no Auditor unless a scenario asks
         "SESSION_TIMEOUT": "900", "START_GRACE": "300", "KILL_GRACE": "1",
         "GATE_WAIT": "30",
     }

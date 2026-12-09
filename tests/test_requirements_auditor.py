@@ -15,9 +15,12 @@ from tenkm import config, control, dispatch, notify, sessions  # noqa: E402
 @testenv.slow
 class TestAuditorLaunch(LoopCase):
     def due(self, **overrides):
-        return self.reload(AUDIT_TIME="", AUDIT_CYCLES_LIMIT="1", **overrides)
+        """The settings, with the auditor schedule due now (R425)."""
+        with self.m() as m:
+            m.schedule_due("auditor")
+        return self.reload(**overrides)
 
-    def test_auditor_is_launched_with_its_session_name_and_prompt(self):  # R6 R145 R260 R262
+    def test_auditor_is_launched_with_its_session_name_and_prompt(self):  # R6 R260 R262 R422
         self.start_loop()
         self.close_cycle()
         out = os.path.join(self.tmp.name, "env.txt")

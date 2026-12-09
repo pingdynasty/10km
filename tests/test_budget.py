@@ -201,7 +201,7 @@ class TestStore(LoopCase):
         self.assertNotIn("IDLE_CYCLE_LIMIT", cfg)  # no longer a setting: ignored
         self.assertIn("IDLE_CYCLE_LIMIT", cfg.store_ignored)
         self.assertEqual(cfg.root, self.root)  # config.json can't move the loop
-        self.assertEqual((cfg.source("MAX_TASKS_PER_CYCLE"), cfg.source("AUDIT_TIME"),
+        self.assertEqual((cfg.source("MAX_TASKS_PER_CYCLE"), cfg.source("HISTORY_LOGS"),
                           cfg.source("NO_SUCH")), ("config.json", "defaults.env", None))
         self.assertEqual(dict(os.environ), before)
         with mock.patch.dict(os.environ, MAX_TASKS_PER_CYCLE="7"):

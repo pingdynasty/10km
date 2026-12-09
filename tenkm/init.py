@@ -1,7 +1,7 @@
 """tenkm.init: prepare a loop directory.
 
-    10km init      create the database if there is none (or migrate a version 3
-                   one to version 4, tenkm.migrate), and register the
+    10km init      create the database if there is none (or migrate a version 4
+                   one to version 5, tenkm.migrate), and register the
                    central repos: record each one's curated branch
                    (tenkm.curatedBranch, from an old tenkm.defaultBranch or
                    tenkm.mainBranch, which are kept) and install the loop's
@@ -142,8 +142,8 @@ def record_db(cfg):
 def run(cfg, migrate=False):
     """Create the database if needed and register the central repos. Safe to rerun.
     Refuses (ENOENT) to create the database of a loop that has run before: a new,
-    empty one would split its state. With migrate (`10km init`), a version 3
-    database is migrated to version 4 first (tenkm.migrate)."""
+    empty one would split its state. With migrate (`10km init`), a version 4
+    database is migrated to version 5 first (tenkm.migrate)."""
     loop = cfg.repo_path("loop")
     if not os.path.exists(os.path.join(loop, ".git")):
         raise msm.MSMError(msm.ENOENT, f"no loop repo at {loop}; run 10km from a loop "

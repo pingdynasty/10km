@@ -1,30 +1,37 @@
-"""tenkm.migrate: `10km init`'s migration of a version 3 loop.db to version 4.
+"""tenkm.migrate: `10km init`'s migration of a version 4 loop.db to version 5.
 
-Version 4 numbers issues: an issue's id is `Loop.last_issue + 1` (R84, R409), where
-version 3 gave it a uuid. Every other command refuses a version 3 database (R359);
-only `10km init` runs this, once the release is merged: until then the Dispatcher
-launches nothing on a version 3 database. In one IMMEDIATE transaction, refused while
-an agent session (any role but operator) is active and its agent may still run (one
-its launcher says has exited, or past its role's time-out, doesn't count), whether
-or not the loop is stopped, it:
+Version 5 has schedules (R414): the table `schedules`, with the built-in `auditor`
+schedule; sessions gain `schedule` and `report`, role `scheduled` and kind
+`script`; issues' `assigner_role` takes `scheduled`; the loop's `last_audit` and the
+table `audits` go. Every other command refuses a version 4 database (R359); only
+`10km init` runs this, once the release is merged: until then the Dispatcher
+launches nothing on a version 4 database. In one IMMEDIATE transaction, refused
+while an agent session (any role but operator) is active and its agent may still
+run (one its launcher says has exited, or past its role's time-out, doesn't count),
+whether or not the loop is stopped, it:
 
-- backs up the database first, next to it, as `<name>.v3-<UTC time>.bak`;
-- numbers the issues 1, 2, ... by `created_at`, ties by rowid, and sets
-  `Loop.last_issue` to the last number;
-- drops the loop's `empty_cycles` column, which version 4 doesn't keep;
-- keeps every title, except that the Dispatcher's own budget escalations (no
-  `assigner_session`, title `ESC<n>: Budget reached: ...` or `ESC<n>: Budget
-  nearly reached: ...`) lose their `ESC<n>: `, so R375 and R376 find them;
-- replaces each issue uuid with `issue<id>` in task instructions, issue
-  descriptions and resolutions, and cycle reports;
-- renames the keys of `.10km/notices.json` that name an issue uuid (e.g.
-  `escalation-<uuid>`, `budget-reached-<uuid>`) to name its id;
-- appends one action log line per issue, mapping its uuid to its id (R89).
+- backs up the database first, next to it, as `<name>.v4-<UTC time>.bak`;
+- rebuilds `loop`, `sessions` and `issues` with version 5's columns and checks
+  (SQLite can't change a check), keeping every row; Auditor sessions get the
+  schedule `auditor`;
+- creates `schedules` and its `auditor` row from the loop's `AUDIT_TIME` and
+  `AUDIT_TIMEZONE` (a daily cron time in that zone; UTC is no zone) and
+  `AUDIT_CYCLES_LIMIT` (`@cycles N`), as config.json has them, else as 10km's
+  defaults had them (07:00, UTC, 0). With neither trigger, the schedule keeps the
+  daily 07:00 and is disabled. Its last run is the newest Auditor session, and it
+  is next due at its first time after that run started (after now, without one);
+  Auditor sessions get the cycle planned last before they started;
+- moves each audit onto the Auditor session that was active when the audit was
+  created (started at or before it, not ended before it) as its report, else onto
+  the newest Auditor session started before it; several on one session are joined.
+  An audit with no Auditor session before it is dropped (the backup keeps it);
+- drops `audits`.
 
-The notices and the action log are written before the commit, under the lock, so a
-rerun after a crash at any point gives the same result: the numbering is the same,
-renamed keys hold no uuid any more, and action log lines already written aren't
-written again. On a version 4 database it changes nothing.
+After the commit it removes `AUDIT_TIME`, `AUDIT_TIMEZONE` and `AUDIT_CYCLES_LIMIT`
+from config.json, under its lock; if that fails, the result says so, and
+`10km config unset` removes them. On a version 5 database it changes nothing but
+that removal, in case a crash came between the commit and it. Settings are read
+from config.json only: the environment sets none (R14).
 """
 import json
 import os
@@ -32,13 +39,13 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-from . import launchers, msm, notify
+from . import config, cron, launchers, msm
 from .locks import lock
 
-FROM, TO = 3, 4
-UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-BUDGET_TITLE = re.compile(r"^ESC\d+: (?=Budget reached: |Budget nearly reached: )")
-LOG_COMMAND = "issue migrate"
+FROM, TO = 4, 5
+OLD_SETTINGS = ("AUDIT_TIME", "AUDIT_TIMEZONE", "AUDIT_CYCLES_LIMIT")
+OLD_DEFAULTS = {"AUDIT_TIME": "07:00", "AUDIT_TIMEZONE": "UTC", "AUDIT_CYCLES_LIMIT": "0"}
+HHMM = re.compile(r"^([01]?[0-9]|2[0-3]):([0-5][0-9])$")
 
 
 def table_sql(name):
@@ -52,8 +59,8 @@ def table_sql(name):
 def holds_migration(cfg, session, now):
     """Whether an active agent session holds the migration: unless its launcher says
     its agent has exited, or it has run past its role's time-out. The Curator that
-    merges this release ends on it, its last `msm` calls refused on version 3, its
-    session left active; on version 3 nothing expires a session. The first pass
+    merges this release ends on it, its last `msm` calls refused on version 4, its
+    session left active; on version 4 nothing expires a session. The first pass
     after the migration expires both kinds (R155, R159)."""
     try:
         started = datetime.strptime(session["started_at"], "%Y-%m-%dT%H:%M:%SZ").replace(
@@ -81,41 +88,106 @@ def backup_path(db_path, now):
     return path
 
 
-def renumber(text, ids):
-    """`text` with each issue uuid in `ids` replaced by `issue<id>`; None stays None."""
-    if not text:
-        return text
-    return UUID.sub(lambda m: f"issue{ids[m.group(0).lower()]}"
-                    if m.group(0).lower() in ids else m.group(0), text)
+def old_settings(cfg):
+    """The AUDIT_* settings as the loop had them: config.json's, else the old
+    defaults."""
+    stored, _ = config.read_store_file(cfg.root)
+    return {k: stored.get(k, OLD_DEFAULTS[k]) for k in OLD_SETTINGS}
+
+
+def auditor_times(settings):
+    """(times, timezone, enabled, notes) for the auditor schedule from the AUDIT_*
+    settings."""
+    notes, times, enabled = [], [], True
+    at = (settings["AUDIT_TIME"] or "").strip()
+    zone = (settings["AUDIT_TIMEZONE"] or "").strip() or None
+    if at:
+        m = HHMM.match(at)
+        if m:
+            times.append(f"{int(m.group(2))} {int(m.group(1))} * * *")
+        else:
+            notes.append(f"AUDIT_TIME {at!r} is not HH:MM: the daily 07:00 is used")
+            times.append("0 7 * * *")
+    limit = (settings["AUDIT_CYCLES_LIMIT"] or "").strip()
+    if limit.isdigit() and int(limit) > 0:
+        times.append(f"@cycles {int(limit)}")
+    elif limit not in ("", "0"):
+        notes.append(f"AUDIT_CYCLES_LIMIT {limit!r} is not a number: no @cycles")
+    if zone in ("UTC", "Etc/UTC"):
+        zone = None
+    try:
+        cron.check_timezone(zone)
+    except ValueError:
+        notes.append(f"AUDIT_TIMEZONE {zone!r} is unknown: UTC is used")
+        zone = None
+    if not times:
+        times, enabled = ["0 7 * * *"], False
+        notes.append("no audit trigger was set: the auditor schedule is disabled")
+    return times, zone, enabled, notes
 
 
 def run(cfg, now=None):
-    """Migrate cfg's database from version 3 to 4 if it is version 3. Returns None
-    when there is nothing to migrate, else {"from", "to", "issues", "backup"}.
-    MSMError (EPERM) while an agent session is active, or for another old version."""
+    """Migrate cfg's database from version 4 to 5 if it is version 4. Returns None
+    when there is nothing to migrate, else {"from", "to", "reports", "dropped",
+    "schedule", "backup", "notes"}. MSMError (EPERM) while an agent session is
+    active, or for another old version."""
     path = cfg.db
     if not os.path.exists(path):
         return None
     now = now or datetime.now(timezone.utc)
-    # The notify lock first, then the database's: a notification being sent (which
-    # holds the notify lock while its commands run) delays the migration, never the
-    # loop's other writers.
-    with lock(cfg, "notify"):
-        db = msm.connect(path)
+    settings = old_settings(cfg)
+    if _version(path) >= TO:  # done; a crash may have left the settings
         try:
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                result = _migrate(cfg, db, path, now)
-            except BaseException:
-                db.execute("ROLLBACK")
-                raise
-            db.execute("COMMIT")
-        finally:
-            db.close()
+            remove_settings(cfg)
+        except (OSError, ValueError):
+            pass
+        return None
+    db = msm.connect(path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            result = _migrate(cfg, db, path, now, settings)
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        db.execute("COMMIT")
+    finally:
+        db.close()
+    if result is not None:
+        try:
+            remove_settings(cfg)
+        except (OSError, ValueError) as e:
+            result["notes"].append(f"{', '.join(OLD_SETTINGS)} not removed from config.json "
+                                   f"({e}): remove them with `10km config unset`")
     return result
 
 
-def _migrate(cfg, db, path, now):
+def _version(path):
+    db = sqlite3.connect(path, timeout=30)
+    try:
+        if not db.execute("SELECT name FROM sqlite_master WHERE name = 'loop'").fetchone():
+            return 0
+        return db.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        db.close()
+
+
+def _copy(db, name, extra=None):
+    """Rebuild table `name` as msm.SCHEMA has it, keeping the columns both have and
+    filling `extra` {column: SQL expression}."""
+    extra = extra or {}
+    db.execute(table_sql(name).replace(f"CREATE TABLE {name}", f"CREATE TABLE {name}_v{TO}", 1))
+    new = {r[1] for r in db.execute(f"PRAGMA table_info({name}_v{TO})")}
+    kept = [r[1] for r in db.execute(f"PRAGMA table_info({name})") if r[1] in new
+            and r[1] not in extra]
+    cols = kept + list(extra)
+    db.execute(f"INSERT INTO {name}_v{TO} ({', '.join(cols)}) "
+               f"SELECT {', '.join(kept + list(extra.values()))} FROM {name}")
+    db.execute(f"DROP TABLE {name}")
+    db.execute(f"ALTER TABLE {name}_v{TO} RENAME TO {name}")
+
+
+def _migrate(cfg, db, path, now, settings):
     if not db.execute("SELECT name FROM sqlite_master WHERE name = 'loop'").fetchone():
         return None
     version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -139,90 +211,57 @@ def _migrate(cfg, db, path, now):
         copy.close()
         reader.close()
 
-    rows = db.execute("SELECT rowid AS r, * FROM issues ORDER BY created_at, rowid").fetchall()
-    ids = {row["id"].lower(): n for n, row in enumerate(rows, 1)}
-    columns = [c for c in rows[0].keys() if c != "r"] if rows else []
+    _copy(db, "loop")
+    _copy(db, "sessions", {"schedule": "CASE WHEN role = 'auditor' THEN 'auditor' END"})
+    _copy(db, "issues")
 
-    db.execute(table_sql("issues").replace("CREATE TABLE issues", "CREATE TABLE issues_v4", 1))
-    for n, row in enumerate(rows, 1):
-        values = dict(row)
-        values.pop("r")
-        values["id"] = n
-        if values["assigner_session"] is None:
-            values["title"] = BUDGET_TITLE.sub("", values["title"])
-        values["description"] = renumber(values["description"], ids)
-        values["resolution"] = renumber(values["resolution"], ids)
-        db.execute(f"INSERT INTO issues_v4 ({', '.join(columns)}) VALUES "
-                   f"({', '.join('?' for _ in columns)})", [values[c] for c in columns])
-    db.execute("DROP TABLE issues")
-    db.execute("ALTER TABLE issues_v4 RENAME TO issues")
+    auditors = db.execute("SELECT name, started_at, ended_at FROM sessions WHERE role = 'auditor' "
+                          "ORDER BY started_at, rowid").fetchall()
+    reports, dropped = {}, 0
+    for a in db.execute("SELECT * FROM audits ORDER BY created_at, id").fetchall():
+        at = a["created_at"]
+        before = [s for s in auditors if s["started_at"] <= at]
+        during = [s for s in before if s["ended_at"] is None or s["ended_at"] >= at]
+        target = (during or before or [None])[-1]
+        if target is None:
+            dropped += 1
+            continue
+        try:
+            period = json.loads(a["period"])
+            span = f" ({period['from']} to {period['to']})"
+        except (ValueError, TypeError, KeyError):
+            span = ""
+        reports.setdefault(target["name"], []).append(f"Audit {a['id']}{span}\n\n{a['summary']}")
+    for name, texts in reports.items():
+        db.execute("UPDATE sessions SET report = ? WHERE name = ?", ("\n\n".join(texts), name))
+    db.execute("DROP TABLE audits")
 
-    db.execute(table_sql("loop").replace("CREATE TABLE loop", "CREATE TABLE loop_v4", 1))
-    kept = {r[1] for r in db.execute("PRAGMA table_info(loop_v4)")}
-    loop_cols = [r[1] for r in db.execute("PRAGMA table_info(loop)") if r[1] in kept]
-    db.execute(f"INSERT INTO loop_v4 ({', '.join(loop_cols)}, last_issue) "
-               f"SELECT {', '.join(loop_cols)}, ? FROM loop", (len(rows),))
-    db.execute("DROP TABLE loop")
-    db.execute("ALTER TABLE loop_v4 RENAME TO loop")
-
-    if ids:
-        for table, key, column in (("tasks", "id", "instructions"), ("cycles", "id", "report")):
-            for row in db.execute(f"SELECT {key}, {column} FROM {table} WHERE {column} IS NOT NULL"
-                                  ).fetchall():
-                text = renumber(row[column], ids)
-                if text != row[column]:
-                    db.execute(f"UPDATE {table} SET {column} = ? WHERE {key} = ?", (text, row[key]))
+    db.execute(table_sql("schedules"))
+    times, zone, enabled, notes = auditor_times(settings)
+    t = cron.iso(now)
+    last = auditors[-1] if auditors else None
+    # R421: a run's session has the loop's cycle when it ran; for the Auditor sessions
+    # of version 4, the newest cycle planned at or before their start.
+    db.execute("UPDATE sessions SET cycle = (SELECT COALESCE(MAX(c.id), 0) FROM cycles c "
+               "WHERE c.planned_at <= sessions.started_at) WHERE role = 'auditor' AND cycle IS NULL")
+    after = cron.parse_iso(last["started_at"]) if last is not None else now
+    due = cron.next_time(times, zone, after)
+    db.execute("INSERT INTO schedules (name, times, timezone, run, timeout, enabled, due_at, "
+               "last_session, created_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+               (msm.AUDITOR, json.dumps(times), zone, msm.AUDITOR_DEFAULT["run"], int(enabled),
+                cron.iso(due), last["name"] if last is not None else None, t))
     db.execute(f"PRAGMA user_version = {TO}")
-
-    rename_notices(cfg, ids)
-    log_mapping(cfg, path, [(row["id"], n) for n, row in enumerate(rows, 1)], now)
-    return {"from": FROM, "to": TO, "issues": len(rows), "backup": backup}
-
-
-def rename_notices(cfg, ids):
-    """Rename the notices.json keys that name an issue uuid to name its id. The
-    caller holds the notify lock."""
-    if not ids:
-        return
-    sent = notify._load(cfg)
-    if not isinstance(sent, dict):
-        return
-    renamed = {}
-    for key, value in sent.items():
-        new = UUID.sub(lambda m: str(ids[m.group(0).lower()])
-                       if m.group(0).lower() in ids else m.group(0), key)
-        if new != key and new in sent:
-            continue  # its new name is already there: keep that one
-        renamed[new] = value
-    if renamed != sent:
-        notify._save(cfg, renamed)
+    return {"from": FROM, "to": TO, "reports": sum(len(v) for v in reports.values()),
+            "dropped": dropped, "backup": backup, "notes": notes,
+            "schedule": {"times": times, "timezone": zone, "enabled": enabled,
+                         "due_at": cron.iso(due)}}
 
 
-def log_mapping(cfg, path, mapping, now):
-    """R89: one action log line per issue, `{"command": "issue migrate", "uuid", "id"}`,
-    unless a line for its uuid is there already (a rerun)."""
-    if not mapping:
-        return
-    log = msm.action_log_path(path)
-    done = set()
-    try:
-        with open(log, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if LOG_COMMAND not in line:
-                    continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(entry, dict) and entry.get("command") == LOG_COMMAND:
-                    done.add(entry.get("uuid"))
-    except OSError:
-        pass
-    at = f"{now:%Y-%m-%dT%H:%M:%SZ}"
-    session = os.environ.get("LOOP_SESSION") or None
-    lines = [json.dumps({"at": at, "session": session, "command": LOG_COMMAND, "uuid": old,
-                         "id": new}) for old, new in mapping if old not in done]
-    if lines:
-        os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
-        with open(log, "a", encoding="utf-8") as f:
-            f.write("".join(line + "\n" for line in lines))
+def remove_settings(cfg):
+    """Remove the AUDIT_* settings from config.json, under its lock, atomically."""
+    from . import configcmd
+    with lock(cfg, "config"):
+        stored, error = config.read_store_file(cfg.root)
+        if error or not any(k in stored for k in OLD_SETTINGS):
+            return
+        configcmd._write(cfg, {k: v for k, v in stored.items() if k not in OLD_SETTINGS})

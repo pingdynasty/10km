@@ -96,10 +96,15 @@ def launch(cfg, session, role, env, log_path):
     command = cfg.agent_command(role)
     if not command:
         raise RuntimeError(f"no agent command for {role}: `10km config set LOOP_AGENT <command>` (or {role.upper()}_AGENT)")
+    return spawn([config.bash(), "-c", command], session["working_directory"], env, log_path)
+
+
+def spawn(argv, cwd, env, log_path):
+    """Run argv in cwd as a new process group, its output appended to log_path; its
+    handle. A schedule's script runs (R426) are started this way, whatever LAUNCHER is."""
     with open(log_path, "ab") as log:
-        p = subprocess.Popen([config.bash(), "-c", command], cwd=session["working_directory"],
-                             env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                             start_new_session=True)
+        p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=log, start_new_session=True)
     return f"process:{p.pid}:{_ps(p.pid, 'lstart')}"
 
 

@@ -539,8 +539,11 @@ READ_SUMMARIES = {
     "issues.list": _page_summary("issues.list", "issue"),
     "issues.get": lambda d: (f"issues.get: issue{d['id']} ({d['type']}), {d['status']}"
                              f"{', ' + d['severity'] if d.get('severity') else ''}: {d.get('title')}"),
-    "audits.list": lambda d: f"audits.list: {_n(len(d['rows']), 'audit')}",
-    "audits.get": lambda d: f"audits.get: audit {d['id']} of {d.get('created_at')}",
+    "schedules.list": lambda d: f"schedules.list: {_n(len(d['rows']), 'schedule')}",
+    "schedules.get": lambda d: (f"schedules.get: {d['name']}, "
+                                + ("disabled" if not d["enabled"] else f"due {d['due_at'] or 'after cycles'}")
+                                + (f", last run {d['last_session']} ({d['last_status']})"
+                                   if d.get("last_session") else "")),
     "sessions.get": _session_summary,
     "sessions.search": lambda d: (f"sessions.search: {_n(len(d['rows']), 'session')} of {d['total']}"
                                   + (f", ${d['totals']['cost_usd']}" if d['totals']['cost_usd'] is not None else "")
