@@ -1201,8 +1201,38 @@ class TestGatesAndHost(Base):
                 mock.patch('shutil.disk_usage', side_effect=OSError), \
                 mock.patch('platform.system', return_value='Plan9'):
             out = self.call(data, 'host.stats')
-        self.assertEqual([out[k] for k in ('load', 'mem_total', 'mem_available', 'disk_total',
-                                           'disk_free')], [None] * 5)
+        self.assertEqual([out[k] for k in ('load', 'cpu', 'mem_total', 'mem_available', 'disk_total',
+                                           'disk_free')], [None] * 6)
+        self.assertIn('cpu', out)
+
+    def test_host_cpu_times(self):  # M121
+        parse = loopdata._parse_cpu
+        line = 'cpu  4705 356 584 3699176 23060 0 277 11 99 7\n'  # guest, guest_nice left out
+        self.assertEqual(parse(line), {'busy': 4705 + 356 + 584 + 277 + 11,
+                                       'total': 4705 + 356 + 584 + 3699176 + 23060 + 277 + 11})
+        self.assertEqual(parse('cpu 10 0 5 85\n'), {'busy': 15, 'total': 100})  # an old kernel
+        for bad in ('', 'cpu0 1 2 3 4 5', 'cpu 1 2 x 4 5', 'cpu 1 2 3', 'intr 1 2 3 4 5'):
+            self.assertIsNone(parse(bad), bad)
+        stat_file = os.path.join(self.tmp, 'stat')
+        with open(stat_file, 'w') as f:
+            f.write('cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 100 0 50 800 50 0 0 0 0 0\nintr 5\n')
+        self.assertEqual(loopdata._cpu_times(stat_file), {'busy': 150, 'total': 1000})
+        with open(stat_file, 'wb') as f:
+            f.write(b'\xff\xfe garbage\n')
+        self.assertIsNone(loopdata._cpu_times(stat_file))
+        self.assertIsNone(loopdata._cpu_times(os.path.join(self.tmp, 'missing')))
+        with mock.patch('platform.system', return_value='Darwin'):
+            self.assertIsNone(loopdata._cpu_times())  # no cheap source on macOS
+        with mock.patch('platform.system', return_value='Linux'), \
+                mock.patch.object(loopdata, 'PROC_STAT', stat_file):
+            self.assertIsNone(loopdata._cpu_times())
+        root, data = self.loop('fresh')
+        with mock.patch.object(loopdata, '_cpu_times', return_value={'busy': 1, 'total': 2}):
+            out = self.call(data, 'host.stats')
+        self.assertEqual(out['cpu'], {'busy': 1, 'total': 2})
+        self.assertEqual(validate(out, loopdata.OUT['host.stats']), [])
+
+    def test_host_memory(self):  # M121
         meminfo = 'MemTotal:       16000 kB\nMemFree:  100 kB\nMemAvailable:    8000 kB\n'
         with mock.patch('platform.system', return_value='Linux'), \
                 mock.patch.object(loopdata, 'readf', return_value=meminfo):

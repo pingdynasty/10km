@@ -1036,7 +1036,7 @@ class LoopData:
         except OSError:
             disk_total = disk_free = None
         mem_total, mem_available = _memory()
-        return {'load': load, 'cpus': os.cpu_count(), 'mem_total': mem_total,
+        return {'load': load, 'cpus': os.cpu_count(), 'cpu': _cpu_times(), 'mem_total': mem_total,
                 'mem_available': mem_available, 'disk_total': disk_total, 'disk_free': disk_free,
                 'at': round(time.time(), 3)}
 
@@ -1139,6 +1139,36 @@ def _log_tail(evidence, path, tail_bytes):
         return None, False
     text, cut = _log_text(data, tail_bytes, LOOKBACK if more else 0)
     return text, more or cut
+
+
+PROC_STAT = '/proc/stat'
+
+
+def _cpu_times(path=None):
+    """M121: {busy, total}, cumulative CPU time over all CPUs (clock ticks) since boot,
+    from /proc/stat's first line on Linux, or None (other systems, or it can't be read
+    or parsed). total is user, nice, system, idle, iowait, irq, softirq and steal (guest
+    time is already in user and nice); busy is total less idle and iowait."""
+    if path is None:
+        if platform.system() != 'Linux':
+            return None
+        path = PROC_STAT
+    try:
+        with open(path, encoding='ascii') as f:
+            first = f.readline(4096)
+    except (OSError, ValueError):
+        return None
+    return _parse_cpu(first)
+
+
+def _parse_cpu(line):
+    fields = line.split()
+    if len(fields) < 5 or fields[0] != 'cpu' or not all(v.isdigit() for v in fields[1:9]):
+        return None
+    ticks = [int(v) for v in fields[1:9]]  # older kernels have fewer than 8: the rest are 0
+    total = sum(ticks)
+    idle = ticks[3] + (ticks[4] if len(ticks) > 4 else 0)
+    return {'busy': total - idle, 'total': total}
 
 
 def _memory():
@@ -1361,9 +1391,11 @@ OUT = {
          'started_at': S0, 'ended_at': S0, 'secs': N0, 'log_tail': S0, 'log_truncated': B},
         ('session', 'cycle', 'repo', 'command', 'rc', 'killed', 'started_at', 'ended_at', 'secs',
          'log_tail', 'log_truncated')))}, ('rows',)),
-    'host.stats': _obj({'load': _t('array', 'null'), 'cpus': I0, 'mem_total': I0,         # M121
-                        'mem_available': I0, 'disk_total': I0, 'disk_free': I0, 'at': N},
-                       ('load', 'cpus', 'mem_total', 'mem_available', 'disk_total', 'disk_free', 'at')),
+    'host.stats': _obj({'load': _t('array', 'null'), 'cpus': I0,                          # M121
+                        'cpu': _obj({'busy': I, 'total': I}, ('busy', 'total'), null=True),
+                        'mem_total': I0, 'mem_available': I0, 'disk_total': I0, 'disk_free': I0, 'at': N},
+                       ('load', 'cpus', 'cpu', 'mem_total', 'mem_available', 'disk_total', 'disk_free',
+                        'at')),
 }
 OUT['sessions.log']['properties']['events']['items']['properties']['k'] = {
     'type': 'string', 'enum': ['text', 'say', 'tool', 'result']}
@@ -1425,7 +1457,9 @@ DESCRIPTIONS = {
                       '(ANSI escapes removed, CR line ends as newlines, control characters as ?), at most tail_bytes once '
                       'JSON-escaped (log_tail; log_truncated when cut; null when the log is gone). cycle: only runs of '
                       "that cycle's sessions. Defaults: limit=20 (max 200), tail_bytes=400 (max 65536).",
-    'host.stats': "This host's load averages (1, 5, 15 minutes), CPU count, memory total and available, "
+    'host.stats': "This host's load averages (1, 5, 15 minutes), CPU count, cpu: cumulative CPU time "
+                  '{busy, total} in clock ticks since boot (CPU use between two readings: busy change '
+                  'over total change; Linux only), memory total and available, '
                   "and the loop root's file system total and free, in bytes, with when they were read "
                   '(at, epoch seconds); null for what this host doesn\'t report.',
     'loop.live': 'Live summary of the loop: state, current cycle and its tasks, sessions, open issues of type '

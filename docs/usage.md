@@ -586,7 +586,7 @@ context, and clients may pass larger limits):
 | `status.report` | | `10km status`'s `{code, stdout, stderr, secs}` |
 | `status.get` | | the status report as data: `10km status --json`'s object (see [Status as JSON](#status-as-json)), with the 10km version and commit in `version` |
 | `gates.failures` | `cycle?, limit=20, tail_bytes=400` | `{rows}`: the latest failed gate runs in the evidence `gates.jsonl`, newest first: `session`, its `cycle`, `repo`, `command`, `rc`, `killed`, `started_at`, `ended_at`, `secs`, and the end of its log as plain text, at most `tail_bytes` once in JSON (`log_tail`, `log_truncated`) |
-| `host.stats` | | `{load, cpus, mem_total, mem_available, disk_total, disk_free, at}`: load averages (1, 5, 15 minutes), CPUs, memory and the loop root's file system in bytes, and when read (epoch seconds); null for what the host doesn't report |
+| `host.stats` | | `{load, cpus, cpu, mem_total, mem_available, disk_total, disk_free, at}`: load averages (1, 5, 15 minutes), CPUs, `cpu` as `{busy, total}` CPU time since boot (Linux; CPU use between two readings is the change in `busy` over the change in `total`), memory and the loop root's file system in bytes, and when read (epoch seconds); null for what the host doesn't report |
 
 `q` is a case-insensitive substring match. An unknown id, or bad arguments (an
 argument a tool doesn't take included), give a result with `isError: true` and the
