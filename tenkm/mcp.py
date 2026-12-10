@@ -574,6 +574,17 @@ READ_SUMMARIES = {
                              f"{_n(len(d['escalations']) + sum(d['escalations_more'].values()), 'open escalation')}"
                              f" to the operator; 10km {d['version']['tenkm']}"
                              f" ({d['version']['commit'] or 'unknown'})"),
+    "gates.failures": lambda d: f"gates.failures: {_n(len(d['rows']), 'failed gate run')}" + (
+        f"; newest {d['rows'][0]['command']} in {d['rows'][0]['repo']} ({d['rows'][0]['session']}), "
+        f"exit {d['rows'][0]['rc']}" if d["rows"] else ""),
+    "host.stats": lambda d: ("host.stats: "
+                             + (f"load {d['load'][0]}" if d["load"] else "load unknown")
+                             + f", {d['cpus'] or '?'} CPUs"
+                             + (f", {d['mem_available'] // 2 ** 20} of {d['mem_total'] // 2 ** 20} MiB "
+                                "memory available" if d["mem_total"] and d["mem_available"] is not None
+                                else "")
+                             + (f", {d['disk_free'] // 2 ** 30} GiB disk free"
+                                if d["disk_free"] is not None else "")),
 }
 
 

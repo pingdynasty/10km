@@ -144,29 +144,8 @@ class Pass:
         they ended, back to its newest done session or the last `10km resume`. Each is
         {"name": session or None, "ended", "error": a failed launch's or None,
         "first": the streak a failed launch extended (streak_id), or None}."""
-        reset = launches_reset(self.cfg)
-        failures = launch_failures(self.cfg, role)
-        failed = {f["session"] for f in failures}
-        sessions, done = [], None
-        with msm.transaction(self.cfg.db) as m:  # newest end first; ties: the newest row
-            for r in m.db.execute("SELECT name, status, started_at, ended_at FROM sessions "
-                                  "WHERE role = ? AND status != 'active' ORDER BY "
-                                  "COALESCE(ended_at, started_at) DESC, rowid DESC", (role,)):
-                if r["name"] in failed:
-                    continue
-                ended = parse_time(r["ended_at"] or r["started_at"])
-                if reset is not None and ended <= reset:
-                    break
-                if r["status"] == "done":
-                    done = ended
-                    break
-                sessions.append({"name": r["name"], "ended": ended, "error": None, "first": None})
-        # A failed launch in the resume's own second, or the done session's, counts: it
-        # is stamped when it fails, after them.
-        fails = [{"name": f["session"], "ended": f["at"], "error": f["error"] or "unknown",
-                  "first": f["first"]} for f in failures
-                 if (reset is None or f["at"] >= reset) and (done is None or f["at"] >= done)]
-        return sorted(fails + sessions, key=lambda d: d["ended"], reverse=True)  # stable
+        with msm.transaction(self.cfg.db) as m:
+            return strikes(self.cfg, m.db, role)
 
     def held(self, role):
         """R401: True while role's launches are held: for LAUNCH_BACKOFF seconds after
@@ -181,12 +160,8 @@ class Pass:
         limit = self.cfg.int("LAUNCH_STRIKE_LIMIT", 8)
         if limit > 0 and len(streak) >= limit:
             self.struck_out(role, streak, f"{prefix}{streak_id(streak)}:{len(streak)}")
-        backoff = self.cfg.int("LAUNCH_BACKOFF", 30)
-        if backoff <= 0:
-            return False
-        wait = min(backoff * 2 ** min(len(streak) - 1, 40), MAX_HOLD)
-        retry = streak[0]["ended"] + timedelta(seconds=wait)
-        if self.now >= retry:
+        retry = retry_at(self.cfg, streak)
+        if retry is None or self.now >= retry:
             return False
         log(f"launch {role} held: {len(streak)} strikes, retry after "
             f"{retry:%Y-%m-%dT%H:%M:%SZ}")
@@ -443,6 +418,63 @@ def launches_reset(cfg):
 
 
 MAX_HOLD = 10 ** 9  # seconds: a longer hold would overflow a datetime
+
+
+def strikes(cfg, db, role):
+    """R401: role's strikes in a row, newest first (Pass.strikes), from db, a
+    connection to loop.db, read-only or not, whose rows are sqlite3.Row."""
+    reset = launches_reset(cfg)
+    failures = launch_failures(cfg, role)
+    failed = {f["session"] for f in failures}
+    sessions, done = [], None
+    for r in db.execute("SELECT name, status, started_at, ended_at FROM sessions "  # newest end
+                        "WHERE role = ? AND status != 'active' ORDER BY "        # first; ties:
+                        "COALESCE(ended_at, started_at) DESC, rowid DESC", (role,)):  # newest row
+        if r["name"] in failed:
+            continue
+        ended = parse_time(r["ended_at"] or r["started_at"])
+        if reset is not None and ended <= reset:
+            break
+        if r["status"] == "done":
+            done = ended
+            break
+        sessions.append({"name": r["name"], "ended": ended, "error": None, "first": None})
+    # A failed launch in the resume's own second, or the done session's, counts: it
+    # is stamped when it fails, after them.
+    fails = [{"name": f["session"], "ended": f["at"], "error": f["error"] or "unknown",
+              "first": f["first"]} for f in failures
+             if (reset is None or f["at"] >= reset) and (done is None or f["at"] >= done)]
+    return sorted(fails + sessions, key=lambda d: d["ended"], reverse=True)  # stable
+
+
+def retry_at(cfg, streak):
+    """R401: when a streak's hold ends (LAUNCH_BACKOFF after its newest strike,
+    doubled for each earlier one), or None without strikes or holds."""
+    backoff = cfg.int("LAUNCH_BACKOFF", 30)
+    if not streak or backoff <= 0:
+        return None
+    wait = min(backoff * 2 ** min(len(streak) - 1, 40), MAX_HOLD)
+    return streak[0]["ended"] + timedelta(seconds=wait)
+
+
+def backoff_state(cfg, db, now=None):
+    """M118: each role with strikes in a row, by role: {role, strikes, held_until
+    (ISO UTC while its launches are held, else null), limit (LAUNCH_STRIKE_LIMIT,
+    null for none)}. Reads loop.db through db and the launch records; writes nothing."""
+    now = now or datetime.now(timezone.utc)
+    roles = {r[0] for r in db.execute("SELECT DISTINCT role FROM sessions WHERE role != 'operator'")}
+    roles |= {k for k, v in _read_failures(cfg).items() if isinstance(v, list) and v}
+    limit = cfg.int("LAUNCH_STRIKE_LIMIT", 8)
+    out = []
+    for role in sorted(roles):
+        streak = strikes(cfg, db, role)
+        if not streak:
+            continue
+        retry = retry_at(cfg, streak)
+        out.append({"role": role, "strikes": len(streak),
+                    "held_until": f"{retry:%Y-%m-%dT%H:%M:%SZ}" if retry and now < retry else None,
+                    "limit": limit if limit > 0 else None})
+    return out
 LAUNCH_STRUCK = "launch-struck.json"
 
 

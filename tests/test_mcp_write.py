@@ -35,7 +35,7 @@ META = {"io.modelcontextprotocol/protocolVersion": VERSION,
 CLIENT = {"io.modelcontextprotocol/clientInfo": {"name": "mtv", "version": "0.2"}}
 WAIT = 60
 WRITES = ["issues.answer", "issues.resolve", "issues.update", "issues.create", "loop.stop", "loop.kill",
-          "loop.resume", "loop.start", "loop.dispatch", "schedules.create", "schedules.update",
+          "loop.resume", "loop.start", "loop.dispatch", "budget.set", "schedules.create", "schedules.update",
           "schedules.run", "sessions.start_one_shot",
           "sessions.start_interactive", "sessions.restart_interactive", "sessions.terminal_write",
           "sessions.terminal_resize", "sessions.stop_agent", "sessions.cancel", "sessions.done"]
@@ -176,7 +176,7 @@ class WriteCase(unittest.TestCase):
 
 
 class TestArgv(WriteCase):
-    def test_each_tool_runs_its_command(self):  # M58 M59 M61 M63 M66 M83 M89 M96 M117 M32
+    def test_each_tool_runs_its_command(self):  # M58 M59 M61 M63 M66 M83 M89 M96 M117 M119 M32
         calls = [
             ("issues.answer", {"id": 1, "resolution": "yes"},
              ["msm", "issue", "update", "1", {"status": "answered", "resolution": "yes"}]),
@@ -196,6 +196,8 @@ class TestArgv(WriteCase):
             ("loop.resume", {}, ["10km", "resume"]),
             ("loop.dispatch", {}, ["10km", "dispatch"]),
             ("loop.start", {}, ["10km", "start"]),
+            ("budget.set", {"total": 250}, ["10km", "config", "set", "budget.total", "250"]),
+            ("budget.set", {"total": 12.5}, ["10km", "config", "set", "budget.total", "12.5"]),
             ("sessions.done", {"name": "s-1"}, ["10km", "session", "done", "s-1"]),
             ("sessions.start_one_shot", {"user": "ann", "message": "fix the -- docs\nplease"},
              ["10km", "session", "start", "ann", "--detach", "--", "fix the -- docs\nplease"]),
@@ -415,6 +417,11 @@ class TestResults(WriteCase):
                  ("issues.update", {"id": 3, "severity": "low", "operator": "alice"},
                   "operator"),  # M19: no text to sign, so no operator
                  ("issues.update", {"id": 3, "severity": "low", "title": "x"}, "title"),
+                 ("budget.set", {"total": 0}, "total"),  # M119: a number above 0
+                 ("budget.set", {"total": -5}, "total"),
+                 ("budget.set", {"total": "100"}, "total"),
+                 ("budget.set", {"total": True}, "total"),
+                 ("budget.set", {}, "total"),
                  ("issues.create", {}, "type")]
         for name, arguments, argument in cases:
             result = self.error(name, arguments)
@@ -519,6 +526,25 @@ class TestRealMsm(WriteCase):
         self.assertEqual(missing["structuredContent"]["code"], 3)  # ENOENT
 
 
+class TestBudgetSet(WriteCase):
+    def test_sets_the_budget_with_10km_config(self):  # M119
+        """This 10km's own `10km config set`: the operator sets it; a session is refused."""
+        env = dict(self.env)
+        env.pop("LOOP_SESSION", None)
+        self.tools = mcpwrite.write_tools(self.cfg, env=env)
+        self.out = Out()
+        self.srv = mcp.Server(self.tools, self.out, info={"name": "10km", "version": "t"})
+        self.assertIn("BUDGET_TOTAL=40", self.ok("budget.set", {"total": 40})["stdout"])
+        with open(os.path.join(self.root, ".10km", "config.json")) as f:
+            self.assertEqual(json.load(f)["BUDGET_TOTAL"], "40")
+        self.tools = mcpwrite.write_tools(self.cfg, env=dict(env, LOOP_SESSION="cycle3-worker1-cccc"))
+        self.srv = mcp.Server(self.tools, self.out, info={"name": "10km", "version": "t"})
+        refused = self.error("budget.set", {"total": 99})
+        self.assertNotEqual(refused["structuredContent"]["code"], 0)
+        with open(os.path.join(self.root, ".10km", "config.json")) as f:
+            self.assertEqual(json.load(f)["BUDGET_TOTAL"], "40")
+
+
 class TestSerialised(WriteCase):
     def test_writes_run_one_at_a_time_in_order(self):  # M27
         self.plan(sleep=0.5)
@@ -589,6 +615,7 @@ class TestDescriptions(unittest.TestCase):
                 "issues.create": "msm issue create", "loop.stop": "10km pause",
                 "loop.kill": "10km pause --now", "loop.resume": "10km resume",
                 "loop.start": "10km start", "loop.dispatch": "10km dispatch",
+                "budget.set": "10km config set budget.total",
                 "sessions.done": "10km session done",
                 "schedules.create": "msm schedule create", "schedules.update": "msm schedule update",
                 "schedules.run": "10km schedule run",

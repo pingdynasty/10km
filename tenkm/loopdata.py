@@ -12,7 +12,9 @@ import base64
 import math
 import json
 import os
+import platform
 import re
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -43,6 +45,10 @@ MAX_COMMITS = 1000            # largest sessions.worktrees max_commits
 MAX_FILES = 5000              # largest sessions.worktrees max_files
 MAX_TERMINAL = 1 << 20        # largest sessions.terminal_read max_bytes (1 MB: the console's replay)
 TERMINAL_DEFAULT = 8192       # M97: sessions.terminal_read's default max_bytes (about 11 KB of base64, M57)
+GATES_READ = 4 << 20          # M120: the end of gates.jsonl read for gates.failures
+GATES_LIMIT, MAX_GATES = 20, 200   # M120: gates.failures' default and largest limit
+GATE_TAIL, MAX_GATE_TAIL = 400, 65536  # M120: its default and largest tail_bytes per run (M57)
+HOST_CMD_TIMEOUT = 2          # M121: seconds for each of host.stats' sysctl and vm_stat
 OPERATOR_PREFIX = 'operator-'  # msm's operator session names: operator-<user>-<suffix>
 # loop.db PRAGMA user_version values understood: schedules (R414; 4: numbered issues, R409; 3:
 # closed sessions, H9).
@@ -444,7 +450,19 @@ class LoopData:
             'first_at': self.first_at(),
             'first_session_at': self.first_session_at(sessions),
             'repos': self.repos(),
+            'launch_backoff': self.launch_backoff(),                                         # M118
         }
+
+    def launch_backoff(self):
+        """M118: the roles with strikes in a row, as the Dispatcher counts them (R401)."""
+        from .dispatch import backoff_state  # the Dispatcher's own computation, read-only here
+        con = self.connect()
+        try:
+            return backoff_state(self.config, con)
+        except sqlite3.Error as e:
+            raise LoopUnavailable(f"Can't read loop.db: {e}")
+        finally:
+            con.close()
 
     @staticmethod
     def _page(a, default=LIST_CAP):
@@ -962,6 +980,142 @@ class LoopData:
                             + (f': {out[:200]}' if out else ''))
         return data
 
+    # ------------------------------------------------------------ gates and host
+    def gate_failures(self, cycle=None, limit=GATES_LIMIT, tail_bytes=GATE_TAIL):
+        """M120: the latest failed gate runs in gates.jsonl (R362), newest first, each with
+        its session's cycle and the end of its log (from the evidence directory only)."""
+        evidence = os.path.join(self.config.state_dir, 'evidence')  # gate.py's (R362)
+        try:
+            with open(os.path.join(evidence, 'gates.jsonl'), 'rb') as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                f.seek(max(0, size - GATES_READ))
+                raw = f.read()
+        except OSError:
+            return {'rows': []}
+        lines = raw.decode('utf-8', errors='replace').splitlines()
+        if size > GATES_READ:
+            lines = lines[1:]  # the first may be cut
+        runs = []
+        for line in lines:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and _int(r.get('rc')) is not None and r['rc'] != 0:
+                runs.append(r)
+        cycles = {}
+        if runs and os.path.exists(self.db):
+            names = sorted({r.get('session') for r in runs if isinstance(r.get('session'), str)})
+            for i in range(0, len(names), 500):
+                part = names[i:i + 500]
+                cycles.update((s['name'], s['cycle']) for s in self.q(
+                    f"select name, cycle from sessions where name in ({','.join('?' * len(part))})", part))
+        rows = []
+        for r in reversed(runs):  # appended as they finish: newest last
+            session = r.get('session') if isinstance(r.get('session'), str) else None
+            if cycle is not None and cycles.get(session) != cycle:
+                continue
+            tail, truncated = _log_tail(evidence, r.get('log'), tail_bytes)
+            rows.append({'session': session, 'cycle': cycles.get(session),
+                         'repo': _str(r.get('repo')), 'command': _str(r.get('command')),
+                         'rc': r['rc'], 'killed': bool(r.get('killed')),
+                         'started_at': _str(r.get('started_at')), 'ended_at': _str(r.get('ended_at')),
+                         'secs': r['secs'] if isinstance(r.get('secs'), (int, float))
+                         and not isinstance(r.get('secs'), bool) else None,
+                         'log_tail': tail, 'log_truncated': truncated})
+            if len(rows) >= limit:
+                break
+        return {'rows': rows}
+
+    def host_stats(self):
+        """M121: this host's load, CPUs, memory and the loop root's disk; null for what
+        can't be read here."""
+        try:
+            load = [round(x, 2) for x in os.getloadavg()]
+        except (OSError, AttributeError):
+            load = None
+        try:
+            disk = shutil.disk_usage(self.root)
+            disk_total, disk_free = disk.total, disk.free
+        except OSError:
+            disk_total = disk_free = None
+        mem_total, mem_available = _memory()
+        return {'load': load, 'cpus': os.cpu_count(), 'mem_total': mem_total,
+                'mem_available': mem_available, 'disk_total': disk_total, 'disk_free': disk_free,
+                'at': round(time.time(), 3)}
+
+
+def _str(v):
+    return v if isinstance(v, str) else None
+
+
+def _log_tail(evidence, path, tail_bytes):
+    """M120: (the last tail_bytes of a gate log as text, whether it was cut), or (None,
+    False) unless it is a regular file in the evidence directory."""
+    if not isinstance(path, str):
+        return None, False
+    base = os.path.realpath(evidence)
+    real = os.path.realpath(path if os.path.isabs(path) else os.path.join(evidence, path))
+    if os.path.commonpath([base, real]) != base:
+        return None, False
+    try:
+        fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0))
+    except OSError:
+        return None, False
+    try:
+        with os.fdopen(fd, 'rb') as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return None, False
+            size = os.fstat(f.fileno()).st_size
+            f.seek(max(0, size - tail_bytes))
+            data = f.read(tail_bytes)
+    except OSError:
+        return None, False
+    return data.decode('utf-8', errors='replace'), size > tail_bytes
+
+
+def _memory():
+    """M121: (total, available) bytes of memory, each None when unknown: /proc/meminfo on
+    Linux (MemTotal, MemAvailable), sysctl hw.memsize and vm_stat on macOS (free,
+    inactive and speculative pages)."""
+    system = platform.system()
+    if system == 'Linux':
+        info = {}
+        for line in readf('/proc/meminfo').splitlines():
+            key, _, rest = line.partition(':')
+            parts = rest.split()
+            if parts and parts[0].isdigit():
+                info[key] = int(parts[0]) * 1024  # kB
+        return info.get('MemTotal'), info.get('MemAvailable')
+    if system == 'Darwin':
+        total = _command_int(['/usr/sbin/sysctl', '-n', 'hw.memsize'])
+        out = _command(['/usr/bin/vm_stat'])
+        available = None
+        m = re.search(r'page size of (\d+) bytes', out or '')
+        if m:
+            pages = dict((k.strip(), int(v.strip().rstrip('.'))) for k, v in
+                         re.findall(r'^([^:\n]+):\s+(\d+)\.?$', out, re.M))
+            if 'Pages free' in pages:
+                available = int(m.group(1)) * sum(pages.get(k, 0) for k in
+                                                   ('Pages free', 'Pages inactive', 'Pages speculative'))
+        return total, available
+    return None, None
+
+
+def _command(argv):
+    """A short command's stdout (no shell, bounded time), or None."""
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=HOST_CMD_TIMEOUT,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+def _command_int(argv):
+    out = (_command(argv) or '').strip()
+    return int(out) if out.isdigit() else None
 
 
 # ---------------------------------------------------------------- tool definitions
@@ -1072,8 +1226,10 @@ OUT = {
                         'usage_sessions': I, 'cost': N, 'credits': N, 'cycle_cost': N},
                        ('cycles', 'tasks', 'issues', 'cost', 'credits')),
         'last_session_at': N0, 'first_at': N0, 'first_session_at': N0, 'repos': _arr(REPO_ROW),
+        'launch_backoff': _arr(_obj({'role': S, 'strikes': I, 'held_until': S0, 'limit': I0},
+                                    ('role', 'strikes', 'held_until', 'limit'))),          # M118
     }, ('id', 'root', 'name', 'loop', 'dispatch', 'cycle', 'cycle_tasks', 'sessions', 'escalations', 'backlog',
-        'schedules', 'counts', 'last_session_at', 'first_at', 'first_session_at', 'repos')),
+        'schedules', 'counts', 'last_session_at', 'first_at', 'first_session_at', 'repos', 'launch_backoff')),
     'loop.schema': _obj({'user_version': I, 'supported': B, 'missing': _t('object')},
                         ('user_version', 'supported', 'missing')),
     'cycles.list': _obj({'total': I, 'offset': I, 'rows': _arr(_obj(
@@ -1134,6 +1290,14 @@ OUT = {
     'repos.status': _obj({'repos': _arr(REPO_ROW)}, ('repos',)),
     'status.report': CODE_RESULT,
     'status.get': STATUS,
+    'gates.failures': _obj({'rows': _arr(_obj(                                              # M120
+        {'session': S0, 'cycle': I0, 'repo': S0, 'command': S0, 'rc': I, 'killed': B,
+         'started_at': S0, 'ended_at': S0, 'secs': N0, 'log_tail': S0, 'log_truncated': B},
+        ('session', 'cycle', 'repo', 'command', 'rc', 'killed', 'started_at', 'ended_at', 'secs',
+         'log_tail', 'log_truncated')))}, ('rows',)),
+    'host.stats': _obj({'load': _t('array', 'null'), 'cpus': I0, 'mem_total': I0,         # M121
+                        'mem_available': I0, 'disk_total': I0, 'disk_free': I0, 'at': N},
+                       ('load', 'cpus', 'mem_total', 'mem_available', 'disk_total', 'disk_free', 'at')),
 }
 OUT['sessions.log']['properties']['events']['items']['properties']['k'] = {
     'type': 'string', 'enum': ['text', 'say', 'tool', 'result']}
@@ -1183,11 +1347,24 @@ IN = {
     'repos.status': _in(),
     'status.report': _in(),
     'status.get': _in(),
+    'gates.failures': _in({'cycle': {'type': 'integer'}, 'limit': {'type': 'integer'},
+                           'tail_bytes': {'type': 'integer'}}),
+    'host.stats': _in(),
 }
 
 DESCRIPTIONS = {
+    'gates.failures': 'The latest failed gate runs (exit status not 0) from the evidence gates.jsonl, newest '
+                      'first: session, its cycle, repo, command, rc, killed (stopped, rc 128 or more: no '
+                      'end or secs), started_at, ended_at, secs, and the last tail_bytes of its log '
+                      '(log_tail; log_truncated when cut; null when the log is gone). cycle: only runs of '
+                      "that cycle's sessions. Defaults: limit=20 (max 200), tail_bytes=400 (max 65536).",
+    'host.stats': "This host's load averages (1, 5, 15 minutes), CPU count, memory total and available, "
+                  "and the loop root's file system total and free, in bytes, with when they were read "
+                  '(at, epoch seconds); null for what this host doesn\'t report.',
     'loop.live': 'Live summary of the loop: state, current cycle and its tasks, sessions, open issues of type '
-                 'escalation and of type backlog, schedules, counts and cost, repos.',
+                 'escalation and of type backlog, schedules, counts and cost, repos, and launch_backoff: '
+                 'each role with failed launches or sessions in a row (strikes), held_until while its '
+                 'launches are held, and limit, the strikes that stop the loop (null: no limit).',
     'loop.schema': "The loop database's schema version, whether it is supported, and any missing columns.",
     'cycles.list': 'One page of cycles, newest first, with task counts and cost. q: case-insensitive '
                    'substring of headline or report. Defaults: offset=0, limit=20 (max 500).',
@@ -1317,6 +1494,10 @@ def _handlers(d):
         'repos.status': lambda a: {'repos': d.repos()},
         'status.report': lambda a: d.status_report(),
         'status.get': lambda a: d.status_get(),
+        'gates.failures': lambda a: d.gate_failures(a.get('cycle'),
+                                                    min(MAX_GATES, max(1, a.get('limit') or GATES_LIMIT)),
+                                                    min(MAX_GATE_TAIL, a.get('tail_bytes', GATE_TAIL))),
+        'host.stats': lambda a: d.host_stats(),
     }
 
 
@@ -1324,7 +1505,7 @@ def _handlers(d):
 ORDER = ('loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
          'schedules.list', 'schedules.get', 'sessions.get', 'sessions.search', 'sessions.worktrees', 'sessions.log',
          'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets',
-         'docs.get', 'repos.status', 'status.report', 'status.get')
+         'docs.get', 'repos.status', 'status.report', 'status.get', 'gates.failures', 'host.stats')
 
 
 def read_tools(data):

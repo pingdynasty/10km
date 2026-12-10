@@ -17,6 +17,19 @@ The notable changes in each release of 10km. The format follows
   urgent_if?)` (M61): runs `msm issue create` with those fields (severity `low` by
   default; msm checks the assignee); stdout is the created issue as JSON, with its id.
 
+- MCP `loop.live` has `launch_backoff` (M118): each role with strikes in a row, as
+  `{role, strikes, held_until, limit}`, from the Dispatcher's own count (R401);
+  `held_until` is null unless its launches are held, `limit` null for no limit.
+- MCP read tool `gates.failures(cycle?, limit=20, tail_bytes=400)` (M120): the latest
+  failed gate runs in the evidence `gates.jsonl`, newest first, with each one's
+  session, cycle, repo, command, exit status, times and the end of its log.
+- MCP read tool `host.stats()` (M121): the host's load, CPUs, memory and the loop
+  root's disk, null for what the host doesn't report.
+- MCP write tool `budget.set(total)` (M119): runs `10km config set budget.total
+  <total>` (a number above 0). It changes a loop setting: a client with write tools
+  can now raise, lower or set the budget, as the operator; agents' sessions are
+  refused, as `10km config set` refuses them.
+
 ### Removed
 
 - MCP write tool `issues.create_backlog`: `issues.create` with type `backlog` and

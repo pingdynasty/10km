@@ -564,7 +564,7 @@ context, and clients may pass larger limits):
 
 | Tool | Parameters | Returns |
 |---|---|---|
-| `loop.live` | | the live summary: state, current cycle and tasks, sessions, open issues of type `escalation` and of type `backlog`, schedules, counts and cost, repos |
+| `loop.live` | | the live summary: state, current cycle and tasks, sessions, open issues of type `escalation` and of type `backlog`, schedules, counts and cost, repos, and `launch_backoff`: each role with strikes in a row (see *Launch backoff*), `{role, strikes, held_until, limit}`, `held_until` null unless its launches are held, `limit` null for no limit |
 | `loop.changes` | `since?` | `{token, changed}`: pass the token back as `since` to learn whether to re-read (it changes with loop.db, its WAL, usage.jsonl and dispatch.json, and at least every 15 s; agent.log and terminal.log are not covered) |
 | `loop.schema` | | `{user_version, supported, missing}` |
 | `cycles.list` | `q?, offset=0, limit=20` | a page of cycles, newest first |
@@ -585,11 +585,13 @@ context, and clients may pass larger limits):
 | `repos.status` | | `{repos}`: each central repo's branch, last commit, uncommitted files, ahead/behind |
 | `status.report` | | `10km status`'s `{code, stdout, stderr, secs}` |
 | `status.get` | | the status report as data: `10km status --json`'s object (see [Status as JSON](#status-as-json)), with the 10km version and commit in `version` |
+| `gates.failures` | `cycle?, limit=20, tail_bytes=400` | `{rows}`: the latest failed gate runs in the evidence `gates.jsonl`, newest first: `session`, its `cycle`, `repo`, `command`, `rc`, `killed`, `started_at`, `ended_at`, `secs`, and the end of its log (`log_tail`, `log_truncated`) |
+| `host.stats` | | `{load, cpus, mem_total, mem_available, disk_total, disk_free, at}`: load averages (1, 5, 15 minutes), CPUs, memory and the loop root's file system in bytes, and when read (epoch seconds); null for what the host doesn't report |
 
 `q` is a case-insensitive substring match. An unknown id, or bad arguments (an
 argument a tool doesn't take included), give a result with `isError: true` and the
 reason. A limit above its cap (500 rows a page, 3000 spans, 2 MB of agent.log, 1 MB
-of terminal) is reduced to the cap. On a loop that has never run, the reads that
+of terminal, 200 gate runs and 64 KB of each one's log) is reduced to the cap. On a loop that has never run, the reads that
 need loop.db say it has no database yet.
 
 The write tools run the same commands an operator would, from the server's own
@@ -604,6 +606,7 @@ The write tools run the same commands an operator would, from the server's own
 | `loop.stop(reason?)`, `loop.kill(reason?)` | `10km pause [reason]`, `10km pause --now [reason]` |
 | `loop.resume()`, `loop.dispatch()` | `10km resume`, `10km dispatch` |
 | `loop.start()` | `10km start`, detached, so run-loop outlives the server |
+| `budget.set(total)` | `10km config set budget.total <total>`, a number above 0: a loop setting, which only the operator changes |
 | `schedules.create(name, times, run, timezone?, timeout?, enabled?)` | `msm schedule create` |
 | `schedules.update(name, times?, run?, timezone?, timeout?, enabled?)` | `msm schedule update <name>` with the fields given |
 | `schedules.run(name)` | `10km schedule run <name>` |

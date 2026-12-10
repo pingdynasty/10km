@@ -166,6 +166,7 @@ def to_mtv01(tool, out):
       operator sessions' sessions.get, present exactly with `kind`, removed;
     - H4's session fields (loop.live's sessions, sessions.get's session) back to 0.1's;
     - M41's integer issue ids (R409) back to the fixtures' 0.1 ids (MTV01_ISSUE_IDS);
+    - M118's loop.live `launch_backoff`, checked a list and removed;
     - M41's loop.live `loop` without `empty_cycles`, checked absent and given back as 0,
       its value in every fixture loop.
     """
@@ -176,7 +177,9 @@ def to_mtv01(tool, out):
         if 'audits' in out or 'audits' in counts or 'last_audit_at' in counts or \
                 not isinstance(out.get('schedules'), list):
             raise AssertionError('loop.live: audits where schedules should be (M41, M115)')
-        out = {k: v for k, v in out.items() if k != 'schedules'}
+        if not isinstance(out.get('launch_backoff'), list):
+            raise AssertionError('loop.live: no launch_backoff list (M118)')
+        out = {k: v for k, v in out.items() if k not in ('schedules', 'launch_backoff')}
         loop = {**out['loop'], 'empty_cycles': 0} if out['loop'] else out['loop']
         return {**out, 'counts': counts, 'loop': loop, 'sessions': [_session_to_mtv01(r) for r in out['sessions']],
                 'escalations': [_issue_to_mtv01(r) for r in out['escalations']],
@@ -345,10 +348,12 @@ class TestGolden(Base):
             stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, kind))
                      if not f.startswith(GONE_TOOLS)}
             # status.report, status.get, sessions.search, sessions.worktrees,
-            # sessions.terminal_read and schedules.* have no mtv 0.1 source; tested below,
+            # sessions.terminal_read, schedules.*, gates.failures and host.stats have no mtv
+            # 0.1 source; tested below,
             # in tests/test_status_json.py and in tests/test_terminal.py.
             self.assertEqual(stems | {'status.report', 'status.get', 'sessions.search', 'sessions.worktrees',
-                                      'sessions.terminal_read', 'schedules.list', 'schedules.get'},
+                                      'sessions.terminal_read', 'schedules.list', 'schedules.get',
+                                      'gates.failures', 'host.stats'},
                              set(loopdata.ORDER), kind)
 
     def test_full_fixture_has_repos_and_docs(self):
@@ -380,7 +385,7 @@ class TestToolDefinitions(Base):
             'loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
             'schedules.list', 'schedules.get', 'sessions.get', 'sessions.search', 'sessions.worktrees', 'sessions.log',
             'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status',
-            'status.report', 'status.get'])
+            'status.report', 'status.get', 'gates.failures', 'host.stats'])
         for t in tools:
             self.assertEqual(set(t), {'name', 'description', 'inputSchema', 'outputSchema', 'handler', 'write'})
             self.assertIs(t['write'], False)
@@ -1031,6 +1036,110 @@ class TestStatusReport(Base):
         self.assertEqual(data.tenkm, os.path.join(testenv.CODE, 'bin', '10km'))
         out = self.call(data, 'status.report')
         self.assertEqual(validate(out, loopdata.OUT['status.report']), [])
+
+
+class TestGatesAndHost(Base):
+    """M120 gates.failures from the evidence gates.jsonl; M121 host.stats."""
+
+    def gates(self, root, runs):
+        """Write gates.jsonl lines (R362's fields) and their logs: runs of (session, repo,
+        command, rc, log text or None for a missing log), oldest first."""
+        evidence = os.path.join(root, '.10km', 'evidence')
+        os.makedirs(evidence, exist_ok=True)
+        with open(os.path.join(evidence, 'gates.jsonl'), 'w') as f:
+            for i, (session, repo, command, rc, text) in enumerate(runs):
+                log = os.path.join(evidence, f'{session}-{repo}-{i}.log')
+                if text is not None:
+                    with open(log, 'w') as g:
+                        g.write(text)
+                killed = rc >= 128
+                f.write(json.dumps({'session': session, 'repo': repo, 'command': command, 'rc': rc,
+                                    'killed': killed, 'started_at': f'2026-11-2{i % 3}T10:00:00Z',
+                                    'ended_at': None if killed else f'2026-11-2{i % 3}T10:01:00Z',
+                                    'secs': None if killed else 60.0, 'log': log}) + '\n')
+            f.write('not json\n')
+        return evidence
+
+    def test_failed_runs_newest_first_with_their_log_tails(self):  # M120 R362
+        root, data = self.loop('basic')
+        self.assertEqual(self.call(data, 'gates.failures'), {'rows': []})  # no gates.jsonl yet
+        evidence = self.gates(root, [
+            ('cycle1-worker1-cccc', 'proj', 'make test', 2, 'x' * 1000 + 'END'),
+            ('cycle1-worker1-cccc', 'proj', 'make lint', 0, 'ok'),
+            ('cycle3-worker1-cccc', 'proj', 'make test', 1, 'FAILED: test_a\n'),
+            ('gone-session', 'loop', 'make docs', 137, None)])
+        out = self.call(data, 'gates.failures')
+        self.assertEqual(validate(out, loopdata.OUT['gates.failures']), [])
+        rows = out['rows']
+        self.assertEqual([(r['session'], r['cycle'], r['command'], r['rc'], r['killed']) for r in rows],
+                         [('gone-session', None, 'make docs', 137, True),
+                          ('cycle3-worker1-cccc', 3, 'make test', 1, False),
+                          ('cycle1-worker1-cccc', None, 'make test', 2, False)])  # usage only
+        self.assertEqual((rows[0]['log_tail'], rows[0]['ended_at'], rows[0]['secs']), (None, None, None))
+        self.assertEqual((rows[1]['log_tail'], rows[1]['log_truncated']), ('FAILED: test_a\n', False))
+        self.assertEqual(len(rows[2]['log_tail']), 400)
+        self.assertTrue(rows[2]['log_tail'].endswith('END') and rows[2]['log_truncated'])
+        self.assertEqual(rows[2]['started_at'], '2026-11-20T10:00:00Z')
+        self.assertEqual([r['session'] for r in self.call(data, 'gates.failures', cycle=3)['rows']],
+                         ['cycle3-worker1-cccc'])
+        self.assertEqual(self.call(data, 'gates.failures', cycle=1), {'rows': []})
+        one = self.call(data, 'gates.failures', limit=1, tail_bytes=3)['rows']
+        self.assertEqual([r['session'] for r in one], ['gone-session'])
+        self.assertEqual(self.call(data, 'gates.failures', tail_bytes=3)['rows'][2]['log_tail'], 'END')
+        with self.assertRaises(ToolError):
+            self.call(data, 'gates.failures', limit=-1)
+        # a log path outside the evidence directory is never read
+        outside = os.path.join(self.tmp, 'secret.log')
+        with open(outside, 'w') as f:
+            f.write('secret')
+        with open(os.path.join(evidence, 'gates.jsonl'), 'a') as f:
+            f.write(json.dumps({'session': 's', 'repo': 'r', 'command': 'c', 'rc': 1,
+                                'log': outside}) + '\n')
+        newest = self.call(data, 'gates.failures')['rows'][0]
+        self.assertEqual((newest['session'], newest['log_tail']), ('s', None))
+
+    def test_within_the_payload_budget(self):  # M120 M57
+        root, data = self.loop('full')
+        line = 'FAILED tests/test_x.py::test_case - AssertionError: "a" != "b"\n'
+        self.gates(root, [(f'cycle1-worker{i}-cccc', 'proj', 'make test', 1, line * 50)
+                          for i in range(300)])
+        out = self.call(data, 'gates.failures')
+        self.assertEqual(len(out['rows']), 20)
+        self.assertLess(len(json.dumps(out).encode()), 16 * 1024)
+        self.assertEqual(len(self.call(data, 'gates.failures', limit=1000)['rows']), 200)  # the cap
+
+    def test_host_stats(self):  # M121
+        root, data = self.loop('fresh')
+        out = self.call(data, 'host.stats')
+        self.assertEqual(validate(out, loopdata.OUT['host.stats']), [])
+        self.assertEqual(out['at'], round(FROZEN_NOW, 3))
+        self.assertEqual(out['cpus'], os.cpu_count())
+        self.assertGreater(out['disk_total'], 0)
+        self.assertLessEqual(out['disk_free'], out['disk_total'])
+        if out['load'] is not None:
+            self.assertEqual(len(out['load']), 3)
+        if out['mem_total'] is not None and out['mem_available'] is not None:
+            self.assertLessEqual(out['mem_available'], out['mem_total'])
+        with mock.patch('os.getloadavg', side_effect=OSError), \
+                mock.patch('shutil.disk_usage', side_effect=OSError), \
+                mock.patch('platform.system', return_value='Plan9'):
+            out = self.call(data, 'host.stats')
+        self.assertEqual([out[k] for k in ('load', 'mem_total', 'mem_available', 'disk_total',
+                                           'disk_free')], [None] * 5)
+        meminfo = 'MemTotal:       16000 kB\nMemFree:  100 kB\nMemAvailable:    8000 kB\n'
+        with mock.patch('platform.system', return_value='Linux'), \
+                mock.patch.object(loopdata, 'readf', return_value=meminfo):
+            self.assertEqual(loopdata._memory(), (16000 * 1024, 8000 * 1024))
+        vm_stat = ('Mach Virtual Memory Statistics: (page size of 4096 bytes)\n'
+                   'Pages free:                               10.\n'
+                   'Pages active:                             99.\n'
+                   'Pages inactive:                           20.\n'
+                   'Pages speculative:                         5.\n')
+        with mock.patch('platform.system', return_value='Darwin'), \
+                mock.patch.object(loopdata, '_command',
+                                  side_effect=lambda argv: '8589934592\n' if 'sysctl' in argv[0]
+                                  else vm_stat):
+            self.assertEqual(loopdata._memory(), (8589934592, 35 * 4096))
 
 
 class TestReadOnly(Base):
