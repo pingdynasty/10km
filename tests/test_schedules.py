@@ -340,6 +340,25 @@ class TestDispatchOrder(PassCase):
             m.session_discard(second)  # its setup failed (R131)
         self.assertEqual(self.get("auditor")["last_session"], first)
 
+    def test_discarding_the_first_run_leaves_none(self):  # R417
+        self.start_loop()
+        with self.m() as m:
+            only = m.session_create("auditor", None, self.cfg.root)["name"]
+            m.session_discard(only)
+        self.assertIsNone(self.get("auditor")["last_session"])
+
+    def test_discarding_restores_an_auditor_session_from_before_schedules(self):  # R417
+        self.start_loop()
+        with self.m() as m:  # as version 4 named them, and the migration kept them
+            m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed) "
+                         "VALUES ('auditor7-abcd1234', 'auditor', 'done', '2026-11-01T07:00:00Z', "
+                         "'2026-11-01T08:00:00Z', 1)")
+            m.db.execute("UPDATE schedules SET last_session = 'auditor7-abcd1234'")
+            new = m.session_create("auditor", None, self.cfg.root)["name"]
+            self.assertTrue(new.startswith("schedule-auditor-1-"))
+            m.session_discard(new)
+        self.assertEqual(self.get("auditor")["last_session"], "auditor7-abcd1234")
+
     def test_not_due_disabled_open_or_while_stopped(self):  # R417 R418
         self.schedule("health", ["@hourly"])
         self.schedule("digest", ["@daily"])

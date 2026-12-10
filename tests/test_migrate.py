@@ -369,6 +369,26 @@ class TestMigration(MigrateCase):
                        "'pending:999999999', started_at = ? WHERE name = 'auditor3-cccc'", (started,))
         self.assertEqual(init.run(self.cfg, migrate=True)["database"], "migrated")
 
+    def test_an_unset_zero_or_invalid_old_time_out_is_the_default(self):
+        """AUDITOR_TIMEOUT unset, 0 or not a number: the role's time-out as 10km reads
+        it now (SESSION_TIMEOUT, 3600 here), so a 30-minute-old Auditor still holds it."""
+        started = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with sqlite3.connect(self.cfg.db) as db:
+            db.execute("UPDATE sessions SET status = 'active', closed = 0, handle = "
+                       "'pending:999999999', started_at = ? WHERE name = 'auditor3-cccc'", (started,))
+        for value in (None, "0", "soon"):
+            with self.subTest(value=value):
+                with open(self.cfg.store_path) as f:
+                    data = json.load(f)
+                data.pop("AUDITOR_TIMEOUT", None)
+                if value is not None:
+                    data["AUDITOR_TIMEOUT"] = value
+                with open(self.cfg.store_path, "w") as f:
+                    json.dump(data, f)
+                with self.assertRaises(msm.MSMError) as e:
+                    init.run(self.reload(SESSION_TIMEOUT="3600"), migrate=True)
+                self.assertIn("auditor3-cccc", e.exception.message)
+
     def test_10km_init_migrates(self):
         env = dict(os.environ, LOOP_ROOT=self.root)
         env.pop("LOOP_SESSION", None)

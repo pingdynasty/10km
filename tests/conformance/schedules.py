@@ -33,6 +33,8 @@ MAP = {
              MSM + "test_issues_are_assigned_to_fixed_roles_and_prompt_schedules",
              ORDER + "test_the_schedules_time_out", ORDER + "test_schedule_settings",
              ORDER + "test_discarding_a_failed_run_restores_the_last_one",
+             ORDER + "test_discarding_the_first_run_leaves_none",
+             ORDER + "test_discarding_restores_an_auditor_session_from_before_schedules",
              MSM + "test_session_create_for_a_schedule", MSM + "test_agents_use_them_as_the_operator_does",
              "tests/test_msm.py:MsmTest.test_auditor_naming",
              "tests/test_requirements_auditor.py:TestAuditorLaunch."
