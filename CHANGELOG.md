@@ -7,6 +7,8 @@ The notable changes in each release of 10km. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-10
+
 ### Upgrading
 
 The database schema is now version 5: every command but `10km init` refuses a
@@ -58,8 +60,8 @@ Also:
 - Over MCP, `audits.list` and `audits.get` are gone, and `loop.live` has
   `schedules` where it had `audits` (its `counts` have no `audits` or
   `last_audit_at`, its `loop` no `last_audit`); `loop.schema` reports version 5.
-  `10km status --json` is format 3, with `schedules` where `audits` was. mtv needs
-  a matching release.
+  `10km status --json` is format 3, with `schedules` where `audits` was. mtv 0.5.0
+  is the matching release.
 
 ### Added
 
