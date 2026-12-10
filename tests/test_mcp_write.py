@@ -184,6 +184,13 @@ class TestArgv(WriteCase):
              ["msm", "issue", "update", "2", {"status": "resolved", "resolution": "done"}]),
             ("issues.update", {"id": 3, "severity": "blocking"},
              ["msm", "issue", "update", "3", {"severity": "blocking"}]),
+            ("issues.update", {"id": 4, "urgent_if": "the build breaks", "assignee_role": "curator"},
+             ["msm", "issue", "update", "4", {"urgent_if": "the build breaks",
+                                              "assignee_role": "curator"}]),
+            ("issues.update", {"id": 5, "urgent_if": ""}, ["msm", "issue", "update", "5",
+                                                          {"urgent_if": None}]),
+            ("issues.update", {"id": 5, "urgent_if": None, "severity": "low"},
+             ["msm", "issue", "update", "5", {"urgent_if": None, "severity": "low"}]),
             ("issues.create", {"type": "backlog", "title": "T", "assignee_role": "planner",
                                "description": "D", "severity": "high", "urgent_if": "U"},
              ["msm", "issue", "create", {"type": "backlog", "title": "T", "description": "D",
@@ -414,6 +421,9 @@ class TestResults(WriteCase):
                  ("issues.update", {"id": True, "severity": "low"}, "id"),
                  ("issues.update", {"id": 3}, "severity"),
                  ("issues.update", {"id": 3, "severity": "urgent"}, "severity"),
+                 ("issues.update", {"id": 3, "assignee_role": " "}, "assignee_role"),
+                 ("issues.update", {"id": 3, "assignee_role": None}, "assignee_role"),
+                 ("issues.update", {"id": 3, "urgent_if": 5}, "urgent_if"),
                  ("issues.update", {"id": 3, "severity": "low", "operator": "alice"},
                   "operator"),  # M19: no text to sign, so no operator
                  ("issues.update", {"id": 3, "severity": "low", "title": "x"}, "title"),
@@ -500,6 +510,19 @@ class TestRealMsm(WriteCase):
                                               "assignee_role": "nobody"})
         self.assertTrue(refused["isError"])  # msm checks the assignee (R417)
         self.assertEqual(refused["structuredContent"]["code"], 1)  # EINVAL
+
+    def test_assignee_and_urgent_if(self):  # M117
+        self.msm("issue", "create", json.dumps({"type": "backlog", "title": "t",
+                                                "assignee_role": "planner", "urgent_if": "x"}))
+        self.tools = mcpwrite.write_tools(config.Config({"LOOP_ROOT": self.real}), env=self.env)
+        self.srv = mcp.Server(self.tools, self.out, info={"name": "10km", "version": "t"})
+        self.ok("issues.update", {"id": 1, "assignee_role": "curator", "urgent_if": ""})
+        issue = self.msm("issue", "get", "1")
+        self.assertEqual((issue["assignee_role"], issue["urgent_if"]), ("curator", None))
+        refused = self.call("issues.update", {"id": 1, "assignee_role": "nobody"})
+        self.assertTrue(refused["isError"])  # msm checks the assignee (R417)
+        self.assertEqual(refused["structuredContent"]["code"], 1)
+        self.assertEqual(self.msm("issue", "get", "1")["assignee_role"], "curator")
 
     def test_operator_and_agents_change_severity(self):  # M117 M30
         backlog = json.dumps({"type": "backlog", "title": "t", "assignee_role": "planner"})

@@ -585,8 +585,8 @@ context, and clients may pass larger limits):
 | `repos.status` | | `{repos}`: each central repo's branch, last commit, uncommitted files, ahead/behind |
 | `status.report` | | `10km status`'s `{code, stdout, stderr, secs}` |
 | `status.get` | | the status report as data: `10km status --json`'s object (see [Status as JSON](#status-as-json)), with the 10km version and commit in `version` |
-| `gates.failures` | `cycle?, limit=20, tail_bytes=400` | `{rows}`: the latest failed gate runs in the evidence `gates.jsonl`, newest first: `session`, its `cycle`, `repo`, `command`, `rc`, `killed`, `started_at`, `ended_at`, `secs`, and the end of its log as plain text, at most `tail_bytes` once in JSON (`log_tail`, `log_truncated`) |
-| `host.stats` | | `{load, cpus, cpu, mem_total, mem_available, disk_total, disk_free, at}`: load averages (1, 5, 15 minutes), CPUs, `cpu` as `{busy, total}` CPU time since boot (Linux; CPU use between two readings is the change in `busy` over the change in `total`), memory and the loop root's file system in bytes, and when read (epoch seconds); null for what the host doesn't report |
+| `gates.failures` | `cycle?, session?, offset=0, limit=20, tail_bytes=400` | `{rows}`: the latest failed gate runs in the evidence `gates.jsonl` (its last 4 MB: older runs aren't listed), newest first, only a cycle's or a session's when given, after skipping the newest `offset` (for the next page): `session`, its `cycle`, `repo`, `command`, `rc`, `killed`, `started_at`, `ended_at`, `secs`, and the end of its log as plain text, at most `tail_bytes` once in JSON (`log_tail`, `log_truncated`) |
+| `host.stats` | | `{load, cpus, cpu, mem_total, mem_available, disk_total, disk_free, at}`: load averages (1, 5, 15 minutes), CPUs, `cpu` as `{busy, total}` CPU time since boot (Linux; CPU use between two readings is the change in `busy` over the change in `total`; steal time, taken by a virtual machine's host, counts as busy), memory and the loop root's file system in bytes, and when read (epoch seconds); null for what the host doesn't report |
 
 `q` is a case-insensitive substring match. An unknown id, or bad arguments (an
 argument a tool doesn't take included), give a result with `isError: true` and the
@@ -601,7 +601,7 @@ The write tools run the same commands an operator would, from the server's own
 |---|---|
 | `issues.answer(id, resolution, operator?)` | `msm issue update <id> {"status":"answered","resolution":…}` |
 | `issues.resolve(id, resolution, operator?)` | `msm issue update <id> {"status":"resolved","resolution":…}` |
-| `issues.update(id, severity)` | `msm issue update <id> {"severity":…}`, severity `low`, `high` or `blocking` |
+| `issues.update(id, severity?, urgent_if?, assignee_role?)` | `msm issue update <id>` with the fields given, at least one: severity `low`, `high` or `blocking`; `urgent_if` (empty or null clears it); `assignee_role` (msm checks it) |
 | `issues.create(type, title, assignee_role, description?, severity=low, urgent_if?)` | `msm issue create`; stdout is the created issue |
 | `loop.stop(reason?)`, `loop.kill(reason?)` | `10km pause [reason]`, `10km pause --now [reason]` |
 | `loop.resume()`, `loop.dispatch()` | `10km resume`, `10km dispatch` |

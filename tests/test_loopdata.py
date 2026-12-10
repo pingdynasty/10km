@@ -1083,6 +1083,18 @@ class TestGatesAndHost(Base):
         self.assertEqual([r['session'] for r in self.call(data, 'gates.failures', cycle=3)['rows']],
                          ['cycle3-worker1-cccc'])
         self.assertEqual(self.call(data, 'gates.failures', cycle=1), {'rows': []})
+        page = self.call(data, 'gates.failures', offset=1)['rows']  # the next page
+        self.assertEqual([r['session'] for r in page], ['cycle3-worker1-cccc', 'cycle1-worker1-cccc'])
+        self.assertEqual(self.call(data, 'gates.failures', offset=1, limit=1)['rows'][0]['rc'], 1)
+        self.assertEqual(self.call(data, 'gates.failures', offset=99), {'rows': []})
+        mine = self.call(data, 'gates.failures', session='cycle1-worker1-cccc')['rows']
+        self.assertEqual([(r['session'], r['command']) for r in mine],
+                         [('cycle1-worker1-cccc', 'make test')])  # its passed run isn't listed
+        self.assertEqual(self.call(data, 'gates.failures', session='cycle3-worker1-cccc',
+                                   cycle=1), {'rows': []})
+        self.assertEqual(self.call(data, 'gates.failures', session='nobody'), {'rows': []})
+        with self.assertRaises(ToolError):
+            self.call(data, 'gates.failures', offset=-1)  # M19
         one = self.call(data, 'gates.failures', limit=1, tail_bytes=3)['rows']
         self.assertEqual([r['session'] for r in one], ['gone-session'])
         self.assertEqual(self.call(data, 'gates.failures', tail_bytes=3)['rows'][2]['log_tail'], 'END')

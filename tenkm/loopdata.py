@@ -981,9 +981,11 @@ class LoopData:
         return data
 
     # ------------------------------------------------------------ gates and host
-    def gate_failures(self, cycle=None, limit=GATES_LIMIT, tail_bytes=GATE_TAIL):
-        """M120: the latest failed gate runs in gates.jsonl (R362), newest first, each with
-        its session's cycle and the end of its log (from the evidence directory only)."""
+    def gate_failures(self, cycle=None, limit=GATES_LIMIT, tail_bytes=GATE_TAIL, session=None,
+                      offset=0):
+        """M120: the latest failed gate runs in gates.jsonl (R362), newest first, after the
+        newest `offset` of them, each with its session's cycle and the end of its log (from
+        the evidence directory only)."""
         evidence = os.path.join(self.config.state_dir, 'evidence')  # gate.py's (R362)
         raw, cut = _read_end(os.path.join(evidence, 'gates.jsonl'), GATES_READ)
         if raw is None:
@@ -1006,13 +1008,17 @@ class LoopData:
                 part = names[i:i + 500]
                 cycles.update((s['name'], s['cycle']) for s in self.q(
                     f"select name, cycle from sessions where name in ({','.join('?' * len(part))})", part))
-        rows = []
+        rows, skip = [], offset
         for r in reversed(runs):  # appended as they finish: newest last
-            session = r.get('session') if isinstance(r.get('session'), str) else None
-            if cycle is not None and cycles.get(session) != cycle:
+            name = r.get('session') if isinstance(r.get('session'), str) else None
+            if (cycle is not None and cycles.get(name) != cycle) or \
+                    (session is not None and name != session):
+                continue
+            if skip:
+                skip -= 1
                 continue
             tail, truncated = _log_tail(evidence, r.get('log'), tail_bytes)
-            rows.append({'session': session, 'cycle': cycles.get(session),
+            rows.append({'session': name, 'cycle': cycles.get(name),
                          'repo': _str(r.get('repo')), 'command': _str(r.get('command')),
                          'rc': r['rc'], 'killed': bool(r.get('killed')),
                          'started_at': _str(r.get('started_at')), 'ended_at': _str(r.get('ended_at')),
@@ -1445,8 +1451,8 @@ IN = {
     'repos.status': _in(),
     'status.report': _in(),
     'status.get': _in(),
-    'gates.failures': _in({'cycle': {'type': 'integer'}, 'limit': {'type': 'integer'},
-                           'tail_bytes': {'type': 'integer'}}),
+    'gates.failures': _in({'cycle': {'type': 'integer'}, 'session': S, 'offset': {'type': 'integer'},
+                           'limit': {'type': 'integer'}, 'tail_bytes': {'type': 'integer'}}),
     'host.stats': _in(),
 }
 
@@ -1456,7 +1462,10 @@ DESCRIPTIONS = {
                       'end or secs), started_at, ended_at, secs, and the end of its log as plain text '
                       '(ANSI escapes removed, CR line ends as newlines, control characters as ?), at most tail_bytes once '
                       'JSON-escaped (log_tail; log_truncated when cut; null when the log is gone). cycle: only runs of '
-                      "that cycle's sessions. Defaults: limit=20 (max 200), tail_bytes=400 (max 65536).",
+                      "that cycle's sessions; session: only that session's; offset: skip the newest offset "
+                      'of them (for the next page). Only the runs in the last 4 MB of gates.jsonl are '
+                      'listed: older ones are not. Defaults: offset=0, limit=20 (max 200), tail_bytes=400 '
+                      '(max 65536).',
     'host.stats': "This host's load averages (1, 5, 15 minutes), CPU count, cpu: cumulative CPU time "
                   '{busy, total} in clock ticks since boot (CPU use between two readings: busy change '
                   'over total change; Linux only), memory total and available, '
@@ -1597,7 +1606,8 @@ def _handlers(d):
         'status.get': lambda a: d.status_get(),
         'gates.failures': lambda a: d.gate_failures(a.get('cycle'),
                                                     min(MAX_GATES, max(1, a.get('limit') or GATES_LIMIT)),
-                                                    min(MAX_GATE_TAIL, a.get('tail_bytes', GATE_TAIL))),
+                                                    min(MAX_GATE_TAIL, a.get('tail_bytes', GATE_TAIL)),
+                                                    a.get('session'), a.get('offset') or 0),
         'host.stats': lambda a: d.host_stats(),
     }
 
