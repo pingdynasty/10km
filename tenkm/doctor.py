@@ -1,4 +1,4 @@
-"""tenkm.doctor: `10km doctor` checks that a loop can run, changing nothing (see
+"""tenkm.doctor: `10km doctor` checks that a loop can run (schedules included), changing nothing (see
 docs/usage.md, "Checking a loop"). Commands are only resolved, never run; the database
 is opened read-only. `10km doctor --fix` (the operator's) first fixes what it safely
 can, says what it did, then checks.
@@ -20,7 +20,7 @@ from .locks import lock
 
 GIT_MIN = (2, 26)  # `10km init` reads config with --show-scope
 PYTHON_MIN = (3, 9)
-ROLES = ("planner", "worker", "curator", "auditor", "operator")
+ROLES = ("planner", "worker", "curator", "schedule", "operator")  # schedule: SCHEDULE_AGENT
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 WARN = "warn"  # a check's status when the loop runs but should be fixed
 
@@ -253,13 +253,50 @@ def check_gates(cfg):
             for i, (repo, command) in enumerate(gate.gates(cfg, tier, loop_set) or [], 1)]
 
 
+def check_schedules(cfg):
+    """Each enabled schedule's prompt file is in the central loop worktree, and no
+    disabled one has open issues assigned to it. A warning, not a failure: the run, or
+    the issues, wait."""
+    if not os.path.exists(cfg.db):
+        return []
+    try:
+        uri = pathlib.Path(os.path.abspath(cfg.db)).as_uri() + "?mode=ro"
+        db = sqlite3.connect(uri, uri=True, timeout=10)
+        try:
+            if db.execute("PRAGMA user_version").fetchone()[0] != msm.SCHEMA_VERSION:
+                return []  # check_database says why
+            rows = db.execute("SELECT s.name, s.prompt, s.enabled, (SELECT COUNT(*) FROM issues i "
+                              "WHERE i.assignee_role = s.name AND i.status = 'open') "
+                              "FROM schedules s ORDER BY s.name").fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+    loop = cfg.repo_path("loop")
+    out = []
+    for name, prompt, enabled, waiting in rows:
+        label = f"schedule {name}"
+        if not enabled:
+            if waiting:  # R417: they wait for its next run
+                out.append((WARN, label, f"disabled, with {waiting} open issue(s) assigned to it: "
+                            "they wait until it runs again; enable it, or answer or reassign "
+                            "them"))
+            continue
+        if os.path.isfile(os.path.join(loop, prompt)):
+            out.append((True, label, prompt))
+        else:
+            out.append((WARN, label, f"{prompt} is not in {loop}: the schedule waits until a "
+                        "merged session adds it"))
+    return out
+
+
 def checks(cfg):
     """Every check, in order, as (ok, name, detail); ok is True, False or WARN."""
     out = check_tools(cfg) + check_config(cfg)
     if not shutil.which("git"):
         return out
     for group in (check_repos, check_database, check_launcher, check_agent_path, check_agents,
-                  check_gates):
+                  check_gates, check_schedules):
         out += group(cfg)
     return out
 

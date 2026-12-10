@@ -5,8 +5,8 @@ and your worktrees (one per repo) are in your session directory. Work only in yo
 own worktrees; never commit in `$LOOP_ROOT/central/`.
 
 - Loop state: `msm` (`msm --help`). Status report: `10km status`.
-- Settings: if the Dispatcher launched you (a Planner, Worker, Curator or
-  Auditor), every 10km setting but the commands (agent commands, `NOTIFY_CMD`,
+- Settings: if the Dispatcher launched you (a Planner, Worker, Curator,
+  Auditor or a schedule's run), every 10km setting but the commands (agent commands, `NOTIFY_CMD`,
   `LAUNCHER`) is in your environment as `$NAME` (`$BACKLOG_SIZE`, `$BUDGET_TOTAL`),
   as it was when you were launched; operator and kickoff sessions read settings
   with `10km config get|list` instead. `AGENT_PATH` is not a variable: it is your
@@ -29,7 +29,7 @@ own worktrees; never commit in `$LOOP_ROOT/central/`.
 - Never push the loop repo. Its remotes, `origin` and `local`, are 10km's (where
   this loop came from): fetch from them, never push. Updating from them is the
   operator's call (`prompts/session.md`).
-- Only the operator decides when cycles, tasks, audits, issues and closed sessions'
+- Only the operator decides when cycles, tasks, issues and closed sessions'
   records are archived or removed, and may delegate this to an agent. Don't remove
   them unless delegated.
 
@@ -57,7 +57,8 @@ instructions, and put no other number in a title.
   as written.
 - Escalate when you need an answer or a decision you can't make yourself, after
   trying a workaround, a smaller step or a backlog item. Assign it to the role that
-  can answer: `planner`, `curator` or `auditor`. Only escalations go to the
+  can answer: `planner`, `curator`, or a schedule's role, such as `auditor`
+  (each schedule's name is a role: `msm schedule list`). Only escalations go to the
   operator, and only from the Planner, Curator and Auditor, for what the loop can't
   settle: a change to the goals or requirements, a decision only the operator can
   make, missing access or resources, or a blocker the loop failed to clear twice.
@@ -68,13 +69,17 @@ instructions, and put no other number in a title.
 Create an issue with `msm issue create '<json>'`. Fields:
 
 - `type`: `backlog` or `escalation`; `title`: one line; `description`: the details.
-- `assignee_role`: `planner`, `curator`, `auditor` or `operator`.
+- `assignee_role`: `planner`, `curator`, `operator` or a schedule's role
+  (`auditor`, say); msm refuses any other.
 - `severity`: `low`, `high` or `blocking`.
 - `urgent_if`: for backlog items, the condition under which the item becomes urgent.
 - `branch`: the branch holding unmerged work (expired, incomplete or rejected), if any.
 
 msm records your session and role as `assigner_session` and `assigner_role`. Your
-role prompt says how you handle the open issues assigned to your role.
+role is in your prompt's `Role:` line (or `msm session get "$LOOP_SESSION"`, `role`).
+Unless you are a Worker, read the open issues assigned to your role, whatever their
+type (`msm issue list '{"status":"open","assignee_role":"<your role>"}'`), and
+handle them as your role prompt says.
 
 An issue goes open, then answered, then resolved:
 

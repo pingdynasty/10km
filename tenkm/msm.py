@@ -22,18 +22,19 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from . import config
+from . import config, cron
 
 EINVAL, EPERM, ENOENT = 1, 2, 3
 
-ROLES = ("planner", "worker", "curator", "auditor", "operator")
-SCHEMA_VERSION = 4
+# The fixed roles; each schedule is a role too, named after it (R417).
+ROLES = ("planner", "worker", "curator", "operator")
+ASSIGNEES = ("planner", "curator", "operator")  # and schedules' roles (R417)
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE loop (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   current_cycle INTEGER NOT NULL,
-  last_audit INTEGER NOT NULL,
   last_issue INTEGER NOT NULL DEFAULT 0,
   phase TEXT NOT NULL CHECK (phase IN ('plan','execute','curate')),
   stopped INTEGER NOT NULL,
@@ -41,7 +42,7 @@ CREATE TABLE loop (
   updated_at TEXT NOT NULL);
 CREATE TABLE sessions (
   name TEXT PRIMARY KEY,
-  role TEXT NOT NULL CHECK (role IN ('planner','worker','curator','auditor','operator')),
+  role TEXT NOT NULL,
   cycle INTEGER,
   status TEXT NOT NULL CHECK (status IN ('active','done','expired','cancelled')),
   handle TEXT,
@@ -82,9 +83,8 @@ CREATE TABLE issues (
   title TEXT NOT NULL,
   description TEXT,
   assigner_session TEXT,
-  assigner_role TEXT NOT NULL
-    CHECK (assigner_role IN ('planner','curator','auditor','operator','worker')),
-  assignee_role TEXT CHECK (assignee_role IN ('planner','curator','auditor','operator')),
+  assigner_role TEXT NOT NULL,
+  assignee_role TEXT,
   severity TEXT NOT NULL DEFAULT 'low' CHECK (severity IN ('low','high','blocking')),
   urgent_if TEXT,
   status TEXT NOT NULL CHECK (status IN ('open','answered','resolved')),
@@ -93,10 +93,16 @@ CREATE TABLE issues (
   answered_at TEXT,
   resolved_at TEXT,
   resolution TEXT);
-CREATE TABLE audits (
-  id INTEGER PRIMARY KEY,
-  period TEXT NOT NULL,
-  summary TEXT NOT NULL,
+CREATE TABLE schedules (
+  name TEXT PRIMARY KEY CHECK (name GLOB '[a-z]*' AND name NOT GLOB '*[^a-z0-9-]*'
+         AND name NOT IN ('planner','worker','curator','operator','all')),
+  times TEXT NOT NULL,
+  timezone TEXT,
+  prompt TEXT NOT NULL CHECK (prompt != ''),
+  timeout INTEGER CHECK (timeout > 0),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+  due_at TEXT,
+  last_session TEXT,
   created_at TEXT NOT NULL);
 """
 
@@ -113,9 +119,18 @@ RESOURCES = {
                   required=("type", "title"),
                   update=("title", "description", "assignee_role", "severity",
                           "urgent_if", "status", "branch", "resolution")),
-    "audit": dict(table="audits", key="id", create=("period", "summary"),
-                  required=("period", "summary"), update=("period", "summary")),
+    "schedule": dict(table="schedules", key="name",
+                     create=("name", "times", "prompt", "timezone", "timeout", "enabled"),
+                     required=("name", "times", "prompt"),
+                     update=("times", "timezone", "prompt", "timeout", "enabled")),
 }
+# A schedule's fields only msm and the Dispatcher set (R414).
+SCHEDULE_STATE = ("name", "due_at", "last_session", "created_at")
+SCHEDULE_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
+RESERVED = ROLES + ("all",)  # R414: its name is its runs' role; `all`: any, in filters
+AUDITOR = "auditor"  # the built-in schedule (R414)
+# msm init's auditor schedule: daily at 07:00 UTC.
+AUDITOR_DEFAULT = {"times": ["0 7 * * *"], "timezone": None, "prompt": "prompts/auditor.md"}
 
 HIDDEN = {"seq"}
 USERNAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -149,8 +164,10 @@ def to_dict(row):
         d["stopped"] = bool(d["stopped"])
     if "closed" in d:
         d["closed"] = bool(d["closed"])
-    if "period" in d and isinstance(d["period"], str):
-        d["period"] = json.loads(d["period"])
+    if "times" in d and isinstance(d["times"], str):
+        d["times"] = json.loads(d["times"])
+    if "enabled" in d and d["enabled"] is not None:
+        d["enabled"] = bool(d["enabled"])
     if "current_cycle" in d:
         d.pop("id", None)
     return d
@@ -262,9 +279,11 @@ class MSM:
             if statement.strip():
                 self.db.execute(statement)
         self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        self.db.execute("INSERT INTO loop (id, current_cycle, last_audit, last_issue, "
-                        "phase, stopped, reason, updated_at) VALUES (1, 0, 0, 0, 'curate', 1, NULL, ?)",
-                        (now(),))
+        t = now()
+        self.db.execute("INSERT INTO loop (id, current_cycle, last_issue, "
+                        "phase, stopped, reason, updated_at) VALUES (1, 0, 0, 'curate', 1, NULL, ?)",
+                        (t,))
+        self.insert_schedule(dict(AUDITOR_DEFAULT, name=AUDITOR), t)  # R414
         return to_dict(self.loop())
 
     def loop_get(self):
@@ -325,23 +344,28 @@ class MSM:
         return self.one("SELECT 1 FROM sessions WHERE role = ? AND status = 'active'", role)
 
     def pending_contributions(self):
-        """Inactive operator or Auditor sessions (R91); closed ones aren't (R120)."""
-        return self.one("SELECT 1 FROM sessions WHERE role IN ('operator', 'auditor') "
+        """Inactive operator sessions and schedules' runs (R91); closed ones aren't
+        (R120)."""
+        return self.one("SELECT 1 FROM sessions WHERE role NOT IN ('planner', 'worker', 'curator') "
                         "AND status != 'active' AND closed = 0")
 
     def session_create(self, role, username=None, root=None, kind=None):
         """R44; kind (R360): how an operator session's agent is launched, set here and
-        never changed: one_shot, interactive, or None."""
+        never changed: one_shot, interactive, or None. A schedule's run has the schedule's
+        name as its role (R417)."""
         self.check_caller()
+        row = None
         if role not in ROLES:
-            raise MSMError(EINVAL, f"unknown role {role}")
+            row = self.one("SELECT * FROM schedules WHERE name = ?", role)
+            if row is None:
+                raise MSMError(EINVAL, f"unknown role {role}: not a fixed role or a schedule's")
         if (username is not None) != (role == "operator"):
             raise MSMError(EINVAL, "a username is required for, and only for, operator sessions")
         if kind is not None and (role != "operator" or kind not in KINDS):
             raise MSMError(EINVAL, f"--kind is one of {', '.join(KINDS)}, for operator sessions only")
         loop = self.loop()
         stopped, phase, current = loop["stopped"], loop["phase"], loop["current_cycle"]
-        cycle, task = None, None
+        cycle, task, schedule = None, None, None
         if role == "planner":
             if phase != "plan" or stopped or self.active("planner") or self.active("curator"):
                 raise MSMError(EPERM, "planner needs phase = plan, not stopped, no active "
@@ -354,7 +378,7 @@ class MSM:
                 raise MSMError(EPERM, "curator needs not stopped and no active curator")
             if phase != "curate" and not self.pending_contributions():
                 raise MSMError(EPERM, "curator needs phase = curate, or inactive operator "
-                                      "or auditor work")
+                                      "or schedule work")
             cycle = current
             base = f"cycle{cycle}-curator"
         elif role == "worker":
@@ -368,10 +392,16 @@ class MSM:
             n = self.one("SELECT COUNT(*) FROM sessions WHERE role = 'worker' AND cycle = ?",
                          cycle)[0]  # closed ones included (R123)
             base = f"cycle{cycle}-worker{n + 1}"
-        elif role == "auditor":
-            if stopped or self.one("SELECT 1 FROM sessions WHERE role = 'auditor' AND closed = 0"):
-                raise MSMError(EPERM, "auditor needs not stopped, no auditor session")
-            base = f"auditor{loop['last_audit'] + 1}"
+        elif row is not None:
+            schedule = role
+            if stopped:  # R93: a run starts only while the loop runs
+                raise MSMError(EPERM, f"{role} ({schedule}) needs not stopped, no open "
+                                      f"{schedule} session")
+            if self.open_run(row):  # R417: its last_session
+                raise MSMError(EPERM, f"{role} ({schedule}) needs no open {schedule} session")
+            n = len(self.runs_of(schedule))
+            base = f"schedule-{schedule}-{n + 1}"  # R122, R124: closed ones included
+            cycle = current  # R417: the loop's cycle when it ran
         else:
             if not USERNAME.match(username):
                 raise MSMError(EINVAL, "username must match [a-z0-9]+(-[a-z0-9]+)*")
@@ -382,8 +412,11 @@ class MSM:
         t = now()
         root = root or os.environ.get("LOOP_ROOT", "/loop")
         self.db.execute("INSERT INTO sessions (name, role, cycle, status, handle, "
-                        "working_directory, kind, started_at) VALUES (?, ?, ?, 'active', NULL, ?, ?, ?)",
+                        "working_directory, kind, started_at) "
+                        "VALUES (?, ?, ?, 'active', NULL, ?, ?, ?)",
                         (name, role, cycle, os.path.join(root, name), kind, t))
+        if schedule is not None:  # R417: its run, open until closed
+            self.update_row("schedule", schedule, {"last_session": name})
         if task is not None:
             self.db.execute("UPDATE tasks SET session = ?, started_at = ?, status = 'active' "
                             "WHERE id = ?", (name, t, task["id"]))
@@ -391,6 +424,19 @@ class MSM:
         if task is not None:
             self.log("task claim", task=task["id"], worker=name)
         return to_dict(self.get_row("session", name))
+
+    def runs_of(self, schedule):
+        """R124: the names of a schedule's runs: sessions named
+        `schedule-<schedule>-<n>-<random>`, closed ones included."""
+        rows = self.db.execute("SELECT name FROM sessions WHERE name LIKE ?",
+                               (f"schedule-{schedule}-%",)).fetchall()
+        return [r["name"] for r in rows if schedule_of(r["name"]) == schedule]
+
+    def open_run(self, schedule_row):
+        """R417: the schedule's last run, if it isn't closed (its `last_session`)."""
+        name = schedule_row["last_session"]
+        row = name and self.one("SELECT closed FROM sessions WHERE name = ?", name)
+        return bool(row) and not row["closed"]
 
     def session_status(self, name, status, reason=None):
         """done or expired; `reason`, why an expiry happened, goes to the action log (R89)."""
@@ -491,8 +537,18 @@ class MSM:
 
     def session_discard(self, name):
         """Delete the record of a session whose creation failed (R131): it never ran,
-        so it leaves no history."""
+        so it leaves no history. A schedule it was the last run of (R417) gets its
+        previous run back as `last_session`."""
+        row = self.one("SELECT name, role FROM sessions WHERE name = ?", name)
         self.db.execute("DELETE FROM sessions WHERE name = ?", (name,))
+        schedule = row and session_schedule(row)
+        if schedule:
+            runs = [r["name"] for r in self.db.execute(
+                "SELECT name, role FROM sessions WHERE role = ? OR name LIKE ? "
+                "ORDER BY started_at DESC, rowid DESC", (schedule, f"schedule-{schedule}-%"))
+                if session_schedule(r) == schedule]
+            self.db.execute("UPDATE schedules SET last_session = ? WHERE name = ? AND "
+                            "last_session = ?", (runs[0] if runs else None, schedule, name))
 
     # --- tasks -------------------------------------------------------------
     def task_update(self, task, data):
@@ -605,7 +661,7 @@ class MSM:
         self.log("cycle remove", cycle=cycle_id)
         return {"removed": cycle_id}
 
-    # --- issues and audits -------------------------------------------------
+    # --- issues ------------------------------------------------------------
     def create(self, res, data):
         self.check_caller()
         spec = RESOURCES[res]
@@ -614,21 +670,15 @@ class MSM:
         if missing:
             raise MSMError(EINVAL, f"missing fields: {', '.join(missing)}")
         t = now()
-        if res == "issue":
-            kind = data["type"]
-            if not isinstance(kind, str) or not kind.strip():  # R84, R174: any label but empty
-                raise MSMError(EINVAL, "an issue's type must be a non-empty string")
-            s = self.caller_session()
-            issue_id = self.loop()["last_issue"] + 1  # R84, R409: never reused
-            row = dict(data, id=issue_id, assigner_session=self.caller,
-                       assigner_role=s["role"] if s else "operator", status="open", created_at=t)
-            self.set_loop(last_issue=issue_id)
-        else:
-            if not isinstance(data["period"], dict) or set(data["period"]) != {"from", "to"}:
-                raise MSMError(EINVAL, "period must be {from, to}")
-            audit_id = self.loop()["last_audit"] + 1
-            row = dict(data, id=audit_id, period=json.dumps(data["period"]), created_at=t)
-            self.set_loop(last_audit=audit_id)
+        kind = data["type"]
+        if not isinstance(kind, str) or not kind.strip():  # R84, R174: any label but empty
+            raise MSMError(EINVAL, "an issue's type must be a non-empty string")
+        self.check_assignee(data.get("assignee_role"))
+        s = self.caller_session()
+        issue_id = self.loop()["last_issue"] + 1  # R84, R409: never reused
+        row = dict(data, id=issue_id, assigner_session=self.caller,
+                   assigner_role=s["role"] if s else "operator", status="open", created_at=t)
+        self.set_loop(last_issue=issue_id)
         cols = ", ".join(row)
         marks = ", ".join("?" for _ in row)
         try:
@@ -645,14 +695,29 @@ class MSM:
         row = self.get_row(res, key)
         if res == "cycle":
             self.check_open(key)
+        if res == "issue" and "assignee_role" in data:
+            self.check_assignee(data["assignee_role"])
         if res == "issue" and data.get("status") in ISSUE_STATUSES:
             if self.check_issue_status(row["status"], data["status"]):
                 data[f"{data['status']}_at"] = now()
-        if res == "audit" and "period" in data:
-            data["period"] = json.dumps(data["period"])
         self.update_row(res, key, data)
         self.log(f"{res} update", id=key, fields=sorted(data))
         return to_dict(self.get_row(res, key))
+
+    def check_assignee(self, role):
+        """R417: an issue is assigned to the Planner, the Curator, the operator or a
+        schedule's role (the Auditor's, say), or to no one; EINVAL otherwise."""
+        if role is None or role in ASSIGNEES:
+            return
+        row = self.one("SELECT 1 FROM schedules WHERE name = ?", role) \
+            if isinstance(role, str) else None
+        if row is None:
+            raise MSMError(EINVAL, f"assignee_role {role!r}: assign an issue to "
+                                   f"{', '.join(ASSIGNEES)} or a schedule's role")
+
+    def open_issues_for(self, name):
+        return self.one("SELECT COUNT(*) FROM issues WHERE assignee_role = ? AND status = 'open'",
+                        name)[0]
 
     @staticmethod
     def check_issue_status(old, new):
@@ -673,6 +738,132 @@ class MSM:
         self.db.execute(f"DELETE FROM {spec['table']} WHERE {spec['key']} = ?", (key,))
         self.log(f"{res} remove", id=key)
         return {"removed": key}
+
+    # --- schedules (R414-R418) ----------------------------------------------
+    @staticmethod
+    def schedule_fields(data):
+        """Check and convert a schedule's given fields for the database; EINVAL."""
+        out = {}
+        for k, v in data.items():
+            try:
+                if k == "times":
+                    out[k] = json.dumps(cron.check_times(v))
+                elif k == "timezone":
+                    out[k] = cron.check_timezone(v)
+                elif k == "prompt":
+                    if not isinstance(v, str) or not v.strip():
+                        raise ValueError("prompt is the prompt file's path in the loop repo")
+                    out[k] = v.strip()
+                elif k == "timeout":
+                    if v is not None and (not isinstance(v, int) or isinstance(v, bool) or v <= 0):
+                        raise ValueError("timeout is a number of seconds above 0, or null")
+                    out[k] = v
+                elif k == "enabled":
+                    if not isinstance(v, bool):
+                        raise ValueError("enabled is true or false")
+                    out[k] = int(v)
+                else:
+                    out[k] = v
+            except ValueError as e:
+                raise MSMError(EINVAL, f"schedule {k}: {e}")
+        return out
+
+    @staticmethod
+    def check_schedule_name(name):
+        """R414: lower case, [a-z][a-z0-9-]*, not a fixed role or `all`: a schedule's
+        name is its runs' role, and their sessions are `schedule-<name>-<n>-...`."""
+        if not isinstance(name, str) or not SCHEDULE_NAME.match(name):
+            raise MSMError(EINVAL, "a schedule's name matches [a-z][a-z0-9-]*")
+        if name in RESERVED:
+            raise MSMError(EINVAL, f"{name} is reserved: {', '.join(RESERVED)} can't name a "
+                                   "schedule")
+
+    def insert_schedule(self, data, t):
+        row = self.schedule_fields(data)
+        times, zone = json.loads(row["times"]), row.get("timezone")
+        row.update(due_at=cron.iso(cron.next_time(times, zone, cron.parse_iso(t))),  # 
+                   created_at=t)
+        try:
+            self.db.execute(f"INSERT INTO schedules ({', '.join(row)}) VALUES "
+                            f"({', '.join('?' for _ in row)})", tuple(row.values()))
+        except sqlite3.IntegrityError as e:
+            raise MSMError(EINVAL, str(e))
+
+    def schedule_create(self, data):
+        self.check_caller()
+        spec = RESOURCES["schedule"]
+        state = sorted(set(data) & set(SCHEDULE_STATE) - {"name"})
+        if state:
+            raise MSMError(EPERM, f"msm and the Dispatcher set {', '.join(state)}")
+        self.check_fields(data, spec["create"])
+        missing = [f for f in spec["required"] if f not in data]
+        if missing:
+            raise MSMError(EINVAL, f"missing fields: {', '.join(missing)}")
+        name = data["name"]
+        self.check_schedule_name(name)
+        if self.one("SELECT 1 FROM schedules WHERE name = ?", name):
+            raise MSMError(EPERM, f"schedule {name} exists")
+        self.insert_schedule(data, now())
+        self.log("schedule create", name=name)
+        return to_dict(self.get_row("schedule", name))
+
+    def schedule_update(self, name, data):
+        self.check_caller()
+        state = sorted(set(data) & set(SCHEDULE_STATE))
+        if state:
+            raise MSMError(EPERM, f"msm and the Dispatcher set {', '.join(state)}")
+        self.check_fields(data, RESOURCES["schedule"]["update"])
+        row = self.get_row("schedule", name)
+        fields = self.schedule_fields(data)
+        t = now()
+        # ; re-enabled, it waits for its next time, as a new one does
+        if "times" in fields or "timezone" in fields or (fields.get("enabled") and not row["enabled"]):
+            times = json.loads(fields.get("times", row["times"]))
+            zone = fields["timezone"] if "timezone" in fields else row["timezone"]
+            fields["due_at"] = cron.iso(cron.next_time(times, zone, cron.parse_iso(t)))
+        if fields:
+            self.update_row("schedule", name, fields)
+        self.log("schedule update", name=name, fields=sorted(data))
+        return to_dict(self.get_row("schedule", name))
+
+    def schedule_due(self, name):
+        """R414: due now; it runs once, when the run rules allow."""
+        self.check_caller()
+        row = self.get_row("schedule", name)
+        if not row["enabled"]:
+            raise MSMError(EPERM, f"schedule {name} is disabled")
+        self.update_row("schedule", name, {"due_at": now()})
+        self.log("schedule due", name=name)
+        return to_dict(self.get_row("schedule", name))
+
+    def schedule_remove(self, name):
+        self.check_caller()
+        self.get_row("schedule", name)
+        if name == AUDITOR:  # R414
+            raise MSMError(EPERM, "the auditor schedule can't be removed; disable it instead")
+        if self.open_issues_for(name):  # R417
+            raise MSMError(EPERM, f"open issues are assigned to {name}: answer, resolve or "
+                                  "reassign them first")
+        self.db.execute("DELETE FROM schedules WHERE name = ?", (name,))
+        self.log("schedule remove", name=name)
+        return {"removed": name}
+
+    def schedule_started(self, name, at):
+        """The Dispatcher, when it has launched a run (R416): the next due time from
+        `times` after `at`, null with only `@cycles N`. `session create` set
+        `last_session`; the run's time and cycle are its session's."""
+        row = self.get_row("schedule", name)
+        due = cron.next_time(json.loads(row["times"]), row["timezone"], at)
+        self.update_row("schedule", name, {"due_at": cron.iso(due)})
+
+    def cycle_at(self, at):
+        """The loop's cycle at time `at`: the newest cycle planned then or before, 0
+        before the first (R416)."""
+        return self.one("SELECT COALESCE(MAX(id), 0) FROM cycles WHERE planned_at <= ?", at)[0]
+
+    def schedule_set_due(self, name, at):
+        """The Dispatcher, for `@cycles N` (R416)."""
+        self.update_row("schedule", name, {"due_at": cron.iso(at)})
 
     def list(self, res, filt=None):
         spec = RESOURCES[res]
@@ -699,6 +890,24 @@ class MSM:
         return rows
 
 
+RUN_NAME = re.compile(r"^schedule-([a-z][a-z0-9-]*)-([0-9]+)-[a-z0-9]{8}$")
+
+
+def schedule_of(name):
+    """The schedule a run's session name names (`schedule-<name>-<n>-<random>`, R122),
+    or None."""
+    m = RUN_NAME.match(name or "")
+    return m.group(1) if m else None
+
+
+def session_schedule(session):
+    """The schedule a session is a run of (R417): any run's name is
+    `schedule-<name>-<n>-<random>`, and a schedule's role is its name (so an
+    Auditor session from before schedules is the auditor's); else None."""
+    return schedule_of(session["name"]) or (
+        session["role"] if session["role"] not in ROLES else None)
+
+
 def issue_id(text):
     """An issue's id from the command line: `12`, or `issue12` as text names it (R409)."""
     text = str(text).strip()
@@ -715,7 +924,7 @@ def db_path():
     return os.path.join(root, os.environ.get("MSM_DB") or os.path.join(".10km", "loop.db"))
 
 
-MIGRATES = 3  # the older version `10km init` migrates (tenkm.migrate)
+MIGRATES = 4  # the older version `10km init` migrates (tenkm.migrate)
 
 
 def older_version_message(version):
@@ -729,7 +938,7 @@ def older_version_message(version):
 
 
 def check_version(db):
-    """H9, R359: refuse a database an older 10km created; `10km init` migrates version 3
+    """H9, R359: refuse a database an older 10km created; `10km init` migrates version 4
     (tenkm.migrate), and nothing else does."""
     if not db.execute("SELECT name FROM sqlite_master WHERE name = 'loop'").fetchone():
         return
@@ -828,10 +1037,14 @@ USAGE = """usage: msm <command>
   cycle list [filter]
   cycle update <id> <json>
   cycle remove <id>
-  issue|audit create <json>
-  issue|audit get|remove <id>
-  issue|audit list [filter]
-  issue|audit update <id> <json>
+  issue create <json>
+  issue get|remove <id>
+  issue list [filter]
+  issue update <id> <json>
+  schedule create <json>
+  schedule get|remove|due <name>
+  schedule list [filter]
+  schedule update <name> <json>
 
 A filter is a JSON object of field values, e.g. answered issues raised by Planners:
   issue list '{"status":"answered","assigner_role":"planner"}'
@@ -839,7 +1052,12 @@ An unknown field is EINVAL; an unknown value matches nothing. An issue's id is a
 number (12; issue12 is taken too), its type any non-empty label.
 Issue status goes open, answered, resolved, or open to resolved (R314, R318);
 other changes are EPERM. msm sets assigner_session
-and assigner_role from the caller's session (R317)."""
+and assigner_role from the caller's session (R317).
+A schedule: {"name", "times": [...], "prompt": "<file in the loop repo>",
+"timezone", "timeout", "enabled"}; times are 5-field cron expressions, @hourly,
+@daily, @weekly, @monthly or "@cycles N". `schedule due` makes it due now. A
+schedule's name is a role: its runs' (session create <name>), and issues can be
+assigned to it."""
 
 
 def run(m, argv):
@@ -924,8 +1142,27 @@ def run(m, argv):
         if verb == "remove":
             need(1)
             return m.cycle_remove(args[0])
-    if res in ("issue", "audit"):
-        key = issue_id if res == "issue" else int
+    if res == "schedule":
+        if verb == "create":
+            need(1)
+            return m.schedule_create(parse_json(args[0]))
+        if verb == "get":
+            need(1)
+            return to_dict(m.get_row("schedule", args[0]))
+        if verb == "list":
+            need(0, 1)
+            return m.list("schedule", *args)
+        if verb == "update":
+            need(2)
+            return m.schedule_update(args[0], parse_json(args[1]))
+        if verb == "remove":
+            need(1)
+            return m.schedule_remove(args[0])
+        if verb == "due":
+            need(1)
+            return m.schedule_due(args[0])
+    if res == "issue":
+        key = issue_id
         if verb == "create":
             need(1)
             return m.create(res, parse_json(args[0]))

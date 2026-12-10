@@ -133,8 +133,11 @@ class TestCollect(LoopCase):
                 db.execute("INSERT INTO issues (id, type, title, assigner_role, assignee_role, "
                            "severity, status, created_at, answered_at) VALUES "
                            "(?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
-            db.execute("INSERT INTO audits (period, summary, created_at) VALUES "
-                       "('{}', 's', '2026-11-15T12:00:00Z')")
+            db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed) "
+                       "VALUES ('auditor1-x', 'auditor', 'done', "
+                       "'2026-11-15T11:00:00Z', '2026-11-15T12:00:00Z', 1)")
+            db.execute("UPDATE schedules SET due_at = '2026-11-16T07:00:00Z', "
+                       "last_session = 'auditor1-x' WHERE name = 'auditor'")
         with open(os.path.join(self.cfg.state_dir, "dispatch.json"), "w") as f:
             json.dump({"started_at": "2026-11-15T18:46:28Z", "finished_at": "2026-11-15T18:46:30Z",
                        "result": "ok"}, f)

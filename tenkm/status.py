@@ -14,7 +14,8 @@ import os
 from . import budget, control, dispatch, gitutil, msm, runloop, timefmt, version
 from .metrics import table
 
-FORMAT = 2  # 2: operator escalations by assignee (R411), other open issues by role and type
+FORMAT = 3  # 2: operator escalations by assignee (R411), other open issues by role and type;
+#            3: schedules (R414) where audits were
 # Free text agents, the operator or git wrote is cut to these characters, ending in
 # CUT (R394), so the text report stays about a page and status.get small (M57).
 LIMITS = {"reason": 120, "headline": 120, "report": 300, "shortname": 40, "title": 80,
@@ -120,13 +121,15 @@ def _cycle(cycle):
                        "session": t.get("session") or None} for t in cycle["tasks"]]}
 
 
-def _active(cfg, s, now):
-    """R361: an active session's start, how long it has run, and its role's
-    time-out (none for an operator's, R156)."""
+def _active(cfg, s, now, limits=None):
+    """R361: an active session's start, how long it has run, and its time-out: its
+    schedule's `timeout`, else its role's, as the Dispatcher applies it (none for an
+    operator's, R156)."""
+    limit = (limits or {}).get(msm.session_schedule(s)) or cfg.timeout(s["role"])
     return {"name": s["name"], "role": s["role"], "cycle": s.get("cycle"),
             "started_at": timefmt.iso(s["started_at"]),
             "running_secs": timefmt.seconds(s["started_at"], now),
-            "timeout_secs": None if s["role"] == "operator" else cfg.timeout(s["role"]),
+            "timeout_secs": None if s["role"] == "operator" else limit,
             "handle": s.get("handle") or None, "pid": _pid(s.get("handle"))}
 
 
@@ -174,7 +177,10 @@ def collect(cfg, now=None):
         inactive = [s for s in m.list("session", '{"closed": false}') if s["status"] != "active"]
         issues = m.list("issue", '{"status": "open"}')
         answered = m.list("issue", '{"status": "answered"}')
-        audits = m.list("audit")
+        schedules = m.list("schedule")
+        last = {s["name"]: s for s in m.list("session")}  # R414: each one's last run
+        runs = {s["name"]: last.get(s["last_session"]) for s in schedules}
+        waiting = {s["name"]: m.open_issues_for(s["name"]) for s in schedules}
     mine = [i for i in issues if i.get("assignee_role") == "operator"]  # R411, as R313
     shown, more = _top(mine, "created_at")
     answers, answers_more = _top([i for i in answered if i.get("assigner_role") == "operator"],
@@ -188,7 +194,8 @@ def collect(cfg, now=None):
         "dispatcher": _dispatcher(cfg, loop, now),
         "budget": _budget(cfg),
         "cycle": _cycle(cycle),
-        "sessions": {"active": [_active(cfg, s, now) for s in active],
+        "sessions": {"active": [_active(cfg, s, now, {r["name"]: r["timeout"] for r in schedules})
+                                for s in active],
                      "inactive": [_inactive(s) for s in inactive]},
         # R394: the open escalations to the operator: the SHOWN of highest severity,
         # the most recent first; the rest counted by severity
@@ -204,8 +211,12 @@ def collect(cfg, now=None):
                       "title": _cut(i["title"], "title"),
                       "answered_at": timefmt.iso(i.get("answered_at"))} for i in answers],
         "answered_more": answers_more,
-        "audits": {"count": len(audits),
-                   "last_at": timefmt.iso(audits[-1]["created_at"]) if audits else None},
+        # R414: each schedule, when it is next due and its last run
+        "schedules": [{"name": s["name"], "enabled": s["enabled"],
+                       "due_at": timefmt.iso(s["due_at"]),
+                       "last_at": timefmt.iso((runs[s["name"]] or {}).get("started_at")),
+                       "last_status": (runs[s["name"]] or {}).get("status"),
+                       "open_issues": waiting[s["name"]]} for s in schedules],
         "repos": _repos(cfg),
     }
 
@@ -255,7 +266,7 @@ def _budget_line(b):
 def text(data, tz=None):
     """The text report of `data` (collect's), times in `tz` (default: the local
     zone). A session or an escalation shows when it started and how long it has
-    lasted, R361; an event (a plan, a pass, an answer, an audit) when it
+    lasted, R361; an event (a plan, a pass, an answer, a schedule's run) when it
     happened and how long ago."""
     now = data["generated_at"]
 
@@ -320,9 +331,15 @@ def text(data, tz=None):
     for i in data["answered"]:
         lines.append(f"  issue{i['id']} [{i['severity']} {i['type']}] {i['title']}  answered {when(i['answered_at'])}")
     lines += more(data["answered_more"])
-    audits = data["audits"]
-    lines.append(f"Audits: {audits['count']}"
-                 + (f", last {when(audits['last_at'])}" if audits["last_at"] else ""))
+    lines.append(f"Schedules: {len(data['schedules'])}")
+    for r in data["schedules"]:
+        due = "disabled" if not r["enabled"] else \
+            f"due {clock(r['due_at'])}" if r["due_at"] else "due after cycles"
+        last = f", last {when(r['last_at'])} ({r['last_status'] or 'removed'})" \
+            if r["last_at"] else ""
+        waits = f"; {r['open_issues']} open issue(s) assigned, waiting" \
+            if not r["enabled"] and r.get("open_issues") else ""
+        lines.append(f"  {r['name']}: {due}{last}{waits}")
     lines.append("")
     rows = [("Repository", "Branch", "Commit", "When", "Message")]
     for r in data["repos"]:

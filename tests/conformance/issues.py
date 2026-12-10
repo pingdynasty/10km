@@ -11,9 +11,9 @@ MAP = {
              "tests/test_loop.py:TestDispatch.test_unstopped_escalation_has_no_number_in_its_title",
              "tests/test_budget.py:TestBudgetCheck.test_at_the_budget_stop_escalate_and_notify_once",
              "tests/test_mcp_write.py:TestArgv.test_each_tool_runs_its_command"],
-    "R409": ["tests/test_requirements_msm.py:TestIssuesAndAudits."
+    "R409": ["tests/test_requirements_msm.py:TestIssues."
              "test_issue_ids_are_numbers_from_last_issue_never_reused",
-             "tests/test_requirements_msm.py:TestIssuesAndAudits.test_issue_get_and_update",
+             "tests/test_requirements_msm.py:TestIssues.test_issue_get_and_update",
              "tests/test_loop.py:TestDispatch.test_unstopped_escalation_has_no_number_in_its_title",
              "tests/test_budget.py:TestBudgetCheck.test_a_budget_still_reached_stops_the_loop_again",
              "tests/test_status_json.py:TestCollect.test_operator_escalations_and_answers",
@@ -30,11 +30,10 @@ MAP = {
     "R412": [("prompts/common.md", "Escalate when you need an answer or a decision you can't make "
                                    "yourself"),
              ("prompts/common.md", "A backlog item is one scope"),
-             ("prompts/common.md", "Your role prompt says how you handle the open issues assigned to "
-                                   "your role."),
+             ("prompts/common.md", "handle them as your role prompt says"),
              ("prompts/planner.md", "Read the open issues assigned to Planners, whatever their type"),
              ("prompts/curator.md", "the open issues assigned to Curators, whatever their type"),
-             ("prompts/auditor.md", "the open issues assigned to Auditors, whatever their type"),
+             ("prompts/auditor.md", "the open issues assigned to\n   your role (`prompts/common.md`)"),
              ("prompts/session.md", "Answer the open issues assigned to the operator, whatever their type")],
     "R175": [("prompts/common.md", "`branch`: the branch holding unmerged work (expired, "
                                    "incomplete or rejected), if any."),

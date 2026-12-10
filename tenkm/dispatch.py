@@ -1,8 +1,8 @@
 """tenkm.dispatch: one Dispatcher pass (R136-R160).
 
 It records the usage of agents that have exited, checks the budget (R375-R378),
-holds the launches of a role whose agents keep dying soon after launch (R401),
-and notifies only fatal errors and a reached budget (R300), after the pass and
+holds the launches of a role whose launches or sessions keep failing (R401),
+starts the runs of due schedules (R414-R418), and notifies only fatal errors and a reached budget (R300), after the pass and
 outside the dispatch lock. Each pass records when it
 ended and how in <state dir>/dispatch.json, the heartbeat `10km status` reports
 (R337).
@@ -12,9 +12,8 @@ import os
 import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
-from . import budget, config, launchers, msm, notify, sessions, usage
+from . import budget, config, cron, launchers, msm, notify, sessions, usage
 from .locks import lock
 
 
@@ -38,7 +37,7 @@ class Pass:
         self.launcher = launchers.get(cfg)
         self.notices = []
         self.setup = {}  # sessions.repo_setup, read by the pass's first launch
-        self.streaks = {}  # role: its quick deaths, as held() found them (R401)
+        self.streaks = {}  # role: its strikes, as held() found them (R401)
 
     def notice(self, title, body="", priority="default", key=None):
         self.notices.append((title, body, priority, key))
@@ -48,13 +47,14 @@ class Pass:
         """R155-R159."""
         with msm.transaction(self.cfg.db) as m:
             active = m.list("session", '{"status": "active"}')
+            limits = {r["name"]: r["timeout"] for r in m.list("schedule")}  # R417
         for s in active:
             if s["role"] == "operator":
                 continue
             age = (self.now - parse_time(s["started_at"])).total_seconds()
             handle = s.get("handle")
             launcher = launchers.for_handle(handle) if handle else None
-            if age > self.cfg.timeout(s["role"]):
+            if age > (limits.get(msm.session_schedule(s)) or self.cfg.timeout(s["role"])):  # R417
                 stopped = launcher is not None and launcher.stop(self.cfg, handle)
                 self.expire(s["name"], "timed out")
                 if not stopped:
@@ -77,7 +77,6 @@ class Pass:
                 self.expire(s["name"], "stopped by the operator")
                 if not stopped:
                     self.escalate_unstopped(s, handle, "was stopped by the operator")
-        reset_launches(self.cfg)  # R401: these expiries are no quick deaths
         return [s["name"] for s in active]
 
     def escalate_unstopped(self, s, handle, what):
@@ -139,118 +138,96 @@ class Pass:
                            "AND role != 'operator'")[0]
         return active >= limit
 
-    def quick_deaths(self, role):
-        """R401: the role's latest quick deaths, newest first: sessions that expired
-        within LAUNCH_FAIL_WINDOW seconds of their start, and failed launches
-        (record_launch_failure; each counts once, as itself, not as its session).
-        The first session that didn't die quickly (done, or lived longer, or still
-        active past the window) ends the streak, and so does the operator's last
-        stop of the agents or resume (reset_launches): what ended then or before
-        isn't counted (a failed launch in the reset's own second is counted: it is
-        stamped when it fails, and the reset is written before the loop resumes).
-        Each is {"name": session or None, "ended", "error": the
-        launch's error or None, "first": for a failed launch, the streak it extended
-        (streak_id), so a streak outlasting KEPT_FAILURES keeps its notice key}."""
-        window = self.cfg.int("LAUNCH_FAIL_WINDOW", 900)
+    def strikes(self, role):
+        """R401: the role's strikes in a row, newest first: its failed launches
+        (record_launch_failure) and sessions that ended without being done, by when
+        they ended, back to its newest done session or the last `10km resume`. Each is
+        {"name": session or None, "ended", "error": a failed launch's or None,
+        "first": the streak a failed launch extended (streak_id), or None}."""
         reset = launches_reset(self.cfg)
         failures = launch_failures(self.cfg, role)
-        failed = {f["session"] for f in failures if f["session"]}
-        with msm.transaction(self.cfg.db) as m:
-            rows = m.db.execute(
-                "SELECT name, status, started_at, ended_at FROM sessions WHERE role = ? "
-                "ORDER BY started_at DESC, rowid DESC", (role,)).fetchall()
-        events = [(f["at"], None, f) for f in reversed(failures)] + \
-                 [(parse_time(s["started_at"]), s, None) for s in rows if s["name"] not in failed]
-        events.sort(key=lambda e: e[0], reverse=True)  # stable: ties keep this order
-        streak = []
-        for at, s, f in events:
-            if f is not None:
-                if reset is not None and at < reset:
+        failed = {f["session"] for f in failures}
+        sessions, done = [], None
+        with msm.transaction(self.cfg.db) as m:  # newest end first; ties: the newest row
+            for r in m.db.execute("SELECT name, status, started_at, ended_at FROM sessions "
+                                  "WHERE role = ? AND status != 'active' ORDER BY "
+                                  "COALESCE(ended_at, started_at) DESC, rowid DESC", (role,)):
+                if r["name"] in failed:
+                    continue
+                ended = parse_time(r["ended_at"] or r["started_at"])
+                if reset is not None and ended <= reset:
                     break
-                streak.append({"name": f["session"], "ended": at, "error": f["error"],
-                               "first": f["first"], "failed": True})
-                continue
-            if s["status"] == "active":
-                if (self.now - at).total_seconds() > window:
-                    break  # a launch that outlived the window
-                continue   # it may still die quickly (trial)
-            # A row a crash or migration left without ended_at ended at its start.
-            ended = parse_time(s["ended_at"] or s["started_at"])
-            if s["status"] != "expired" or (reset is not None and ended <= reset) or \
-                    (ended - at).total_seconds() > window:
-                break
-            streak.append({"name": s["name"], "ended": ended, "error": None, "first": None,
-                           "failed": False})
-        return streak
-
-    def trial(self, role, after):
-        """R401: the hold's trial launch: the active session of role started after
-        `after` (the streak's newest death) that may still die quickly; or None when
-        there is none, or when one of them has outlived LAUNCH_FAIL_WINDOW, which
-        ends the trial (the role launches as usual)."""
-        window = self.cfg.int("LAUNCH_FAIL_WINDOW", 900)
-        with msm.transaction(self.cfg.db) as m:
-            rows = m.db.execute("SELECT name, started_at FROM sessions WHERE role = ? "
-                                "AND status = 'active'", (role,)).fetchall()
-        young = None
-        for s in rows:
-            started = parse_time(s["started_at"])
-            if started <= after:
-                continue
-            if (self.now - started).total_seconds() > window:
-                return None
-            young = young or s["name"]
-        return young
+                if r["status"] == "done":
+                    done = ended
+                    break
+                sessions.append({"name": r["name"], "ended": ended, "error": None, "first": None})
+        # A failed launch in the resume's own second, or the done session's, counts: it
+        # is stamped when it fails, after them.
+        fails = [{"name": f["session"], "ended": f["at"], "error": f["error"] or "unknown",
+                  "first": f["first"]} for f in failures
+                 if (reset is None or f["at"] >= reset) and (done is None or f["at"] >= done)]
+        return sorted(fails + sessions, key=lambda d: d["ended"], reverse=True)  # stable
 
     def held(self, role):
-        """R401: True while role's launches are held after LAUNCH_FAIL_LIMIT quick
-        deaths in a row: for LAUNCH_BACKOFF seconds after the newest, doubling with
-        each further one, up to LAUNCH_BACKOFF_MAX; then one trial launch, held
-        again while it runs, until it outlives the window. The operator is notified
-        once per streak (critical, R300)."""
-        limit = self.cfg.int("LAUNCH_FAIL_LIMIT", 3)
-        if limit <= 0:
-            return False
-        streak = self.streaks[role] = self.quick_deaths(role)
-        prefix = f"launch-held-{role}-"
-        if len(streak) < limit:
+        """R401: True while role's launches are held: for LAUNCH_BACKOFF seconds after
+        its newest strike, doubled for each earlier strike in a row (0: no hold). At
+        LAUNCH_STRIKE_LIMIT strikes in a row (0: no limit) the loop is stopped, or, for
+        a schedule's role, the schedule disabled, with a critical notice (R300)."""
+        streak = self.streaks[role] = self.strikes(role)
+        prefix = f"launch-held-{role}:"  # `:` ends a role, so `ab`'s are never `ab-c`'s
+        if not streak:
             notify.forget(self.cfg, prefix)
             return False
-        cap = self.cfg.int("LAUNCH_BACKOFF_MAX", 1800)
-        wait = min(self.cfg.int("LAUNCH_BACKOFF", 180) * 2 ** min(len(streak) - limit, 32),
-                   cap)
-        retry = streak[0]["ended"] + timedelta(seconds=min(max(wait, 0), 10 ** 9))
+        limit = self.cfg.int("LAUNCH_STRIKE_LIMIT", 8)
+        if limit > 0 and len(streak) >= limit:
+            self.struck_out(role, streak, f"{prefix}{streak_id(streak)}:{len(streak)}")
+        backoff = self.cfg.int("LAUNCH_BACKOFF", 30)
+        if backoff <= 0:
+            return False
+        wait = min(backoff * 2 ** min(len(streak) - 1, 40), MAX_HOLD)
+        retry = streak[0]["ended"] + timedelta(seconds=wait)
         if self.now >= retry:
-            trial = self.trial(role, streak[0]["ended"])
-            if trial is None:
-                return False
-            log(f"launch {role} held: {len(streak)} quick deaths, trial {trial} running")
-            return True
-        newest = streak[0]
-        when = f"{newest['ended']:%Y-%m-%dT%H:%M:%SZ}"
-        if newest["failed"]:  # the cause is in the launch error, not an agent's log
-            what = f"a launch that failed at {when}" + \
-                (f" ({newest['name']})" if newest["name"] else "")
-            advice = (f"The launch error: {newest['error'] or 'unknown'}. Check it, "
-                      "and fix its cause.")
-        else:
-            what = newest["name"]
-            advice = ("Check the agent's log and what it needs to start, such as its "
-                      "credentials.")
-        self.notice(f"{role} launches held: {len(streak)} quick deaths",
-                    f"The last {len(streak)} {role} launches failed, or their sessions "
-                    f"expired within {self.cfg.int('LAUNCH_FAIL_WINDOW', 900)} seconds of "
-                    f"their launch (the newest: {what}). The Dispatcher holds {role} "
-                    f"launches, for up to {cap} seconds after each quick death, then "
-                    f"launches one at a time until one lives longer. {advice}", "critical",
-                    key=prefix + streak_id(streak))  # the streak's first: once per streak
-        log(f"launch {role} held: {len(streak)} quick deaths, retry after "
+            return False
+        log(f"launch {role} held: {len(streak)} strikes, retry after "
             f"{retry:%Y-%m-%dT%H:%M:%SZ}")
         return True
 
-    def launch(self, role):
-        """R148-R151, R325, R401. Returns True if launched."""
-        if self.at_agent_limit() or self.held(role):
+    def struck_out(self, role, streak, key):
+        """R401: LAUNCH_STRIKE_LIMIT strikes of role in a row: stop the loop, or disable
+        the role's schedule, once for each streak and length (key), whether or not the
+        notice is delivered (a schedule the operator enables again is disabled again
+        only at its next strike); the notice is sent until delivered."""
+        acted = struck_out_key(self.cfg, role) == key
+        if acted and (key in notify._load(self.cfg) or any(n[3] == key for n in self.notices)):
+            return  # done for this strike
+        with msm.transaction(self.cfg.db) as m:
+            schedule = m.one("SELECT enabled FROM schedules WHERE name = ?", role) is not None
+            if not acted:
+                if schedule:
+                    m.schedule_update(role, {"enabled": False})
+                else:
+                    m.loop_stop(f"launch backoff: {len(streak)} strikes of {role} in a row")
+        if not acted:
+            record_struck_out(self.cfg, role, key)
+            log(f"launch {role}: {len(streak)} strikes in a row; "
+                + ("schedule disabled" if schedule else "loop stopped"))
+        newest = streak[0]
+        what = (f"The Dispatcher disabled the schedule {role}; enable it again once fixed."
+                if schedule else "The Dispatcher stopped the loop; `10km resume` once fixed.")
+        if newest["error"]:  # a failed launch: the cause is in its error
+            cause = f"The newest, a launch, failed: {newest['error']}."
+        else:
+            cause = (f"The newest, {newest['name']}, ended without being done: check its "
+                     "agent's log, and what the agent needs to start, such as its credentials.")
+        self.notice(f"{role}: {len(streak)} strikes in a row",
+                    f"The last {len(streak)} {role} launches failed, or their sessions ended "
+                    f"without being done. {what} {cause}", "critical", key=key)
+
+    def launch(self, role, schedule=None):
+        """R148-R151, R325, R401; a schedule's prompt run (R418). Returns True if
+        launched."""
+        who = role  # R401: per role, a schedule's included
+        if self.at_agent_limit() or self.held(who):
             return False
         session = None
         for _ in range(3):
@@ -262,21 +239,23 @@ class Pass:
                     continue
                 if e.code != msm.EPERM:
                     log(f"launch {role} failed: {e.code} {e.message}")
-                    self.failed(role, e.message)
+                    self.failed(who, e.message)
                 return False
         if session is None:
             return False
         name, directory = session["name"], session["working_directory"]
         prompt_file = os.path.join(directory, "prompt.txt")
         try:
+            text = self.prompt(role, session, schedule)
             with open(prompt_file, "w", encoding="utf-8") as f:
-                f.write(self.prompt(role, session))
+                f.write(text)
         except (OSError, ValueError) as e:
             log(f"launch {role} failed: prompt not written: {e}")
-            self.failed(role, f"prompt not written: {e}", name)
+            self.failed(who, f"prompt not written: {e}", name)
             sessions.close(self.cfg, name)
             return False
-        first_message = (f"You are the 10km {role} session {name}. Your worktrees are in "
+        what = f"{role} session {name}"
+        first_message = (f"You are the 10km {what}. Your worktrees are in "
                          f"{directory}. Read your instructions in {prompt_file} and follow them.")
         env = self.agent_env(name, prompt_file, first_message, directory)
         # If this pass dies after launching but before recording the real handle,
@@ -288,13 +267,19 @@ class Pass:
                                           os.path.join(directory, "agent.log"))
         except Exception as e:  # a launcher failure must not stop the pass
             log(f"launch {role} failed: {e}")
-            self.failed(role, f"launcher: {e}", name)
+            self.failed(who, f"launcher: {e}", name)
             sessions.close(self.cfg, name)
             return False
         with msm.transaction(self.cfg.db) as m:
             m.session_update(name, {"handle": handle})
+            if schedule is not None:
+                self.started(m, schedule, name)
         log(f"launched {name} ({handle})")
         return True
+
+    def started(self, m, schedule, name):
+        """R416: record a schedule's run, once launched."""
+        m.schedule_started(schedule["name"], self.now)
 
     def failed(self, role, error, session=None):
         """R401: record a failed launch, newer than the streak held() found, so it
@@ -303,13 +288,22 @@ class Pass:
                               self.now if self.fixed else None,  # None: when it fails
                               streak_id(self.streaks.get(role) or []) or None)
 
-    def prompt(self, role, session):
-        parts = [f"Session: {session['name']}\nWorktrees: {session['working_directory']}\n"
+    def prompt(self, role, session, schedule=None):
+        """The common prompt and the role's; for a schedule's run, its prompt file
+        (R418), relative to the central loop worktree, which must exist (OSError)."""
+        parts = [f"Session: {session['name']}\nRole: {role}\n"
+                 f"Worktrees: {session['working_directory']}\n"
                  f"Repos: {', '.join(self.cfg.repos())}\n"]
-        prompts = os.path.join(self.cfg.central, "loop", "prompts")
-        for name in ("common.md", f"{role}.md"):
-            path = os.path.join(prompts, name)
-            if os.path.exists(path):
+        loop = os.path.join(self.cfg.central, "loop")
+        paths = [os.path.join(loop, "prompts", "common.md")]
+        own = None
+        if schedule is not None:
+            own = os.path.join(loop, schedule["prompt"])
+            paths.append(own)
+        else:
+            paths.append(os.path.join(loop, "prompts", f"{role}.md"))
+        for path in paths:
+            if path == own or os.path.exists(path):
                 with open(path, encoding="utf-8", errors="replace") as f:
                     parts.append(f.read())
         return "\n".join(parts)
@@ -338,40 +332,56 @@ class Pass:
                    PYTHONPATH=os.pathsep.join(p for p in (code, env.get("PYTHONPATH")) if p))
         return env
 
-    # --- auditor -----------------------------------------------------------
-    def auditor_due(self, m):
-        """R145-R147."""
-        closed = m.list("cycle", '{"status": "closed"}')
-        if not closed:
-            return False
-        audits = m.list("audit")
-        last = max((parse_time(a["created_at"]) for a in audits), default=None)
-        since = [c for c in closed if c.get("curated_at")
-                 and (last is None or parse_time(c["curated_at"]) > last)]
-        limit = self.cfg.int("AUDIT_CYCLES_LIMIT", 0)
-        if limit > 0 and len(since) >= limit:
-            return True
-        at = self.cfg.get("AUDIT_TIME", "")
-        if at:
-            trigger = self.daily_trigger(at, self.cfg.get("AUDIT_TIMEZONE") or "UTC")
-            if trigger is not None and (last is None or last < trigger):
+    # --- schedules ---------------------------------------------------------
+    def cycles_due(self, m):
+        """R416: an enabled schedule with `@cycles N` is due now once the loop's current
+        cycle is N past its last run's (its session's `cycle`; a session without one,
+        the cycle when it started), or, without a last run, past the cycle when the
+        schedule was created; unless it is due sooner already."""
+        current = m.loop()["current_cycle"]
+        for s in m.list("schedule", '{"enabled": true}'):
+            n = cron.cycles(s["times"])
+            if n is None or (s["due_at"] and parse_time(s["due_at"]) <= self.now):
+                continue
+            last = s["last_session"] and m.one(
+                "SELECT cycle, started_at FROM sessions WHERE name = ?", s["last_session"])
+            if last:
+                base = last["cycle"] if last["cycle"] is not None else m.cycle_at(last["started_at"])
+            else:
+                base = m.cycle_at(s["created_at"])
+            if current >= base + n:
+                m.schedule_set_due(s["name"], self.now)
+
+    def due_schedules(self, m):
+        """R417, R325: the due schedules, in the order this pass tries them. Due: enabled, due_at passed, no
+        open run of it, and its prompt file in the central loop worktree (R418). The longest
+        overdue first; a failing schedule is held by the launch backoff (R401)."""
+        rows = []
+        for s in m.list("schedule", '{"enabled": true}'):
+            if not s["due_at"] or parse_time(s["due_at"]) > self.now:
+                continue
+            if m.open_run(s):
+                continue
+            if not self.prompt_ready(s):
+                continue
+            rows.append((s["due_at"], s["name"], s))
+        return [r[2] for r in sorted(rows, key=lambda r: r[:2])]
+
+    def run_one(self, candidates):
+        """R417: start the first of `candidates` that can start (one that can't, say
+        held or at the agent limit, doesn't hold up the others); True once one has."""
+        for schedule in candidates:
+            if self.run_schedule(schedule):
                 return True
         return False
 
-    def daily_trigger(self, at, zone):
-        """Today's AUDIT_TIME in AUDIT_TIMEZONE, as a UTC datetime."""
-        try:
-            hour, minute = (int(x) for x in at.split(":"))
-            tz = ZoneInfo(zone)
-        except Exception:
-            self.notice("Bad AUDIT_TIME or AUDIT_TIMEZONE", f"{at!r} {zone!r}", key="bad-audit-time")
-            return None
-        local = self.now.astimezone(tz)
-        trigger = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if trigger > local:
-            trigger = (local - timedelta(days=1)).replace(hour=hour, minute=minute,
-                                                          second=0, microsecond=0)
-        return trigger.astimezone(timezone.utc)
+    def prompt_ready(self, schedule):
+        """R418: a prompt run starts only once its file is in the central loop worktree
+        (a merged session added it); until then it stays due. Not a failed launch."""
+        return os.path.isfile(os.path.join(self.cfg.central, "loop", schedule["prompt"]))
+
+    def run_schedule(self, schedule):
+        return self.launch(schedule["name"], schedule)  # R417: its name is its role
 
     # --- the pass ----------------------------------------------------------
     def check_database(self):
@@ -389,31 +399,17 @@ class Pass:
         budget.check(self.cfg, self.notice, log)  # R375: may stop the loop
         with msm.transaction(self.cfg.db) as m:
             loop = m.loop_get()
-            auditor = not loop["stopped"] and self.auditor_due(m)
-            first = auditor and not self.auditor_failed(m)
+            self.cycles_due(m)
+            due = self.due_schedules(m)
         if loop["stopped"]:
             return
-        if first:  # R325: so a due audit runs even at MAX_CONCURRENT_AGENTS=1
-            self.launch("auditor")
+        self.run_one(due)  # R325: before the Curator, so one runs even at MAX_CONCURRENT_AGENTS=1
         self.launch("curator")
         if loop["phase"] == "plan":
             self.launch("planner")
         elif loop["phase"] == "execute":
             while self.launch("worker"):
                 pass
-        if auditor and not first:  # last, after one that left no audit (R325)
-            self.launch("auditor")
-
-    @staticmethod
-    def auditor_failed(m):
-        """Whether an Auditor session ended (done or expired) after the last audit was
-        created, or with none yet: it left no audit, so the next one waits its turn."""
-        last = m.one("SELECT MAX(created_at) AS t FROM audits")["t"]
-        ended = m.one("SELECT MAX(ended_at) AS t FROM sessions WHERE role = 'auditor' "
-                      "AND ended_at IS NOT NULL")["t"]
-        if ended is None:
-            return False
-        return last is None or parse_time(ended) > parse_time(last)
 
     def flush(self):
         for title, body, priority, key in self.notices:
@@ -424,8 +420,8 @@ LAUNCH_RESET = "launch-reset.json"
 
 
 def reset_launches(cfg, now=None):
-    """R401: record that the operator stopped the agents or resumed the loop now, so
-    sessions that ended until then count in no launch backoff streak."""
+    """R401: record that the loop was resumed (`10km resume`) now, which ends every
+    launch backoff streak."""
     stamp = f"{now or datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
     path = os.path.join(cfg.state_dir, LAUNCH_RESET)
     try:
@@ -446,13 +442,47 @@ def launches_reset(cfg):
         return None
 
 
+MAX_HOLD = 10 ** 9  # seconds: a longer hold would overflow a datetime
+LAUNCH_STRUCK = "launch-struck.json"
+
+
+def _read_struck(cfg):
+    try:
+        with open(os.path.join(cfg.state_dir, LAUNCH_STRUCK), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def struck_out_key(cfg, role):
+    """R401: the key (streak and length) of role's streak that the Dispatcher last
+    stopped the loop or disabled its schedule at, or None."""
+    return _read_struck(cfg).get(role)
+
+
+def record_struck_out(cfg, role, key):
+    """R401: record that the Dispatcher acted at role's streak `key`. Only the
+    Dispatcher writes it, under its lock. Never raises."""
+    path = os.path.join(cfg.state_dir, LAUNCH_STRUCK)
+    data = _read_struck(cfg)
+    data[role] = key
+    try:
+        os.makedirs(cfg.state_dir, exist_ok=True)
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(path + ".new", path)
+    except OSError as e:
+        log(f"launch backoff action not recorded: {e}")
+
+
 LAUNCH_FAILURES = "launch-failures.json"
-KEPT_FAILURES = 100  # per role: more than any streak needs to reach LAUNCH_BACKOFF_MAX
+KEPT_FAILURES = 100  # per role: more than a streak needs to reach LAUNCH_STRIKE_LIMIT
 
 
 def streak_id(streak):
     """R401: what names a streak (newest first), for its notice's key: its first
-    quick death's session, or the time it failed; a failed launch that extended a
+    strike's session, or the time it failed; a failed launch that extended a
     streak carries that streak's id ("first"). "" for none."""
     if not streak:
         return ""

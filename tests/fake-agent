@@ -48,7 +48,7 @@ s=$SESSION
 dir="$LOOP_ROOT/$s"
 projects=$(repos | sed 1d)
 
-key=$(tr 'a-z-' 'A-Z_' <<<"${s%-*}")  # CYCLE1_WORKER2, AUDITOR1
+key=$(tr 'a-z-' 'A-Z_' <<<"${s%-*}")  # CYCLE1_WORKER2, SCHEDULE_AUDITOR_1
 numbered=${key#CYCLE*_}               # WORKER2
 mode=
 for v in "FAKE_$key" "FAKE_$numbered" "FAKE_${numbered%%[0-9]*}" "FAKE_${key%%_*}"; do
@@ -134,12 +134,11 @@ case $s in
     done
     give_up
     "$MSM" session done "$s" >/dev/null ;;
-  auditor*)
+  schedule-auditor-*)
     give_up
     echo "- smoke learning" >>"$dir/loop/LEARNINGS.md"
     git -C "$dir/loop" add LEARNINGS.md
     git -C "$dir/loop" commit -q -m "Add learning"
-    "$MSM" audit create '{"period": {"from": "start", "to": "now"}, "summary": "ok"}' >/dev/null
     "$MSM" session done "$s" >/dev/null ;;
   *-curator-*)
     give_up

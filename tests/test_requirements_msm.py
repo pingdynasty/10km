@@ -79,11 +79,16 @@ class MsmCase(unittest.TestCase):
 class TestInit(MsmCase):
     def test_init_sets_counters_phase_curate_and_stopped(self):  # R39 R85
         loop = self.loop()
-        self.assertEqual({k: loop[k] for k in ("current_cycle", "last_audit", "last_issue",
+        self.assertEqual({k: loop[k] for k in ("current_cycle", "last_issue",
                                                "phase", "stopped")},
-                         {"current_cycle": 0, "last_audit": 0, "last_issue": 0,
+                         {"current_cycle": 0, "last_issue": 0,
                           "phase": "curate", "stopped": True})
         self.assertNotIn("empty_cycles", loop)
+        self.assertNotIn("last_audit", loop)
+        auditor = self.ok("schedule", "get", "auditor")  # R414
+        self.assertEqual((auditor["times"], auditor["timezone"], auditor["prompt"], auditor["enabled"]),
+                         (["0 7 * * *"], None, "prompts/auditor.md", True))
+        self.assertTrue(auditor["due_at"].endswith("T07:00:00Z"))
         self.fails(2, "init")
 
 
@@ -237,9 +242,9 @@ class TestLoopRecord(MsmCase):
         self.ok("loop", "start")
         self.assertEqual(self.ok("loop", "update", '{"reason": "note"}')["reason"], "note")
         before = self.loop()
-        fields = ("phase", "stopped", "current_cycle", "last_audit", "last_issue")
+        fields = ("phase", "stopped", "current_cycle", "last_issue")
         for field, value in (("phase", "curate"), ("stopped", True), ("current_cycle", 5),
-                             ("last_audit", 5), ("last_issue", 5)):
+                             ("last_issue", 5)):
             with self.subTest(field=field):
                 self.fails(1, "loop", "update", json.dumps({field: value}))
         after = self.loop()
@@ -486,9 +491,8 @@ class TestStoppedLoop(MsmCase):
         self.ok("loop", "start")
         a = self.ok("session", "create", "auditor")["name"]
         self.stop()
-        audit = self.as_agent(a, "audit", "create", json.dumps(
-            {"period": {"from": "a", "to": "b"}, "summary": "s"}))
-        self.assertEqual(audit["id"], 1)
+        self.as_agent(a, "schedule", "update", "auditor", '{"timeout": 600}')
+        self.as_agent(a, "issue", "create", '{"type": "backlog", "title": "t"}')
         self.env["LOOP_SESSION"] = a
         self.fails(2, "loop", "resume")
         self.fails(2, "loop", "update", '{"reason": "x"}')
@@ -497,7 +501,7 @@ class TestStoppedLoop(MsmCase):
         self.assertTrue(self.loop()["stopped"])
 
 
-class TestIssuesAndAudits(MsmCase):
+class TestIssues(MsmCase):
     def test_issue_get_and_update(self):  # R55 R57 R59
         i = self.ok("issue", "create", json.dumps({
             "type": "backlog", "title": "t", "urgent_if": "never", "branch": "b"}))
@@ -524,20 +528,9 @@ class TestIssuesAndAudits(MsmCase):
         self.fails(1, "loop", "update", '{"last_issue": 0}')  # R61
         self.assertEqual(self.ok("loop", "get")["last_issue"], 4)
 
-    def test_audit_create_get_list_update_remove(self):  # R55 R59 R84
-        self.ok("loop", "start")
-        a = self.ok("audit", "create", json.dumps({"period": {"from": "a", "to": "b"},
-                                                   "summary": "s"}))
-        self.assertEqual((a["id"], a["period"]), (1, {"from": "a", "to": "b"}))
-        self.assertIsNotNone(a["created_at"])
-        self.assertEqual(self.ok("loop", "get")["last_audit"], 1)
-        self.assertEqual(self.ok("audit", "create", json.dumps(
-            {"period": {"from": "b", "to": "c"}, "summary": "s2"}))["id"], 2)
-        self.assertEqual(self.ok("audit", "get", "1")["summary"], "s")
-        self.assertEqual(self.ok("audit", "update", "1", '{"summary": "s1"}')["summary"], "s1")
-        self.assertEqual([x["id"] for x in self.ok("audit", "list")], [1, 2])
-        self.ok("audit", "remove", "1")
-        self.fails(3, "audit", "get", "1")
+    def test_audit_is_no_resource(self):  # R55
+        self.fails(1, "audit", "list")
+        self.fails(1, "audit", "create", '{"period": {"from": "a", "to": "b"}, "summary": "s"}')
 
 
 class TestResults(MsmCase):
@@ -552,18 +545,17 @@ class TestResults(MsmCase):
         err = json.loads(self.fails(3, "session", "get", "nope"))
         self.assertEqual(err["code"], 3)
 
-    def test_records_have_the_fields_of_the_state_block(self):  # R95 R96 R97 R98 R99 R100
+    def test_records_have_the_fields_of_the_state_block(self):  # R95 R96 R97 R98 R99 R415
         self.ok("loop", "start")
         planner = self.plan("a")
         issue = self.ok("issue", "create", '{"type": "backlog", "title": "t"}')
-        audit = self.ok("audit", "create", '{"period": {"from": "a", "to": "b"}, "summary": "s"}')
+        schedule = self.ok("schedule", "get", "auditor")
         cycle = self.ok("cycle", "get")
         expected = {
-            "loop": (self.loop(), "current_cycle last_audit last_issue phase stopped reason "
-                                  "updated_at"),
+            "loop": (self.loop(), "current_cycle last_issue phase stopped reason updated_at"),
             "session": (self.ok("session", "get", planner),
-                        "name role cycle status handle working_directory started_at ended_at closed "
-                        "cost_usd credits agent_log"),
+                        "name role cycle status handle working_directory kind started_at ended_at "
+                        "closed cost_usd credits agent_log"),
             "cycle": (cycle, "id status planner_session planned_at headline report "
                              "curator_session curated_at"),
             "task": (cycle["tasks"][0], "id cycle shortname instructions branch session report "
@@ -571,7 +563,8 @@ class TestResults(MsmCase):
             "issue": (issue, "id type title description assigner_session assigner_role "
                              "assignee_role severity urgent_if status branch created_at "
                              "answered_at resolved_at resolution"),
-            "audit": (audit, "id period summary created_at"),
+            "schedule": (schedule, "name times timezone prompt timeout enabled due_at "
+                                   "last_session created_at"),
         }
         for kind, (record, fields) in expected.items():
             with self.subTest(kind=kind):

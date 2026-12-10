@@ -23,21 +23,20 @@ import sessionfixtures
 
 READ_TOOLS = (
     "loop.live", "loop.changes", "loop.schema", "cycles.list", "cycles.get", "tasks.get",
-    "issues.list", "issues.get", "audits.list", "audits.get", "sessions.get", "sessions.search", "sessions.worktrees",
+    "issues.list", "issues.get", "schedules.list", "schedules.get", "sessions.get", "sessions.search", "sessions.worktrees",
     "sessions.log", "sessions.terminal_read",
     "sessions.timeline", "metrics.buckets", "docs.get", "repos.status", "status.report",
     "status.get",
 )
 
 # What mtv 0.1's page asks for (mtv/static/index.html and mtv/data.py at v0.1.0):
-# pages of 50, every audit, the whole agent.log tail and timeline, every bucket.
+# pages of 50, the whole agent.log tail and timeline, every bucket.
 MTV_LIMITS = (
     ("cycles.list", {"offset": 0, "limit": 50}),
     ("cycles.list", {"q": "work", "offset": 0, "limit": 50}),
     ("issues.list", {"type": "all", "status": "all", "q": "", "offset": 0, "limit": 50}),
     ("issues.list", {"type": "escalation", "status": "open", "assignee_role": "operator",
                      "offset": 0, "limit": 50}),
-    ("audits.list", {"limit": 500}),
     ("sessions.timeline", {"from": 0, "limit": 3000}),
     ("sessions.search", {"offset": 0, "limit": 50}),   # mtv 0.2's Sessions page
     ("metrics.buckets", {"by": "cycle"}),
@@ -139,7 +138,7 @@ def _with_terminal(root):
 
 def required(tool):
     """The arguments a tool can't be called without; None for the tools with none."""
-    return {"cycles.get": "id", "tasks.get": "id", "issues.get": "id", "audits.get": "id",
+    return {"cycles.get": "id", "tasks.get": "id", "issues.get": "id", "schedules.get": "name",
             "sessions.get": "name", "sessions.worktrees": "name", "sessions.log": "name",
             "sessions.terminal_read": "name", "docs.get": "name"}.get(tool)
 
@@ -153,7 +152,7 @@ def calls(root):
     out += [("cycles.get", {"id": i}) for i in _rows(root, "select id from cycles order by id")]
     out += [("tasks.get", {"id": i}) for i in _rows(root, "select id from tasks order by id")]
     out += [("issues.get", {"id": i}) for i in _rows(root, "select id from issues order by id")]
-    out += [("audits.get", {"id": i}) for i in _rows(root, "select id from audits order by id")]
+    out += [("schedules.get", {"name": n}) for n in _rows(root, "select name from schedules order by name")]
     sessions = (_rows(root, "select name from sessions order by name") + _usage_sessions(root)
                 + _cancelled(root))
     for name in dict.fromkeys(sessions):
@@ -171,6 +170,6 @@ def calls(root):
 
 def unknown_ids():
     return (("cycles.get", {"id": 999999}), ("tasks.get", {"id": UNKNOWN}),
-            ("issues.get", {"id": 999999}), ("audits.get", {"id": 999999}),
+            ("issues.get", {"id": 999999}), ("schedules.get", {"name": UNKNOWN}),
             ("sessions.get", {"name": UNKNOWN}), ("sessions.worktrees", {"name": UNKNOWN}),
             ("sessions.terminal_read", {"name": UNKNOWN}))

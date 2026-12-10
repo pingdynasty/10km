@@ -47,6 +47,7 @@ class ScriptLoop:
         testenv.loop_repo(os.path.join(self.central, "loop"))
         testenv.project_repo(os.path.join(self.central, "project"))
         self.ok("init")
+        testenv.quiet_auditor(self.db)
 
     def set(self, **values):
         """10km settings into config.json (they stay), the rest into the environment."""
@@ -216,7 +217,7 @@ class TestSessionScript(ScriptCase):
         self.assertRegex(w2, rf"^cycle1-worker2-{SUFFIX}$")
         self.assertEqual(self.loop.msm("task", "get", "--session", w1)["shortname"], "a")
         self.assertEqual(self.loop.msm("task", "get", "--session", w2)["shortname"], "b")
-        self.assertRegex(self.loop.session("auditor")["name"], rf"^auditor1-{SUFFIX}$")
+        self.assertRegex(self.loop.session("auditor")["name"], rf"^schedule-auditor-1-{SUFFIX}$")
 
     @testenv.slow
     def test_precondition_failures_exit_with_msm_code_and_leave_nothing(self):
@@ -276,7 +277,7 @@ class TestSessionScript(ScriptCase):
         self.assertEqual((crashed["status"], crashed.get("handle")), ("active", None))
         self.assertError(self.loop.run("session", "curator"), 2)  # it still holds the role
         # The Dispatcher times the handle-less session out, and launches a new Curator.
-        self.loop.ok("dispatch", env={"CURATOR_TIMEOUT": "-1"})
+        self.loop.ok("dispatch", env={"CURATOR_TIMEOUT": "-1", "LAUNCH_BACKOFF": "0"})  # R401
         curators = {s["name"]: s for s in self.loop.sessions("curator")}
         self.assertEqual(curators.pop(crashed["name"])["status"], "expired")
         [new] = curators.values()
@@ -708,7 +709,8 @@ class TestDispatchScript(ScriptCase):
         [first] = self.loop.sessions("planner")
         self.assertTrue(wait_for(lambda: os.path.exists(
             os.path.join(first["working_directory"], "ready"))))
-        out = self.dispatch(LOOP_AGENT=agent, PLANNER_TIMEOUT="-1", KILL_GRACE="10")
+        out = self.dispatch(LOOP_AGENT=agent, PLANNER_TIMEOUT="-1", KILL_GRACE="10",
+                            LAUNCH_BACKOFF="0")  # relaunched at once: no hold (R401)
         self.assertIn(f"expired {first['name']} (timed out)", out)
         self.assertTrue(os.path.exists(os.path.join(first["working_directory"], "term.txt")))
         planners = {s["name"]: s["status"] for s in self.loop.sessions("planner")}
@@ -751,7 +753,8 @@ class TestDispatchScript(ScriptCase):
         self.assertEqual(self.loop.sessions(), [])
         self.assertEqual(self.loop.branches("loop"), ["main"])
         self.assertEqual(sorted(os.listdir(self.loop.root)), [".10km", "central"])
-        self.dispatch(LOOP_AGENT="sleep 30")  # once fixed, the next pass launches
+        # Once fixed, the next pass launches (no launch backoff hold: R401).
+        self.dispatch(LOOP_AGENT="sleep 30", LAUNCH_BACKOFF="0")
         self.assertEqual(len(self.loop.sessions("planner")), 1)
 
     def test_taken_branch_names_are_retried_then_given_up(self):

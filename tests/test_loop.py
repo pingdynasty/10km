@@ -41,6 +41,7 @@ class LoopCase(unittest.TestCase):
         testenv.loop_repo(self.cfg.repo_path("loop"))
         testenv.project_repo(self.cfg.repo_path("project"))
         init.run(self.cfg)
+        testenv.quiet_auditor(self.cfg.db)
 
     def tearDown(self):
         try:
@@ -141,15 +142,15 @@ class TestSettingsFiles(LoopCase):
         self.assertEqual((cfg["BACKLOG_SIZE"], cfg.source("BACKLOG_SIZE")), ("9", "config.json"))
         self.assertEqual((cfg["MAX_TASKS_PER_CYCLE"], cfg.source("MAX_TASKS_PER_CYCLE")),
                          ("5", "config.json"))
-        self.assertEqual((cfg["AUDIT_TIME"], cfg.source("AUDIT_TIME")), ("07:00", "defaults.env"))
+        self.assertEqual((cfg["HISTORY_LOGS"], cfg.source("HISTORY_LOGS")), ("off", "defaults.env"))
         self.assertEqual(cfg.source("NO_SUCH"), None)
         for name in ("GATE_WAIT", "WORKER_GATES", "PROJECT_TOOL", "PATH", "HOME"):
             self.assertNotIn(name, cfg)  # loop.env's, and the environment's, aren't settings
         with mock.patch.dict(os.environ, GATE_WAIT="7", MAX_TASKS_PER_CYCLE="8",
-                             AUDIT_TIME="09:00", WORKER_GATES="env"):
+                             HISTORY_LOGS="on", WORKER_GATES="env"):
             cfg = config.load()
             env, error = config.launch_env(cfg, os.environ)
-        self.assertEqual((cfg["MAX_TASKS_PER_CYCLE"], cfg["AUDIT_TIME"]), ("5", "07:00"))
+        self.assertEqual((cfg["MAX_TASKS_PER_CYCLE"], cfg["HISTORY_LOGS"]), ("5", "off"))
         self.assertNotIn("WORKER_GATES", cfg)
         self.assertIsNone(error)
         self.assertEqual((env["PROJECT_TOOL"], env["GATE_WAIT"], env["WORKER_GATES"]),
@@ -320,10 +321,10 @@ class TestAgentEnvironment(LoopCase):
             self.assertEqual({k: env[k] for k in (
                 "BACKLOG_SIZE", "MAX_TASKS_PER_CYCLE", "HISTORY_LOGS",
                 "SESSION_TIMEOUT", "PLANNER_TIMEOUT", "WORKER_TIMEOUT", "BUDGET_TOTAL",
-                "AUDIT_TIME")}, {
+                "LAUNCH_STRIKE_LIMIT")}, {
                 "BACKLOG_SIZE": "7", "MAX_TASKS_PER_CYCLE": "0",
                 "HISTORY_LOGS": "off", "SESSION_TIMEOUT": "600", "PLANNER_TIMEOUT": "600",
-                "WORKER_TIMEOUT": "60", "BUDGET_TOTAL": "10", "AUDIT_TIME": "07:00"})
+                "WORKER_TIMEOUT": "60", "BUDGET_TOTAL": "10", "LAUNCH_STRIKE_LIMIT": "8"})
             for name in ("NOTIFY_CMD", "WORKER_AGENT", "LOOP_AGENT", "LAUNCHER"):
                 self.assertNotIn(name, env)  # commands, which may hold secrets
             env = opsessions.operator_env(cfg, "s1", "go", one_shot=True, base={"PATH": "/caller"})
@@ -414,7 +415,7 @@ class TestConfigSet(LoopCase):
             configcmd.check(self.cfg, "NO_SUCH", "x")
         self.assertIn("unknown setting NO_SUCH", str(e.exception))
         for name in ("AGENT_PATH", "LOOP_AGENT", "OPERATOR_AGENT", "WORKER_TIMEOUT", "NOTIFY_CMD",
-                     "LAUNCHER", "BUDGET_TOTAL", "AUDIT_TIME", "HISTORY_LOGS"):
+                     "LAUNCHER", "BUDGET_TOTAL", "LAUNCH_STRIKE_LIMIT", "HISTORY_LOGS"):
             configcmd.check(self.cfg, name, "1")  # the operator's
 
     def test_unset_returns_a_setting_to_its_default(self):  # R371
@@ -855,7 +856,8 @@ class TestDispatch(LoopCase):
         self.assertEqual(self.sessions("curator"), [])
         self.assertEqual([s["status"] for s in self.sessions("curator", closed=True)], ["expired"])
         self.assertEqual([n for n in os.listdir(self.root) if n.startswith("cycle")], [])
-        dispatch.run_pass(self.cfg)  # the next pass launches normally
+        # The next pass launches normally (once no launch backoff holds it: R401).
+        dispatch.run_pass(self.reload(LAUNCH_BACKOFF="0"))
         [cur] = self.sessions("curator")
         self.assertTrue(cur["handle"].startswith("process:"))
 
@@ -937,93 +939,6 @@ class TestDispatch(LoopCase):
         self.assert_unreadable_notice()
         with self.m() as m:
             self.assertEqual([s["role"] for s in m.list("session")], ["operator"])
-
-
-class TestLaunchOrder(LoopCase):
-    def test_a_due_auditor_launches_first(self):  # R325
-        self.start_loop()
-        order = []
-        p = dispatch.Pass(self.reload(MAX_CONCURRENT_AGENTS="1"))
-        with mock.patch.object(p, "auditor_due", return_value=True), \
-                mock.patch.object(p, "launch", side_effect=lambda role: order.append(role) and False):
-            p.run()
-        self.assertEqual(order, ["auditor", "curator", "planner"])
-        order.clear()
-        with mock.patch.object(p, "auditor_due", return_value=False), \
-                mock.patch.object(p, "launch", side_effect=lambda role: order.append(role) and False):
-            p.run()
-        self.assertEqual(order, ["curator", "planner"])
-
-    @testenv.slow
-    def test_at_one_agent_a_due_audit_gets_the_place(self):  # R325
-        self.start_loop()
-        self.close_cycle("2026-11-13T10:00:00Z")
-        cfg = self.reload(MAX_CONCURRENT_AGENTS="1", AUDIT_CYCLES_LIMIT="1", AUDIT_TIME="")
-        dispatch.run_pass(cfg)
-        with self.m() as m:
-            roles = [s["role"] for s in m.list("session", '{"status": "active"}')
-                     if s["role"] != "operator"]
-        self.assertEqual(roles, ["auditor"])
-
-    def test_after_an_auditor_left_no_audit_it_goes_last(self):  # R325
-        self.start_loop()
-        self.close_cycle("2026-11-13T10:00:00Z")
-        with self.m() as m:
-            m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at) "
-                         "VALUES ('a-1', 'auditor', 'expired', '2026-11-14T10:00:00Z', "
-                         "'2026-11-14T11:00:00Z')")
-        order = []
-        p = dispatch.Pass(self.reload(AUDIT_CYCLES_LIMIT="1", AUDIT_TIME=""))
-        with mock.patch.object(p, "launch", side_effect=lambda role: order.append(role) and False):
-            p.run()
-        self.assertEqual(order, ["curator", "planner", "auditor"])
-
-
-class TestAuditorDue(LoopCase):
-    def due(self, now, **overrides):
-        p = dispatch.Pass(self.reload(**overrides), now=now)
-        with self.m() as m:
-            return p.auditor_due(m)
-
-    def test_never_before_first_curated_cycle(self):
-        now = datetime(2026, 11, 14, 12, 0, tzinfo=timezone.utc)
-        self.assertFalse(self.due(now, AUDIT_TIME="07:00", AUDIT_TIMEZONE="Europe/Madrid"))
-
-    def test_daily_time_in_timezone(self):
-        self.close_cycle("2026-11-13T10:00:00Z")
-        with self.m() as m:
-            m.db.execute("INSERT INTO audits VALUES (1, '{}', 's', '2026-11-13T06:30:00Z')")
-        madrid = {"AUDIT_TIME": "07:00", "AUDIT_TIMEZONE": "Europe/Madrid"}
-        # 07:00 Madrid in November is 06:00 UTC.
-        self.assertFalse(self.due(datetime(2026, 11, 14, 5, 59, tzinfo=timezone.utc), **madrid))
-        self.assertTrue(self.due(datetime(2026, 11, 14, 6, 1, tzinfo=timezone.utc), **madrid))
-        with self.m() as m:
-            m.db.execute("INSERT INTO audits VALUES (2, '{}', 's', '2026-11-14T06:30:00Z')")
-        self.assertFalse(self.due(datetime(2026, 11, 14, 12, 0, tzinfo=timezone.utc), **madrid))
-        self.assertTrue(self.due(datetime(2026, 11, 15, 6, 1, tzinfo=timezone.utc), **madrid))
-
-    def test_missed_trigger_from_yesterday_is_due_after_midnight(self):
-        self.close_cycle("2026-11-12T10:00:00Z")
-        with self.m() as m:
-            m.db.execute("INSERT INTO audits VALUES (1, '{}', 's', '2026-11-12T06:30:00Z')")
-        utc = {"AUDIT_TIME": "07:00", "AUDIT_TIMEZONE": "UTC"}
-        self.assertTrue(self.due(datetime(2026, 11, 14, 0, 30, tzinfo=timezone.utc), **utc))
-
-    def test_cycle_limit(self):
-        self.close_cycle("2026-11-13T10:00:00Z")
-        now = datetime(2026, 11, 14, 12, 0, tzinfo=timezone.utc)
-        self.assertFalse(self.due(now, AUDIT_TIME="", AUDIT_CYCLES_LIMIT="2"))
-        self.close_cycle("2026-11-13T11:00:00Z")
-        self.assertTrue(self.due(now, AUDIT_TIME="", AUDIT_CYCLES_LIMIT="2"))
-
-    def test_either_trigger_can_be_disabled(self):  # R146
-        for _ in range(3):
-            self.close_cycle("2026-11-13T11:00:00Z")
-        now = datetime(2026, 11, 14, 12, 0, tzinfo=timezone.utc)
-        self.assertFalse(self.due(now, AUDIT_TIME="", AUDIT_CYCLES_LIMIT="0"))
-        self.assertTrue(self.due(now, AUDIT_TIME="", AUDIT_CYCLES_LIMIT="3"))
-        self.assertTrue(self.due(now, AUDIT_TIME="07:00", AUDIT_TIMEZONE="UTC",
-                                 AUDIT_CYCLES_LIMIT="0"))
 
 
 if __name__ == "__main__":

@@ -21,7 +21,8 @@ Other open issues: 2
   planner: 1 backlog, 1 escalation
 Answered, for the operator to resolve: 1
   issue5 [low escalation] Which way  answered 19:30, 17m ago
-Audits: 1, last 13:00, 6h47m ago
+Schedules: 1
+  auditor: due Nov 16 08:00, last 12:00, 7h47m ago (done)
 
 Repository  Branch  Commit   When       Message
 loop        main    0123abc  9h47m ago  Loop repo

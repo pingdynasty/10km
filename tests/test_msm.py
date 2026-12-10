@@ -216,11 +216,11 @@ class MsmTest(unittest.TestCase):
             lines = [json.loads(x) for x in f.read().splitlines()]
         got = [(x["command"], x["session"], x["name"], x["role"], x["cycle"]) for x in lines
                if x["command"].startswith("session ")]
-        self.assertEqual(got, [("session create", None, a, "auditor", None),
+        self.assertEqual(got, [("session create", None, a, "auditor", 0),   # R417: the loop's cycle
                                ("session create", None, b, "operator", None),
-                               ("session done", a, a, "auditor", None),
+                               ("session done", a, a, "auditor", 0),
                                ("session expired", None, b, "operator", None),
-                               ("session close", None, a, "auditor", None),
+                               ("session close", None, a, "auditor", 0),
                                ("session create", None, p, "planner", 1),
                                ("session expired", None, p, "planner", 1),
                                ("session close", None, p, "planner", 1)])
@@ -250,17 +250,18 @@ class MsmTest(unittest.TestCase):
         self.assertIsNone(loop_actions[2]["session"])
         self.assertTrue(all(x["at"] for x in loop_actions))
 
-    def test_audits_and_auditor_naming(self):
+    def test_auditor_naming(self):  # R93 R124 R417
         self.ok("loop", "start")
-        a = self.ok("session", "create", "auditor")["name"]
-        self.assertTrue(a.startswith("auditor1-"))
+        a = self.ok("session", "create", "auditor")
+        self.assertTrue(a["name"].startswith("schedule-auditor-1-"))
+        self.assertEqual((a["role"], a["kind"]), ("auditor", None))
+        self.assertEqual(self.ok("schedule", "get", "auditor")["last_session"], a["name"])
         self.fails(2, "session", "create", "auditor")
-        audit = self.ok("audit", "create", json.dumps(
-            {"period": {"from": "a", "to": "b"}, "summary": "s"}))
-        self.assertEqual(audit["id"], 1)
-        self.assertEqual(self.ok("loop", "get")["last_audit"], 1)
-        self.close(a)
-        self.assertTrue(self.ok("session", "create", "auditor")["name"].startswith("auditor2-"))
+        self.fails(1, "session", "update", a["name"], json.dumps({"report": "r"}))  # no reports
+        self.ok("session", "done", a["name"])
+        self.fails(2, "session", "create", "auditor")  # done but open: not yet curated
+        self.close(a["name"])
+        self.assertTrue(self.ok("session", "create", "auditor")["name"].startswith("schedule-auditor-2-"))
 
     def test_issues(self):
         i = self.ok("issue", "create", json.dumps(

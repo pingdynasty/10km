@@ -95,7 +95,9 @@ def launch(cfg, session, role, env, log_path):
     else /bin/bash), not env's (AGENT_PATH may hold none), in a new process group."""
     command = cfg.agent_command(role)
     if not command:
-        raise RuntimeError(f"no agent command for {role}: `10km config set LOOP_AGENT <command>` (or {role.upper()}_AGENT)")
+        name = role if role in config.ROLES else config.SCHEDULE  # a schedule's runs
+        raise RuntimeError(f"no agent command for {role}: `10km config set LOOP_AGENT <command>` "
+                           f"(or {name.upper()}_AGENT)")
     with open(log_path, "ab") as log:
         p = subprocess.Popen([config.bash(), "-c", command], cwd=session["working_directory"],
                              env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,

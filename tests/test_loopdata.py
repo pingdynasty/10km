@@ -171,8 +171,12 @@ def to_mtv01(tool, out):
     """
     if tool == 'loop.live':
         counts = {k: v for k, v in out['counts'].items() if k != 'sessions'}       # M43's count is new
-        if out['loop'] and 'empty_cycles' in out['loop']:
-            raise AssertionError('loop.live: loop has empty_cycles (M41)')
+        if out['loop'] and ('empty_cycles' in out['loop'] or 'last_audit' in out['loop']):
+            raise AssertionError('loop.live: loop has empty_cycles or last_audit (M41)')
+        if 'audits' in out or 'audits' in counts or 'last_audit_at' in counts or \
+                not isinstance(out.get('schedules'), list):
+            raise AssertionError('loop.live: audits where schedules should be (M41, M115)')
+        out = {k: v for k, v in out.items() if k != 'schedules'}
         loop = {**out['loop'], 'empty_cycles': 0} if out['loop'] else out['loop']
         return {**out, 'counts': counts, 'loop': loop, 'sessions': [_session_to_mtv01(r) for r in out['sessions']],
                 'escalations': [_issue_to_mtv01(r) for r in out['escalations']],
@@ -192,15 +196,33 @@ def to_mtv01(tool, out):
         return {**out, 'rows': [_drop_imported(tool, r) for r in out['rows']]}
     if tool == 'cycles.get':
         return _drop_imported(tool, out)
-    if tool == 'loop.schema':     # H9: schema 3 is 0.1's 2 with closed sessions; 4 numbers issues (R409)
-        return [2 if out['user_version'] in (3, 4) else out['user_version'], out['supported'], out['missing']]
-    if tool == 'audits.list':
-        return out['rows']
+    if tool == 'loop.schema':     # H9: schema 3 is 0.1's 2 with closed sessions; 4 numbers issues (R409);
+        # 5 has schedules (R414)
+        return [2 if out['user_version'] in (3, 4, 5) else out['user_version'], out['supported'], out['missing']]
     if tool == 'docs.get':
         return out['text']
     if tool == 'repos.status':
         return out['repos']
     return out
+
+
+# M41: the parts of 0.1's output that 10km's schedules (R414) replaced: no tool or field
+# gives them, so the golden files are compared without them.
+GONE_TOOLS = ('audits.list', 'audits.get')
+
+
+def golden_without_audits(stem, text):
+    """A golden file's text without what audits gave (GONE_TOOLS): loop.live's audits,
+    its counts' audits and last_audit_at, and its loop's last_audit."""
+    if not stem.startswith('loop.live'):
+        return text
+    v = json.loads(text)
+    v.pop('audits', None)
+    for k in ('audits', 'last_audit_at'):
+        v['counts'].pop(k, None)
+    if v.get('loop'):
+        v['loop'].pop('last_audit', None)
+    return dumps(v)
 
 
 def golden_call(stem):
@@ -210,10 +232,10 @@ def golden_call(stem):
             return tool, {}
         if stem.startswith(tool + '-'):
             arg = stem[len(tool) + 1:]
-            key = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'audits.get': 'id',
+            key = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id',
                    'sessions.get': 'name', 'sessions.log': 'name', 'metrics.buckets': 'by',
                    'docs.get': 'name'}[tool]
-            if tool in ('cycles.get', 'audits.get'):
+            if tool == 'cycles.get':
                 arg = int(arg)
             if tool == 'issues.get':      # M41, R409: 0.1's id to the issue's number
                 arg = {v: k for k, v in MTV01_ISSUE_IDS.items()}.get(arg, 999999)
@@ -235,9 +257,9 @@ def sample_calls(data):
     yield 'issues.list', {'type': 'escalation', 'status': 'open', 'q': 'licen'}
     for r in data.q('select id from issues'):
         yield 'issues.get', {'id': r['id']}
-    yield 'audits.list', {}
-    for r in data.q('select id from audits'):
-        yield 'audits.get', {'id': r['id']}
+    yield 'schedules.list', {}
+    for r in data.q('select name from schedules'):
+        yield 'schedules.get', {'name': r['name']}
     data.usage.refresh()
     names = {r['name'] for r in data.q('select name from sessions')} | set(data.usage.by_session)
     for n in sorted(names):
@@ -303,13 +325,14 @@ class TestGolden(Base):
             root, data = self.loop(kind)
             tools = self.tools(data)
             d = os.path.join(GOLDEN, kind)
-            stems = sorted(f[:-5] for f in os.listdir(d) if f.endswith('.json'))
+            stems = sorted(f[:-5] for f in os.listdir(d) if f.endswith('.json')
+                           and not f.startswith(GONE_TOOLS))
             self.assertGreater(len(stems), 15)
             for stem in stems:
                 with self.subTest(fixture=kind, file=stem):
                     tool, args = golden_call(stem)
                     with open(os.path.join(d, stem + '.json'), encoding='utf-8') as f:
-                        want = f.read()
+                        want = golden_without_audits(stem, f.read())
                     if want == 'null\n':        # M46: unknown id is a tool error
                         with self.assertRaises(ToolError):
                             tools[tool]['handler'](args)
@@ -319,12 +342,13 @@ class TestGolden(Base):
 
     def test_golden_tools_cover_spec_reads(self):
         for kind in ('basic', 'full'):
-            stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, kind))}
-            # status.report, status.get, sessions.search, sessions.worktrees and
-            # sessions.terminal_read have no mtv 0.1 source; tested below, in
-            # tests/test_status_json.py and in tests/test_terminal.py.
+            stems = {golden_call(f[:-5])[0] for f in os.listdir(os.path.join(GOLDEN, kind))
+                     if not f.startswith(GONE_TOOLS)}
+            # status.report, status.get, sessions.search, sessions.worktrees,
+            # sessions.terminal_read and schedules.* have no mtv 0.1 source; tested below,
+            # in tests/test_status_json.py and in tests/test_terminal.py.
             self.assertEqual(stems | {'status.report', 'status.get', 'sessions.search', 'sessions.worktrees',
-                                      'sessions.terminal_read'},
+                                      'sessions.terminal_read', 'schedules.list', 'schedules.get'},
                              set(loopdata.ORDER), kind)
 
     def test_full_fixture_has_repos_and_docs(self):
@@ -354,7 +378,7 @@ class TestToolDefinitions(Base):
         tools = read_tools(data)
         self.assertEqual([t['name'] for t in tools], [
             'loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list', 'issues.get',
-            'audits.list', 'audits.get', 'sessions.get', 'sessions.search', 'sessions.worktrees', 'sessions.log',
+            'schedules.list', 'schedules.get', 'sessions.get', 'sessions.search', 'sessions.worktrees', 'sessions.log',
             'sessions.terminal_read', 'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status',
             'status.report', 'status.get'])
         for t in tools:
@@ -399,7 +423,7 @@ class TestToolDefinitions(Base):
             self.call(data, 'sessions.log', name='x')
             self.call(data, 'sessions.log', name='x', tail_bytes=10)
         self.assertEqual([c.kwargs['tail'] for c in al.call_args_list], [65536, 10])
-        self.assertEqual(self.call(data, 'audits.list'), {'rows': []})
+        self.assertEqual([r['name'] for r in self.call(data, 'schedules.list')['rows']], ['auditor'])
 
     def test_caps(self):
         """M112: a size above its cap is reduced to the cap, not refused."""
@@ -447,7 +471,7 @@ class TestToolDefinitions(Base):
         """M46: an unknown id is a tool error naming it."""
         _, data = self.loop('basic')
         for tool, key, v in (('cycles.get', 'id', 999), ('tasks.get', 'id', 'nope'), ('issues.get', 'id', 999),
-                             ('audits.get', 'id', 999), ('sessions.get', 'name', 'nope')):
+                             ('schedules.get', 'name', 'nope'), ('sessions.get', 'name', 'nope')):
             with self.assertRaises(ToolError) as cm:
                 self.call(data, tool, **{key: v})
             self.assertIn(str(v), str(cm.exception))
@@ -509,7 +533,7 @@ class TestPayloadBudget(Base):
             tools = self.tools(data)
             data.usage.refresh()
             args = {'cycles.get': {'id': 12 if kind == 'mixed' else 1}, 'tasks.get': {'id': 'r-12'},
-                    'issues.get': {'id': 'e1-0000'}, 'audits.get': {'id': 1},
+                    'issues.get': {'id': 'e1-0000'}, 'schedules.get': {'name': 'auditor'},
                     'sessions.get': {'name': 'cycle3-worker1-cccc'}, 'sessions.log': {'name': 'cycle3-worker1-cccc'},
                     'docs.get': {'name': 'GOALS'}}
             for name, t in tools.items():
@@ -960,7 +984,7 @@ class TestStatusReport(Base):
                 root, data = self.loop(kind)
                 out = self.call(data, 'status.get')
                 self.assertEqual(validate(out, loopdata.OUT['status.get']), [])
-                self.assertEqual(out['format'], 2)
+                self.assertEqual(out['format'], 3)
 
     def test_timeout(self):
         """M56: killed after the time-out (120 s by default)."""
@@ -1306,7 +1330,7 @@ class TestDataRules(Base):
                     t['handler']({})
                 self.assertIn('No loop database', str(cm.exception))
                 continue
-            args = {'cycles.get': {'id': 1}, 'audits.get': {'id': 1}, 'tasks.get': {'id': 'x'},
+            args = {'cycles.get': {'id': 1}, 'schedules.get': {'name': 'x'}, 'tasks.get': {'id': 'x'},
                     'issues.get': {'id': 1}, 'sessions.get': {'name': 'x'}, 'sessions.log': {'name': 'x'},
                     'sessions.worktrees': {'name': 'x'}, 'sessions.terminal_read': {'name': 'x'}, 'docs.get': {'name': 'PLAN'}}.get(t['name'], {})
             with self.subTest(tool=t['name']):

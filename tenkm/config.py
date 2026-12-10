@@ -54,7 +54,10 @@ SHELL_VARS = ("_", "SHLVL", "PWD", "OLDPWD")  # bash's own, not loop.env's
 # run); loop.env doesn't override them.
 SESSION_VARS = ("LOOP_ROOT", "LOOP_SESSION", "SESSION", "MSM_DB", "MSM_LOG", "USAGE_LOG",
                 "PROMPT_FILE", "FIRST_MESSAGE", "ONE_SHOT", "SCRATCH_DIR")
-ROLES = ("planner", "worker", "curator", "auditor")
+ROLES = ("planner", "worker", "curator")  # the Dispatcher's fixed roles
+# Every other role the Dispatcher launches is a schedule's (R417): its runs take
+# SCHEDULE_TIMEOUT and SCHEDULE_AGENT.
+SCHEDULE = "schedule"
 # What `10km config show` leaves out, and so the Dispatcher's agents don't get in
 # their environment (shown_settings): commands, which may hold secrets (NOTIFY_CMD,
 # LAUNCHER, and every *_AGENT setting: NOT_SHOWN_SUFFIX), and AGENT_PATH (agents
@@ -150,16 +153,20 @@ class Config(dict):
         return os.path.join(self.central, repo)
 
     def timeout(self, role):
-        """Session time-out in seconds: <ROLE>_TIMEOUT, else SESSION_TIMEOUT."""
-        return self.int(f"{role.upper()}_TIMEOUT", self.int("SESSION_TIMEOUT", 3600))
+        """Session time-out in seconds: <ROLE>_TIMEOUT for a fixed role, SCHEDULE_TIMEOUT
+        for a schedule's runs (any other role), else SESSION_TIMEOUT."""
+        name = role if role in ROLES else SCHEDULE
+        return self.int(f"{name.upper()}_TIMEOUT", self.int("SESSION_TIMEOUT", 3600))
 
     def agent_command(self, role):
-        """The agent command for a role: <ROLE>_AGENT, else LOOP_AGENT; empty if
-        neither is set. The operator's agent is interactive, so OPERATOR_AGENT
-        doesn't fall back to LOOP_AGENT."""
+        """The agent command for a role: <ROLE>_AGENT for a fixed role, SCHEDULE_AGENT
+        for a schedule's runs (any other role), else LOOP_AGENT; empty if neither is set.
+        The operator's agent is interactive, so OPERATOR_AGENT doesn't fall back to
+        LOOP_AGENT."""
         if role == "operator":
             return self.get("OPERATOR_AGENT", "")
-        return self.get(f"{role.upper()}_AGENT") or self.get("LOOP_AGENT", "")
+        name = role if role in ROLES else SCHEDULE
+        return self.get(f"{name.upper()}_AGENT") or self.get("LOOP_AGENT", "")
 
 
 def default_root():
@@ -337,11 +344,11 @@ def shown_settings(cfg):
     get in their environment (R384, step d): every 10km setting but NOT_SHOWN's, at its
     effective value (empty when unset), the numbers the Dispatcher reads as it
     applies them: MAX_TASKS_PER_CYCLE 0 and SESSION_TIMEOUT 3600 when unset or not a
-    number, each <ROLE>_TIMEOUT else SESSION_TIMEOUT."""
+    number, each <ROLE>_TIMEOUT (SCHEDULE_TIMEOUT too) else SESSION_TIMEOUT."""
     out = {name: cfg.get(name, "") for name in sorted(keys()) if shown(name)}
     out["MAX_TASKS_PER_CYCLE"] = str(cfg.int("MAX_TASKS_PER_CYCLE", 0))
     out["SESSION_TIMEOUT"] = str(cfg.int("SESSION_TIMEOUT", 3600))
-    for role in ROLES:
+    for role in ROLES + (SCHEDULE,):
         out[f"{role.upper()}_TIMEOUT"] = str(cfg.timeout(role))
     return out
 

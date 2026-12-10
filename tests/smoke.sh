@@ -12,7 +12,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/10km-smoke.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 unset SESSION PROMPT_FILE FIRST_MESSAGE ONE_SHOT PYTHONPATH USAGE_LOG "${!LOOP_@}" "${!MSM_@}" "${!TENKM_@}"
 unset WORKER_GATES VALIDATION_GATES GATE_WAIT  # agents' gates come only from loop.env
-unset PLANNER_AGENT WORKER_AGENT CURATOR_AGENT AUDITOR_AGENT OPERATOR_AGENT
+unset PLANNER_AGENT WORKER_AGENT CURATOR_AGENT SCHEDULE_AGENT OPERATOR_AGENT
 mkdir "$tmp/loop" "$tmp/data"
 export LOOP_ROOT="$tmp/loop" MSM_DB="$tmp/data/loop.db"
 export LOOP_DEFAULTS="$here/tests/defaults.env"
@@ -34,6 +34,8 @@ git -C "$LOOP_ROOT/central/project" commit -q --allow-empty -m "Initial commit"
 "$here/bin/10km" init >/dev/null
 # Settings come from config.json, never the environment.
 "$here/bin/10km" config set LOOP_AGENT fake-agent >/dev/null
+# The Auditor after each curated cycle, not at its daily time.
+msm schedule update auditor '{"times": ["@cycles 1"]}' >/dev/null
 CENTRAL="$LOOP_ROOT/central"
 echo "Goal: say hello" >"$CENTRAL/loop/GOALS.md"
 git -C "$CENTRAL/loop" add GOALS.md
@@ -65,5 +67,6 @@ fail() { echo "FAIL: $1"; exit 1; }
 grep -q "smoke learning" "$CENTRAL/loop/LEARNINGS.md" || fail "auditor work not on the curated branch"
 git -C "$CENTRAL/project" log --format=%B | grep -q '^Loop-Session: cycle1-worker1-' ||
   fail "no Loop-Session trailer"
-[ "$(msm audit list | jq length)" = 1 ] || fail "no audit"
+[ "$(msm session list '{"role": "auditor", "status": "done"}' | jq length)" -ge 1 ] ||
+  fail "no audit"
 echo "PASS"

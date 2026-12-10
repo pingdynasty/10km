@@ -3,6 +3,8 @@
 One runs per loop (R332): it holds <state dir>/run-loop.lock, with its pid in it,
 while it runs. Each pass runs the central loop repo's own bin/dispatch, so agents
 can adapt it, with the Python interpreter run-loop runs on. SIGTERM ends it once the current pass is over.
+SIGUSR1 (`10km schedule run`, R414) ends the wait: the next pass starts at once, or
+right after the current one.
 
 `run-loop` is optional: anything that runs `10km dispatch` regularly (cron, a
 systemd timer, launchd) does the same job.
@@ -75,6 +77,16 @@ def main(argv=None):
     cfg = config.load()
     os.environ["LOOP_ROOT"] = cfg.root
     os.makedirs(cfg.state_dir, exist_ok=True)
+    # SIGTERM ends run-loop once the current pass is over. The handler only sets a flag;
+    # the wake-up byte Python writes to the pipe ends the wait between passes at once.
+    # Both handlers are in place before the pid is written, so a SIGUSR1 sent as soon as
+    # the pid can be read (`10km schedule run`) never ends a starting run-loop.
+    state = {"stop": False}
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_w, False)
+    signal.set_wakeup_fd(wake_w)
+    signal.signal(signal.SIGTERM, lambda signum, frame: state.update(stop=True))
+    signal.signal(signal.SIGUSR1, lambda signum, frame: None)  # its wake-up byte ends the wait
     lock = open(lock_path(cfg), "a+")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -85,14 +97,6 @@ def main(argv=None):
     lock.truncate(0)
     lock.write(f"{os.getpid()}\n")
     lock.flush()
-
-    # SIGTERM ends run-loop once the current pass is over. The handler only sets a flag;
-    # the wake-up byte Python writes to the pipe ends the wait between passes at once.
-    state = {"stop": False}
-    wake_r, wake_w = os.pipe()
-    os.set_blocking(wake_w, False)
-    signal.set_wakeup_fd(wake_w)
-    signal.signal(signal.SIGTERM, lambda signum, frame: state.update(stop=True))
     log(f"run-loop started (pid {os.getpid()}) for {cfg.root}")
     ready = os.environ.pop(READY_FD, "")  # tenkm.control.spawn waits on it
     if ready.isdigit():

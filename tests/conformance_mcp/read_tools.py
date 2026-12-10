@@ -21,7 +21,9 @@ MAP = {
             D + "TestIssueIds.test_ids_are_integers_in_and_out"],
     "M47": [GOLDEN, LIMITS, WIRE, D + "TestIssueIds.test_type_is_any_label_matched_exactly"],
     "M48": [GOLDEN, LIMITS],
-    "M49": [GOLDEN, LIMITS],
+    "M115": ["tests/test_schedules.py:TestReports.test_status_and_the_read_tools",
+             D + "TestToolDefinitions.test_unknown_ids", WIRE],
+    "M115": ["tests/test_schedules.py:TestReports.test_status_and_the_read_tools", GOLDEN, WIRE],
     "M51": [GOLDEN, D + "TestToolDefinitions.test_defaults", D + "TestDataRules.test_agent_log_formats",
             LIMITS],
     "M52": [GOLDEN, D + "TestDataRules.test_timeline_range_and_limit", LIMITS],
@@ -35,8 +37,10 @@ MAP = {
 }
 MAP["M50"] = [GOLDEN, D + "TestDataRules.test_sessions_from_usage",
               D + "TestOperatorCommits.test_removed_operator_session_has_its_trailer_commits",
-              D + "TestSessionOutcome.test_cancelled_session"]
-MAP["M113"] = [D + "TestSessionSearch.test_open_and_closed_newest_first_with_totals",
+              D + "TestSessionOutcome.test_cancelled_session",
+              "tests/test_schedules.py:TestReports.test_status_and_the_read_tools"]
+MAP["M113"] = ["tests/test_schedules.py:TestReports.test_status_and_the_read_tools",
+               D + "TestSessionSearch.test_open_and_closed_newest_first_with_totals",
                D + "TestSessionSearch.test_usage_sums_per_row", D + "TestSessionSearch.test_non_finite_usage_is_skipped",
                D + "TestSessionSearch.test_a_default_page_of_many_sessions_is_under_16k",
                D + "TestSessionSearch.test_filters", D + "TestSessionSearch.test_paging",

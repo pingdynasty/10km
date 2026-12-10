@@ -194,8 +194,9 @@ class TestCollect(MetricsCase):
         self.assertEqual(outcomes(), expected)
 
     def test_cycleless_sessions_get_only_an_open_cycle(self):
-        """R266: an operator session is in the cycle open when it starts; an Auditor
-        started after curation is in no cycle."""
+        """R266: an operator session is in the cycle open when it starts; one started
+        after curation is in no cycle. An Auditor session has its own cycle, the loop's
+        when it started (R417)."""
         self.start_loop()
         with self.m() as m:
             planner = m.session_create("planner")["name"]
@@ -222,13 +223,13 @@ class TestCollect(MetricsCase):
         by = {r["session"]: r for r in metrics.collect(self.cfg)["sessions"]}
         self.assertEqual((by[op]["role"], by[op]["cycle"], by[op]["outcome"]),
                          ("operator", 1, "active"))
-        self.assertIsNone(by[auditor]["cycle"])
+        self.assertEqual(by[auditor]["cycle"], 1)
         self.assertIsNone(by[late_op]["cycle"])
-        self.assertNotIn(auditor, {r["session"] for r in
+        self.assertNotIn(late_op, {r["session"] for r in
                                    metrics.collect(self.cfg, cycle=1)["sessions"]})
         summary = {(g["cycle"], g["role"]): g["sessions"]
                    for g in metrics.collect(self.cfg)["summary"]}
-        self.assertEqual((summary[(None, "auditor")], summary.get((1, "auditor"))), (1, None))
+        self.assertEqual((summary.get((None, "auditor")), summary[(1, "auditor")]), (None, 1))
 
 
 class TestCommand(MetricsCase):

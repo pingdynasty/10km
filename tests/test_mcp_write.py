@@ -35,7 +35,8 @@ META = {"io.modelcontextprotocol/protocolVersion": VERSION,
 CLIENT = {"io.modelcontextprotocol/clientInfo": {"name": "mtv", "version": "0.2"}}
 WAIT = 60
 WRITES = ["issues.answer", "issues.resolve", "issues.create_backlog", "loop.stop", "loop.kill",
-          "loop.resume", "loop.start", "loop.dispatch", "sessions.start_one_shot",
+          "loop.resume", "loop.start", "loop.dispatch", "schedules.create", "schedules.update",
+          "schedules.run", "sessions.start_one_shot",
           "sessions.start_interactive", "sessions.restart_interactive", "sessions.terminal_write",
           "sessions.terminal_resize", "sessions.stop_agent", "sessions.cancel", "sessions.done"]
 
@@ -216,6 +217,36 @@ class TestArgv(WriteCase):
             self.assertEqual(got, want, name)
             self.assertEqual(run["LOOP_ROOT"], self.root)
             self.assertEqual(os.path.realpath(run["cwd"]), os.path.realpath(self.root))
+
+    def test_schedule_tools_run_msm_and_10km(self):  # M116
+        calls = [
+            ("schedules.create", {"name": "health", "times": ["*/15 * * * *"], "prompt": "prompts/health.md",
+                                  "timezone": "Europe/Oslo", "timeout": 60, "enabled": False},
+             ["msm", "schedule", "create", {"name": "health", "times": ["*/15 * * * *"],
+                                            "prompt": "prompts/health.md", "timezone": "Europe/Oslo",
+                                            "timeout": 60, "enabled": False}]),
+            ("schedules.create", {"name": "digest", "times": ["@daily"], "prompt": "p.md"},
+             ["msm", "schedule", "create", {"name": "digest", "times": ["@daily"],
+                                            "prompt": "p.md"}]),
+            ("schedules.update", {"name": "health", "times": ["@hourly"], "timezone": ""},
+             ["msm", "schedule", "update", "health", {"times": ["@hourly"], "timezone": None}]),
+            ("schedules.update", {"name": "health", "timezone": None, "timeout": None},  # R58
+             ["msm", "schedule", "update", "health", {"timezone": None, "timeout": None}]),
+            ("schedules.run", {"name": "health"}, ["10km", "schedule", "run", "health"]),
+        ]
+        for name, arguments, _ in calls:
+            self.assertEqual(self.ok(name, arguments)["code"], 0)
+        for run, (name, _, want) in zip(self.runs(), calls):
+            got = [run["exe"]] + [json.loads(a) if a.startswith("{") else a for a in run["argv"]]
+            self.assertEqual(got, want, name)
+        for name, arguments in (("schedules.update", {"name": "health"}),
+                                ("schedules.create", {"name": " ", "times": ["@daily"], "prompt": "x"}),
+                                ("schedules.create", {"name": "x", "times": [1], "prompt": "x"}),
+                                ("schedules.create", {"name": "x", "times": ["@daily"], "prompt": " "}),
+                                ("schedules.run", {"name": ""})):
+            with self.subTest(tool=name, arguments=arguments):
+                self.error(name, arguments)
+        self.assertEqual(len(self.runs()), len(calls))  # M62: nothing ran
 
     def test_create_backlog_defaults(self):  # M61
         self.ok("issues.create_backlog", {"title": "T"})
@@ -466,6 +497,8 @@ class TestDescriptions(unittest.TestCase):
                 "loop.kill": "10km pause --now", "loop.resume": "10km resume",
                 "loop.start": "10km start", "loop.dispatch": "10km dispatch",
                 "sessions.done": "10km session done",
+                "schedules.create": "msm schedule create", "schedules.update": "msm schedule update",
+                "schedules.run": "10km schedule run",
                 "sessions.start_one_shot": "10km session start <user> --detach --",
                 "sessions.stop_agent": "10km session stop", "sessions.cancel": "10km session cancel",
                 "sessions.start_interactive": "10km session start <user> --terminal",

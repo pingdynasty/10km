@@ -10,9 +10,11 @@ own fake. Subprocesses the tests start inherit it.
 `clean_env()` gives the same environment as a dict, for tests that build their
 own. tests/run.py imports this module in each test process too.
 """
+import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -24,7 +26,7 @@ BIN = os.path.join(CODE, "bin")
 DEFAULTS = os.path.join(TESTS, "defaults.env")  # LOOP_DEFAULTS: failing agent commands
 FAKE_AGENT = os.path.join(TESTS, "fake-agent")
 AGENT_VARS = ("LOOP_AGENT", "PLANNER_AGENT", "WORKER_AGENT", "CURATOR_AGENT",
-              "AUDITOR_AGENT", "OPERATOR_AGENT")
+              "SCHEDULE_AGENT", "OPERATOR_AGENT")
 # Real agent harnesses: no default test may run one.
 HARNESSES = ("claude", "codex", "kiro-cli")
 # The git identity of test commits, and of the loop repos tests create.
@@ -32,6 +34,23 @@ GIT_ID = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME
           "GIT_COMMITTER_EMAIL": "t@t"}
 # Keeps the host's system and global git config (hooks, for one, which slow every
 # commit) out of test loops; tests of inherited config set their own.
+# The auditor schedule as test loops have it: no clock time, so a pass on a real
+# clock never finds it due by chance (07:00 UTC, msm init's); `msm schedule due
+# auditor` (R414) still makes it due.
+QUIET_AUDITOR = {"times": ["@cycles 1000000"]}
+
+
+def quiet_auditor(db):
+    """Give the database's auditor schedule QUIET_AUDITOR's times, as `msm schedule
+    update` would, but without an action log line: a loop that never ran still looks
+    so (R342)."""
+    con = sqlite3.connect(db)
+    try:
+        with con:
+            con.execute("UPDATE schedules SET times = ?, due_at = NULL WHERE name = 'auditor'",
+                        (json.dumps(QUIET_AUDITOR["times"]),))
+    finally:
+        con.close()
 HOST_GIT_OFF = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
 # The random suffix of a session name.
 SUFFIX = r"[a-z0-9]{8}"

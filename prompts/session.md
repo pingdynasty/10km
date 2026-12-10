@@ -18,6 +18,11 @@ What an operator session is for:
   and make any change the decision needs. The raising role resolves it; resolve
   directly those with no `assigner_session`, such as the Dispatcher's.
 - **Direct work.** Change the project repos yourself, as a Worker would.
+- **Schedules.** Create or change the loop's schedules (`docs/usage.md`,
+  "Schedules"): write a prompt run's file in your loop worktree (`prompts/<name>.md`)
+  and run `msm schedule create '{"name": ..., "times": [...], "prompt": "prompts/<name>.md"}'`
+  or `msm schedule update <name> '<json>'`. A prompt run starts only once its file
+  is merged, after your session is done.
 - **Settings.** Read them with `10km config get KEY` or `10km config list` (every
   setting, and where each comes from), not from your environment. The loop's gates
   and project setup are in `loop.env`: change it here; it reaches agents (and their

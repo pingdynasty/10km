@@ -14,12 +14,6 @@
             "null"
           ]
         },
-        "last_audit": {
-          "type": [
-            "number",
-            "null"
-          ]
-        },
         "last_issue": {
           "type": [
             "number",
@@ -56,7 +50,6 @@
       },
       "required": [
         "current_cycle",
-        "last_audit",
         "last_issue",
         "phase",
         "stopped",
@@ -75,13 +68,9 @@
           ]
         },
         "role": {
-          "enum": [
-            "planner",
-            "worker",
-            "curator",
-            "auditor",
-            "operator",
-            null
+          "type": [
+            "string",
+            "null"
           ]
         },
         "cycle": {
@@ -377,22 +366,15 @@
           ]
         },
         "assigner_role": {
-          "enum": [
-            "planner",
-            "curator",
-            "auditor",
-            "operator",
-            "worker",
-            null
+          "type": [
+            "string",
+            "null"
           ]
         },
         "assignee_role": {
-          "enum": [
-            "planner",
-            "curator",
-            "auditor",
-            "operator",
-            null
+          "type": [
+            "string",
+            "null"
           ]
         },
         "severity": {
@@ -469,43 +451,57 @@
         "resolution"
       ]
     },
-    "Audit": {
-      "description": "Record (R100).",
+    "Schedule": {
+      "description": "Record (R415).",
       "type": "object",
       "properties": {
-        "id": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "times": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "timezone": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout": {
           "type": [
             "number",
             "null"
           ]
         },
-        "period": {
+        "enabled": {
           "type": [
-            "object",
+            "boolean",
             "null"
-          ],
-          "properties": {
-            "from": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "format": "date-time"
-            },
-            "to": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "format": "date-time"
-            }
-          },
-          "required": [
-            "from",
-            "to"
           ]
         },
-        "summary": {
+        "due_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "last_session": {
           "type": [
             "string",
             "null"
@@ -520,9 +516,14 @@
         }
       },
       "required": [
-        "id",
-        "period",
-        "summary",
+        "name",
+        "times",
+        "timezone",
+        "prompt",
+        "timeout",
+        "enabled",
+        "due_at",
+        "last_session",
         "created_at"
       ]
     },

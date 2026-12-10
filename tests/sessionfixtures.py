@@ -77,6 +77,7 @@ def make_loop(root):
     con.commit()
     mtvfixtures.to_v3(con)
     mtvfixtures.to_v4(con)
+    mtvfixtures.to_v5(con)
     x("update sessions set kind = 'interactive' where name = ?", (BROKEN,))   # R360: as created
     x("update sessions set kind = 'one_shot' where name = ?", (ONESHOT,))
     # As `10km session cancel` leaves it (H6): closed, cancelled, with its cost.

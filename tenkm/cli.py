@@ -2,7 +2,7 @@
 
   10km create <dir> [--agent NAME] [--branch NAME]
                                   a new loop in <dir>, from this 10km checkout
-  10km init                       create the database, or migrate a version 3 one;
+  10km init                       create the database, or migrate a version 4 one;
                                   register the central repos
   10km kickoff [-- message]       set up the loop with OPERATOR_AGENT
   10km status [--json]            status report (--json: as JSON)
@@ -15,6 +15,8 @@
   10km metrics [--cycle N] [--json]
                                   sessions, times, commits and usage per cycle and role
   10km dispatch                   one Dispatcher pass (refused in a session)
+  10km schedule run <name>        run a schedule once, now: make it due and wake
+                                  run-loop (msm schedule ...: the rest)
   10km config get KEY             a setting's effective value and where it comes from
   10km config set KEY VALUE       set it in <root>/.10km/config.json (operator)
   10km config unset KEY           remove it from config.json: back to its default
@@ -300,6 +302,12 @@ def main(argv=None):
         return _metrics(args, cfg)
     if command == "dispatch":  # R384: acts for the operator, not for a session
         return dispatch.refused_in_session("dispatch") or dispatch.run_pass(cfg)
+    if command == "schedule":  # R414
+        if len(args) != 2 or args[0] != "run":
+            print("usage: 10km schedule run <name>  (msm schedule create|get|list|update|"
+                  "remove|due: the rest)", file=sys.stderr)
+            return 1
+        return control.schedule_run(cfg, args[1])
     if command == "config":
         from . import configcmd
         return configcmd.main(cfg, args)

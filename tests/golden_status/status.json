@@ -13,10 +13,6 @@
   "high": 0,
   "low": 0
  },
- "audits": {
-  "count": 1,
-  "last_at": "2026-11-15T12:00:00Z"
- },
  "budget": {
   "dollars_not_counted": false,
   "error": null,
@@ -83,7 +79,7 @@
   "high": 0,
   "low": 0
  },
- "format": 2,
+ "format": 3,
  "generated_at": "2026-11-15T18:47:10Z",
  "loop": {
   "cycle": 1,
@@ -118,6 +114,16 @@
    "committed_at": "2026-11-15T17:53:10Z",
    "name": "project",
    "subject": "Parser: split on spaces"
+  }
+ ],
+ "schedules": [
+  {
+   "due_at": "2026-11-16T07:00:00Z",
+   "enabled": true,
+   "last_at": "2026-11-15T11:00:00Z",
+   "last_status": "done",
+   "name": "auditor",
+   "open_issues": 0
   }
  ],
  "sessions": {

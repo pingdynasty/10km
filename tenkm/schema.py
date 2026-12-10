@@ -108,11 +108,16 @@ class Parser:
         return fields
 
     def type(self):
-        """A type: ('object', fields), ('list', fields) or ('words', [alternatives])."""
+        """A type: ('object', fields), ('list', fields) for a list of objects,
+        ('array', type) for a list of scalars, or ('words', [alternatives])."""
         if self.peek()[1] == "{":
             return ("object", self.object())
         if self.peek()[1] == "[":
             self.take("[")
+            if self.peek()[1] != "{":
+                item = self.type()
+                self.take("]")
+                return ("array", item)
             fields = self.object()
             self.take("]")
             return ("list", fields)
@@ -132,6 +137,8 @@ def to_schema(kind, nullable=False):
         schema = object_schema(value, nullable)
     elif form == "list":
         schema = {"type": "array", "items": object_schema(value, False)}
+    elif form == "array":
+        schema = {"type": "array", "items": to_schema(value)}
     else:
         nullable = nullable or "null" in value
         words = [w for w in value if w != "null"]

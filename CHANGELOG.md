@@ -7,6 +7,116 @@ The notable changes in each release of 10km. The format follows
 
 ## [Unreleased]
 
+### Upgrading
+
+The database schema is now version 5: every command but `10km init` refuses a
+version 4 database (R359), saying to run `10km init`. A version 3 database is no
+longer migrated: upgrade a 0.3 loop to 0.4 first. Upgrade in this order:
+
+1. In an operator session, merge the release and run the tests, without running
+   the new `10km init`, then mark the session done.
+2. `10km resume` if the loop was stopped or paused. The Curator merges the session
+   while the database is still version 4, so the previous release, that Curator
+   included, works unchanged until then.
+3. Once it has merged the session, and no agent session is active, run `10km init`
+   (this release's, on `PATH`). A session whose agent has exited, or that has run
+   past its role's time-out, doesn't count. It migrates the database, in one
+   transaction, after a backup next to it, `loop.db.v4-<UTC time>.bak`:
+   - it creates the `schedules` table and its `auditor` row from the loop's
+     `AUDIT_TIME` and `AUDIT_TIMEZONE` (a daily cron time in that zone) and
+     `AUDIT_CYCLES_LIMIT` (`@cycles N`), as `config.json` has them, else as the
+     old defaults (07:00 UTC, no cycle limit); with neither trigger set, the
+     schedule is disabled. Its last run is the newest Auditor session, and it is
+     next due at its first time after that run started, so an audit missed today
+     runs once. Auditor sessions get the cycle planned last before they started
+     (for `@cycles N`);
+   - the `audits` table and its rows go (the backup keeps them);
+   - sessions and issues lose the checks on their roles (a schedule's name
+     is a role); Auditor sessions keep their role, `auditor`, and their names; the
+     loop record's `last_audit` is dropped;
+   - after the commit, `AUDIT_TIME`, `AUDIT_TIMEZONE` and `AUDIT_CYCLES_LIMIT` are
+     removed from `config.json`, and `AUDITOR_AGENT` and `AUDITOR_TIMEOUT` become
+     `SCHEDULE_AGENT` and `SCHEDULE_TIMEOUT` (if that fails, the result says so:
+     change them with `10km config set` and `unset`).
+
+   Rerunning it changes nothing. The result lists the schedule it made and any
+   setting it couldn't read.
+
+Between steps 2 and 3 this release refuses the version 4 database, as 0.4 did a
+version 3 one: the Dispatcher launches nothing and notifies you once.
+
+Also:
+
+- Adapted prompts: the Auditor writes no audit report (`msm audit create` is gone):
+  its output is its commits and the issues it raises, and it no longer reads the
+  last audit; the Curator no longer reads audits, and the status prompt reads the
+  last Auditor session's commits and issues. `msm audit` is gone. The common prompt now says
+  how every role but the Worker finds the open issues assigned to it (the
+  Dispatcher's preamble has a `Role:` line), so a role prompt needn't. Compare the loop's
+  `prompts/auditor.md`, `curator.md`, `status.md`, `common.md` and `kickoff.md` with
+  this release's.
+- Over MCP, `audits.list` and `audits.get` are gone, and `loop.live` has
+  `schedules` where it had `audits` (its `counts` have no `audits` or
+  `last_audit_at`, its `loop` no `last_audit`); `loop.schema` reports version 5.
+  `10km status --json` is format 3, with `schedules` where `audits` was. mtv needs
+  a matching release.
+
+### Added
+
+- Schedules (R414-R418): any number of schedules, kept in the database with
+  `msm schedule create|get|list|update|remove|due`, open to agents and the
+  operator. A schedule runs an agent session on its `prompt` file (worktrees, merged
+  by the Curator) at its `times`: 5-field cron expressions, `@hourly`, `@daily`,
+  `@weekly`, `@monthly`, or `@cycles N`, in its timezone. At most one run per
+  schedule is open and one schedule's run starts per Dispatcher pass, the longest
+  overdue first, before the Curator, as the Auditor did. The Auditor is the built-in
+  `auditor` schedule, daily at 07:00 UTC for new loops; change it with
+  `msm schedule update auditor`. For scripts, use the host's cron.
+- `10km schedule run <name>`: run a schedule once, now (it makes it due and wakes
+  run-loop with `SIGUSR1`). Over MCP: `schedules.list`, `schedules.get` (read) and
+  `schedules.create`, `schedules.update`, `schedules.run` (write).
+- Roles: the fixed roles are the Planner, Worker, Curator and operator; each
+  schedule is a role, its name (the Auditor's, `auditor`), to which issues can be
+  assigned. msm checks an issue's `assignee_role` (a fixed role but `worker`, or a
+  schedule's), and refuses to remove a schedule while open issues are assigned to
+  it. Runs are named `schedule-<name>-<n>-<random>`.
+- `SCHEDULE_AGENT` and `SCHEDULE_TIMEOUT`, for every schedule's runs; a schedule's
+  `timeout` wins.
+- `10km doctor` warns about an enabled schedule whose prompt file isn't in the
+  central loop worktree, and about a disabled one with open issues assigned to it
+  (which `10km status` marks too).
+- `10km status` lists the schedules, with when each is next due and its last run.
+- A schedule waits, still due and without a failed launch, until its prompt file is
+  in the curated loop worktree, so an operator session can add both the file and
+  the schedule (`prompts/session.md`), and it runs once the session is merged
+  (R418).
+
+### Changed
+
+- Launch backoff (R401): a strike is a failed launch or a session that ended
+  without being done, however long it ran, for every role, Workers and schedules
+  included. After each strike the role's launches are held for `LAUNCH_BACKOFF`
+  seconds (now 30 by default), doubled for each earlier strike in a row (by when
+  they ended, no done session of the role between them), with no cap; at
+  `LAUNCH_STRIKE_LIMIT` (8) strikes in a row the Dispatcher stops the loop, naming
+  the role, or disables the schedule whose role it is, and notifies you (critical),
+  instead of notifying at the longest hold. `10km resume` ends every streak;
+  stopping the agents (`--now`) no longer does. A hold only delays the role's later
+  launches; the sessions that struck, and their tasks, are handled as before (a
+  Worker's task expires, the cycle moves on). `LAUNCH_FAIL_LIMIT`,
+  `LAUNCH_FAIL_WINDOW` and `LAUNCH_BACKOFF_MAX` are no longer settings: leftovers in
+  `config.json` are ignored, and `10km doctor --fix` removes them.
+
+### Removed
+
+- The settings `AUDIT_TIME`, `AUDIT_TIMEZONE` and `AUDIT_CYCLES_LIMIT`: the
+  `auditor` schedule's `times` and `timezone` replace them. The Auditor no longer
+  waits for a first curated cycle (R147): it runs at its first time.
+- `msm audit`, the `audits` table and `Loop.last_audit`; Auditor sessions are
+  numbered by the `auditor` schedule's sessions (R124).
+- `AUDITOR_AGENT` and `AUDITOR_TIMEOUT`: `SCHEDULE_AGENT` and `SCHEDULE_TIMEOUT`
+  replace them.
+
 ## [0.4.0] - 2026-12-06
 
 ### Upgrading

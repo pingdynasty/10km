@@ -182,9 +182,9 @@ MAP = {
     "R400": ["tests/test_requirements_dispatch.py:TestLaunchBackoff."
              "test_the_settings_are_set_and_shown_as_10km_settings",
              "tests/test_requirements_dispatch.py:TestLaunchBackoff."
-             "test_the_hold_is_per_role_and_can_be_disabled"],
-    "R31": [L + "TestAuditorDue.test_daily_time_in_timezone",
-            L + "TestAuditorDue.test_cycle_limit"],
+             "test_no_backoff_never_holds",
+             "tests/test_requirements_dispatch.py:TestLaunchBackoff."
+             "test_no_limit_never_stops"],
     "R33": ("prompts/planner.md", "when the open backlog reaches `$BACKLOG_SIZE`"),
     "R34": [C + "TestGate.test_repo_prefix_selects_repo",
             S + "TestGateScript.test_tiers_read_their_own_setting",

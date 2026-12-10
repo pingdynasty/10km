@@ -16,7 +16,8 @@ from datetime import datetime, timedelta, timezone
 
 from . import gitutil, msm, timefmt, usage
 
-ROLE_ORDER = {r: i for i, r in enumerate(("planner", "worker", "curator", "auditor", "operator"))}
+# The fixed roles first; schedules' roles (the Auditor's, say) after.
+ROLE_ORDER = {r: i for i, r in enumerate(("planner", "worker", "curator", "operator"))}
 TRAILER = "Loop-Session"
 
 

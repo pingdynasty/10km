@@ -7,11 +7,11 @@ T = "tests/test_requirements_auditor.py"
 MAP = {
     "R260": f"{T}:TestAuditorLaunch.test_auditor_is_launched_with_its_session_name_and_prompt",
     "R261": (A, "Read your session (`msm session get <session>`)"),
-    "R262": [f"{T}:TestAuditorLaunch.test_auditor_is_launched_with_its_session_name_and_prompt",
-             (A, "the last audit (`msm audit list`, highest id)")],
-    "R263": (A, "the last audit (`msm audit list`, highest id), LEARNINGS.md"),
-    "R264": [(A, "the open issues assigned to Auditors, whatever their type "
-                 "(`msm issue list '{\"status\":\"open\",\"assignee_role\":\"auditor\"}'`)"),
+    "R262": f"{T}:TestAuditorLaunch.test_auditor_is_launched_with_its_session_name_and_prompt",
+    "R263": (A, "LEARNINGS.md, the open issues"),
+    "R264": [("prompts/common.md", "Unless you are a Worker, read the open issues assigned to your "
+                                   "role, whatever their type"),
+             "tests/test_schedules.py:TestDispatchOrder.test_a_prompt_run_and_its_state",
              (A, "all open escalations (`msm issue list '{\"type\":\"escalation\",\"status\":\"open\"}'`)")],
     "R265": [(A, "Time, commits and harness metrics per role and cycle: `10km metrics --json`"),
              (A, "commits per session: `git log --since=<from>")],
@@ -49,8 +49,8 @@ MAP = {
     "R279": [(A, "Fix what you can and commit to your session branch"),
              (A, "For what you can't fix, create backlog items or escalations.")],
     "R280": (A, "Add to LEARNINGS.md only learnings that are general"),
-    "R281": ["tests/test_msm.py:MsmTest.test_audits_and_auditor_naming",
-             (A, "Store your report: `msm audit create")],
+    "R281": [(A, "Fix what you can and commit to your session branch"),
+             (A, "For what you can't fix, create backlog items or escalations.")],
     "R282": f"{T}:TestAuditorLaunch.test_no_auditor_until_the_previous_audit_is_curated",
     "R322": (A, "answered issues raised by Auditors (`msm issue list '{\"status\":\"answered\",\"assigner_role\":\"auditor\"}'`)"),
     "R323": (A, "Issues left answered for long"),

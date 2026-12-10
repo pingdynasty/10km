@@ -5,7 +5,7 @@ the golden files in tests/golden_mtv/full/; 'fresh', 'basic' and 'mixed' are as 
 commit 72234c6, which made the others): the golden files are its output, so its loops
 must stay byte-for-byte the same. Standard library only: tests/sdk_conformance.py may
 import it under the MCP SDK's Python. Used by tests/test_loopdata.py (M41, M54, M55,
-M68-M76). The loops are brought to 10km's schema by to_v3 and to_v4.
+M68-M76). The loops are brought to 10km's schema by to_v3, to_v4 and to_v5.
 
 make_loop(root, kind) builds a loop root with .10km/loop.db (WAL mode),
 usage.jsonl and dispatch.json. Kinds cover what real loops showed:
@@ -166,8 +166,30 @@ PRAGMA user_version = 4;
     con.commit()
 
 
-def make_loop(root, kind='basic', schema=4):
-    """schema 3: the loop as 10km 0.3 had it, before to_v4 (for the migration's tests)."""
+def to_v5(con):
+    """The loop database as 10km creates it now (schema 5, R414): the loop without
+    last_audit, the schedules table with msm init's `auditor` row, and no audits table."""
+    con.executescript("""
+CREATE TABLE loop_v5 (id INTEGER PRIMARY KEY CHECK (id = 1), current_cycle INTEGER NOT NULL,
+  last_issue INTEGER NOT NULL DEFAULT 0, phase TEXT NOT NULL, stopped INTEGER NOT NULL, reason TEXT,
+  updated_at TEXT NOT NULL);
+INSERT INTO loop_v5 SELECT id, current_cycle, last_issue, phase, stopped, reason, updated_at FROM loop;
+DROP TABLE loop;
+ALTER TABLE loop_v5 RENAME TO loop;
+CREATE TABLE schedules (name TEXT PRIMARY KEY, times TEXT NOT NULL, timezone TEXT, prompt TEXT NOT NULL,
+  timeout INTEGER, enabled INTEGER NOT NULL DEFAULT 1, due_at TEXT, last_session TEXT,
+  created_at TEXT NOT NULL);
+INSERT INTO schedules (name, times, prompt, due_at, created_at) SELECT 'auditor', '["0 7 * * *"]',
+  'prompts/auditor.md', '2026-11-24T07:00:00Z', updated_at FROM loop;
+DROP TABLE audits;
+PRAGMA user_version = 5;
+""")
+    con.commit()
+
+
+def make_loop(root, kind='basic', schema=5):
+    """schema 3 or 4: the loop as 10km 0.3 or 0.4 had it, before to_v4 or to_v5 (for
+    the migration's tests)."""
     dot = os.path.join(root, '.10km')
     os.makedirs(dot, exist_ok=True)
     con = sqlite3.connect(os.path.join(dot, 'loop.db'))
@@ -249,6 +271,8 @@ def make_loop(root, kind='basic', schema=4):
     to_v3(con)
     if schema >= 4:
         to_v4(con)
+    if schema >= 5:
+        to_v5(con)
     con.close()
     _write_usage(dot, usage)
     if kind == 'full':
