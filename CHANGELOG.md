@@ -7,6 +7,21 @@ The notable changes in each release of 10km. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- MCP write tool `issues.update(id, severity)` (M117): runs `msm issue update <id>
+  '{"severity": ...}'` with `low`, `high` or `blocking`, for a console to change an
+  issue's severity, backlog items included; as the operator, or as the calling
+  session under msm's rules. Absent with `--read-only`.
+- MCP write tool `issues.create(type, title, assignee_role, description?, severity,
+  urgent_if?)` (M61): runs `msm issue create` with those fields (severity `low` by
+  default; msm checks the assignee); stdout is the created issue as JSON, with its id.
+
+### Removed
+
+- MCP write tool `issues.create_backlog`: `issues.create` with type `backlog` and
+  assignee `planner` does the same.
+
 ## [0.5.0] - 2026-12-10
 
 ### Upgrading

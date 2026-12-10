@@ -599,7 +599,8 @@ The write tools run the same commands an operator would, from the server's own
 |---|---|
 | `issues.answer(id, resolution, operator?)` | `msm issue update <id> {"status":"answered","resolution":…}` |
 | `issues.resolve(id, resolution, operator?)` | `msm issue update <id> {"status":"resolved","resolution":…}` |
-| `issues.create_backlog(title, description?, severity=low)` | `msm issue create` for a Planner backlog item |
+| `issues.update(id, severity)` | `msm issue update <id> {"severity":…}`, severity `low`, `high` or `blocking` |
+| `issues.create(type, title, assignee_role, description?, severity=low, urgent_if?)` | `msm issue create`; stdout is the created issue |
 | `loop.stop(reason?)`, `loop.kill(reason?)` | `10km pause [reason]`, `10km pause --now [reason]` |
 | `loop.resume()`, `loop.dispatch()` | `10km resume`, `10km dispatch` |
 | `loop.start()` | `10km start`, detached, so run-loop outlives the server |
@@ -617,7 +618,7 @@ The write tools run the same commands an operator would, from the server's own
 With `LOOP_SESSION` set they act as that session, under msm's rules (see *Who the
 caller is*). `operator` adds `(by <operator> via <client>)` to the resolution, after
 a blank line, the client being the caller's `clientInfo` name (`unknown` without
-one). An empty `resolution` or `title` runs nothing. Each returns `{code, stdout,
+one). An empty `resolution`, `type` or `title` runs nothing. Each returns `{code, stdout,
 stderr, secs}`; a non-zero code is an error result with the same fields. A command
 still running after 120 s is killed, with the processes it started, and `code` is
 null. In 10km's container (`TENKM_CONTAINER=1`), run-loop is the main process, so
