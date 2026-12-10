@@ -1131,6 +1131,39 @@ class TestGatesAndHost(Base):
         self.assertEqual(len(out['rows']), 20)
         self.assertLess(len(json.dumps(out).encode()), 16 * 1024)
 
+    def test_line_ends_and_a_cut_window(self):  # M120
+        text = loopdata._log_text
+        self.assertEqual(text(b'one\r\ntwo\rthree\n', 400), ('one\ntwo\nthree\n', False))
+        # the window starts at byte 4 (a lookback before it): inside an escape sequence,
+        # or inside a character: neither shows
+        self.assertEqual(text(b'ab\x1b[1;31mEND', 400, lookback=4), ('END', False))
+        self.assertEqual(text(b'\xe2\x9c\x93END', 400, lookback=1), ('END', False))
+        self.assertEqual(text(b'\xffEND', 400), ('\ufffdEND', False))  # the log's own start
+        self.assertEqual(text(b'abcdef', 3), ('def', True))
+        self.assertEqual(text('\u2713\u2713'.encode(), 7), ('\u2713', True))  # 6 once escaped
+        root, data = self.loop('basic')
+        evidence = self.gates(root, [('cycle3-worker1-cccc', 'proj', 'make test', 1,
+                                      'x' * 5000 + '\x1b[31mFAIL\x1b[0m\r\n')])
+        row = self.call(data, 'gates.failures', tail_bytes=8)['rows'][0]
+        self.assertEqual((row['log_tail'], row['log_truncated']), ('xxFAIL\n', True))  # \n escapes to 2
+
+    def test_the_largest_call_works(self):  # M120 M112: 200 runs, 64 KB of each log
+        root, data = self.loop('basic')
+        evidence = self.gates(root, [(f'cycle3-worker{i}-cccc', 'proj', 'make test', 1, None)
+                                     for i in range(200)])
+        noise = (('\u2713 "q" \\ \x1b[1;32mok\x1b[0m \U0001F600\r\n').encode() + bytes(range(256))) * 1200
+        with open(os.path.join(evidence, 'gates.jsonl')) as f:
+            for line in f:
+                if line.startswith('{'):
+                    with open(json.loads(line)['log'], 'wb') as g:
+                        g.write(noise)
+        rows = self.call(data, 'gates.failures', limit=200, tail_bytes=65536)['rows']
+        self.assertEqual(len(rows), 200)
+        for r in rows:
+            self.assertTrue(r['log_truncated'])
+            self.assertLessEqual(len(json.dumps(r['log_tail'])) - 2, 65536)
+            self.assertGreater(len(json.dumps(r['log_tail'])) - 2, 65536 - 12)
+
     def test_a_bad_log_path_is_no_tool_error(self):  # M120
         root, data = self.loop('basic')
         evidence = self.gates(root, [])

@@ -1076,25 +1076,50 @@ def _inside(base, path):
         return False
 
 
-ANSI = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]+[0-~]|[@-Z\\-_])')
+ANSI = re.compile(rb'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]+[0-~]|[@-Z\\-_])')
+CONTROL = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f]')  # all but tab and newline
+LOOKBACK = 64      # bytes read before a log's window, to drop an escape sequence it cuts
+WINDOW = 4         # a log's window: this many times tail_bytes, room for escapes to drop
 
 
-def _escaped_len(ch):
-    return len(json.dumps(ch)) - 2  # as the server sends it (ASCII JSON)
+def _escaped(text):
+    return len(json.dumps(text)) - 2  # as the server sends it (ASCII JSON)
 
 
-def _log_text(data, tail_bytes):
-    """M120, M57: a log's end as text: ANSI escape sequences removed, other control and
-    non-printable characters (but newline and tab) as '?', invalid UTF-8 as U+FFFD, and
-    cut at the front so that its JSON-escaped length is at most tail_bytes. Returns
-    (text, whether anything was cut)."""
-    text = ANSI.sub('', data.decode('utf-8', errors='replace'))
-    text = ''.join(c if c in '\n\t' or c.isprintable() else '?' for c in text)
-    size, start = 0, len(text)
-    while start > 0 and size + _escaped_len(text[start - 1]) <= tail_bytes:
-        start -= 1
-        size += _escaped_len(text[start])
-    return text[start:], start > 0
+def _log_text(data, tail_bytes, lookback=0):
+    """M120, M57: a log's end as text, from data, its last bytes, whose first `lookback`
+    bytes come before the window shown: ANSI escape sequences removed (one the window's
+    start cuts too), CRLF and lone CR as newline, other control and non-printable
+    characters (but newline and tab) as '?', invalid UTF-8 as U+FFFD (none leading a cut
+    window), and cut at the front so that its JSON-escaped length is at most tail_bytes.
+    Returns (text, whether anything was cut)."""
+    parts, pos = [], lookback
+    for m in ANSI.finditer(data):
+        if m.end() <= pos:
+            continue
+        if m.start() > pos:
+            parts.append(data[pos:m.start()])
+        pos = max(pos, m.end())
+    window = b''.join(parts) + data[pos:]
+    if lookback:
+        window = window.lstrip(bytes(range(0x80, 0xc0)))  # a character the window's start cut
+    text = window.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n')
+    if lookback:
+        text = text.lstrip('\ufffd')
+    cut = len(text) > tail_bytes
+    text = CONTROL.sub('?', text[-tail_bytes:] if tail_bytes else '')  # each escapes to 1 or more
+    if not text.replace('\n', '').replace('\t', '').isprintable():
+        text = ''.join(c if c in '\n\t' or c.isprintable() else '?' for c in text)
+    if _escaped(text) > tail_bytes:  # the shortest cut that fits: escape a few suffixes
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if _escaped(text[mid:]) <= tail_bytes:
+                hi = mid
+            else:
+                lo = mid + 1
+        text, cut = text[lo:], True
+    return text, cut
 
 
 def _log_tail(evidence, path, tail_bytes):
@@ -1109,10 +1134,10 @@ def _log_tail(evidence, path, tail_bytes):
         return None, False
     if not _inside(base, real):
         return None, False
-    data, more = _read_end(real, tail_bytes, base)
+    data, more = _read_end(real, WINDOW * tail_bytes + LOOKBACK, base)
     if data is None:
         return None, False
-    text, cut = _log_text(data, tail_bytes)
+    text, cut = _log_text(data, tail_bytes, LOOKBACK if more else 0)
     return text, more or cut
 
 
@@ -1397,7 +1422,7 @@ DESCRIPTIONS = {
     'gates.failures': 'The latest failed gate runs (exit status not 0) from the evidence gates.jsonl, newest '
                       'first: session, its cycle, repo, command, rc, killed (stopped, rc 128 or more: no '
                       'end or secs), started_at, ended_at, secs, and the end of its log as plain text '
-                      '(ANSI escapes removed, control characters as ?), at most tail_bytes once '
+                      '(ANSI escapes removed, CR line ends as newlines, control characters as ?), at most tail_bytes once '
                       'JSON-escaped (log_tail; log_truncated when cut; null when the log is gone). cycle: only runs of '
                       "that cycle's sessions. Defaults: limit=20 (max 200), tail_bytes=400 (max 65536).",
     'host.stats': "This host's load averages (1, 5, 15 minutes), CPU count, memory total and available, "

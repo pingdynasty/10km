@@ -60,6 +60,8 @@ MAP["M118"] = ["tests/test_requirements_dispatch.py:TestLaunchBackoff.test_backo
 MAP["M120"] = [D + "TestGatesAndHost.test_failed_runs_newest_first_with_their_log_tails",
                D + "TestGatesAndHost.test_log_tails_are_plain_text_within_tail_bytes",
                D + "TestGatesAndHost.test_a_bad_log_path_is_no_tool_error",
+               D + "TestGatesAndHost.test_line_ends_and_a_cut_window",
+               D + "TestGatesAndHost.test_the_largest_call_works",
                D + "TestGatesAndHost.test_within_the_payload_budget", WIRE]
 MAP["M121"] = [D + "TestGatesAndHost.test_host_stats", WIRE]
 MAP["M112"] = MAP["M112"] + [D + "TestGatesAndHost.test_within_the_payload_budget"]
