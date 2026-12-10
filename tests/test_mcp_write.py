@@ -34,7 +34,7 @@ META = {"io.modelcontextprotocol/protocolVersion": VERSION,
         "io.modelcontextprotocol/clientCapabilities": {}}
 CLIENT = {"io.modelcontextprotocol/clientInfo": {"name": "mtv", "version": "0.2"}}
 WAIT = 60
-WRITES = ["issues.answer", "issues.resolve", "issues.update", "issues.create_backlog", "loop.stop", "loop.kill",
+WRITES = ["issues.answer", "issues.resolve", "issues.update", "issues.create", "loop.stop", "loop.kill",
           "loop.resume", "loop.start", "loop.dispatch", "schedules.create", "schedules.update",
           "schedules.run", "sessions.start_one_shot",
           "sessions.start_interactive", "sessions.restart_interactive", "sessions.terminal_write",
@@ -184,9 +184,11 @@ class TestArgv(WriteCase):
              ["msm", "issue", "update", "2", {"status": "resolved", "resolution": "done"}]),
             ("issues.update", {"id": 3, "severity": "blocking"},
              ["msm", "issue", "update", "3", {"severity": "blocking"}]),
-            ("issues.create_backlog", {"title": "T", "description": "D", "severity": "high"},
+            ("issues.create", {"type": "backlog", "title": "T", "assignee_role": "planner",
+                               "description": "D", "severity": "high", "urgent_if": "U"},
              ["msm", "issue", "create", {"type": "backlog", "title": "T", "description": "D",
-                                         "assignee_role": "planner", "severity": "high"}]),
+                                         "assignee_role": "planner", "severity": "high",
+                                         "urgent_if": "U"}]),
             ("loop.stop", {}, ["10km", "pause"]),
             ("loop.stop", {"reason": "lunch"}, ["10km", "pause", "lunch"]),
             ("loop.kill", {}, ["10km", "pause", "--now"]),
@@ -250,13 +252,19 @@ class TestArgv(WriteCase):
                 self.error(name, arguments)
         self.assertEqual(len(self.runs()), len(calls))  # M62: nothing ran
 
-    def test_create_backlog_defaults(self):  # M61
-        self.ok("issues.create_backlog", {"title": "T"})
+    def test_create_issue_defaults(self):  # M61
+        self.ok("issues.create", {"type": "escalation", "title": "T", "assignee_role": "operator"})
         payload = json.loads(self.runs()[0]["argv"][2])
-        self.assertEqual(payload, {"type": "backlog", "title": "T", "description": "",
-                                   "assignee_role": "planner", "severity": "low"})
-        result = self.error("issues.create_backlog", {"title": "T", "severity": "urgent"})
-        self.assertIn("severity", result["content"][0]["text"])
+        self.assertEqual(payload, {"type": "escalation", "title": "T",
+                                   "assignee_role": "operator", "severity": "low"})
+        for arguments, argument in (
+                ({"type": "backlog", "title": "T", "assignee_role": "planner",
+                  "severity": "urgent"}, "severity"),
+                ({"type": "backlog", "title": "T"}, "assignee_role"),
+                ({"type": "backlog", "title": "T", "assignee_role": "planner",
+                  "operator": "alice"}, "operator")):
+            result = self.error("issues.create", arguments)
+            self.assertIn(f"argument {argument}", result["content"][0]["text"])
         self.assertEqual(len(self.runs()), 1)
 
     def test_tools_in_order_with_the_result_schema(self):  # M15 M34
@@ -380,7 +388,10 @@ class TestResults(WriteCase):
     def test_empty_arguments_run_nothing(self):  # M62 M19
         cases = [("issues.answer", {"id": 7, "resolution": "  \n"}, "resolution"),
                  ("issues.resolve", {"id": 7, "resolution": ""}, "resolution"),
-                 ("issues.create_backlog", {"title": " "}, "title"),
+                 ("issues.create", {"type": "backlog", "title": " ",
+                                    "assignee_role": "planner"}, "title"),
+                 ("issues.create", {"type": " ", "title": "T", "assignee_role": "planner"},
+                  "type"),
                  ("issues.answer", {"id": 0, "resolution": "r"}, "id"),
                  ("issues.answer", {"id": "3", "resolution": "r"}, "id"),  # M41: ids are integers
                  ("issues.answer", {"id": True, "resolution": "r"}, "id"),
@@ -404,7 +415,7 @@ class TestResults(WriteCase):
                  ("issues.update", {"id": 3, "severity": "low", "operator": "alice"},
                   "operator"),  # M19: no text to sign, so no operator
                  ("issues.update", {"id": 3, "severity": "low", "title": "x"}, "title"),
-                 ("issues.create_backlog", {}, "title")]
+                 ("issues.create", {}, "type")]
         for name, arguments, argument in cases:
             result = self.error(name, arguments)
             self.assertIn(f"argument {argument}", result["content"][0]["text"], name)
@@ -460,11 +471,29 @@ class TestRealMsm(WriteCase):
         self.srv = mcp.Server(self.tools, self.out, info={"name": "10km", "version": "t"})
         return self.call("issues.update", {"id": issue, "severity": severity})
 
-    def test_operator_and_agents_change_severity(self):  # M117 M30
+    def setUp(self):
+        super().setUp()
         self.real = os.path.join(self.tmp, "real")
         os.makedirs(self.real)
         self.out = Out()
         self.msm("init")
+
+    def test_create_returns_the_issue(self):  # M61
+        self.msm("issue", "create", json.dumps({"type": "backlog", "title": "first"}))
+        self.tools = mcpwrite.write_tools(config.Config({"LOOP_ROOT": self.real}), env=self.env)
+        self.srv = mcp.Server(self.tools, self.out, info={"name": "10km", "version": "t"})
+        out = self.ok("issues.create", {"type": "escalation", "title": "Which way?",
+                                        "assignee_role": "operator", "severity": "high"})
+        issue = json.loads(out["stdout"])
+        self.assertEqual((issue["id"], issue["type"], issue["severity"], issue["status"]),
+                         (2, "escalation", "high", "open"))
+        self.assertEqual(self.msm("issue", "get", "2")["title"], "Which way?")
+        refused = self.call("issues.create", {"type": "backlog", "title": "t",
+                                              "assignee_role": "nobody"})
+        self.assertTrue(refused["isError"])  # msm checks the assignee (R417)
+        self.assertEqual(refused["structuredContent"]["code"], 1)  # EINVAL
+
+    def test_operator_and_agents_change_severity(self):  # M117 M30
         backlog = json.dumps({"type": "backlog", "title": "t", "assignee_role": "planner"})
         for _ in range(3):
             self.msm("issue", "create", backlog)
@@ -557,7 +586,7 @@ class TestDescriptions(unittest.TestCase):
                  mcpwrite.write_tools(config.Config({"LOOP_ROOT": "/nonexistent"}))}
         runs = {"issues.answer": "msm issue update", "issues.resolve": "msm issue update",
                 "issues.update": "msm issue update",
-                "issues.create_backlog": "msm issue create", "loop.stop": "10km pause",
+                "issues.create": "msm issue create", "loop.stop": "10km pause",
                 "loop.kill": "10km pause --now", "loop.resume": "10km resume",
                 "loop.start": "10km start", "loop.dispatch": "10km dispatch",
                 "sessions.done": "10km session done",

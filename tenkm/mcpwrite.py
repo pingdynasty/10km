@@ -275,11 +275,13 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
         return run(["msm", "issue", "update", str(issue),
                     json.dumps({"severity": arguments["severity"]})])
 
-    def create_backlog(arguments):  # M61
-        title = _non_empty("issues.create_backlog", arguments, "title")
-        return run(["msm", "issue", "create", json.dumps({
-            "type": "backlog", "title": title, "description": arguments.get("description") or "",
-            "assignee_role": "planner", "severity": arguments.get("severity") or "low"})])
+    def create_issue(arguments):  # M61, M62; msm checks the assignee (R417)
+        data = {"type": _non_empty("issues.create", arguments, "type"),
+                "title": _non_empty("issues.create", arguments, "title"),
+                "assignee_role": arguments.get("assignee_role"),
+                "severity": arguments.get("severity") or "low"}
+        data.update({k: arguments[k] for k in ("description", "urgent_if") if k in arguments})
+        return run(["msm", "issue", "create", json.dumps(data)])
 
     def pause(now):  # M63
         def handler(arguments):
@@ -387,13 +389,17 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
          "Change an issue's severity: runs `msm issue update <id>` setting severity (low, "
          "high or blocking), as the operator, or as the calling session under msm's rules. "
          "The previous severity is not kept: update again to change it back."),
-        ("issues.create_backlog",
-         _obj({"title": S, "description": S,
-                  "severity": {"type": "string", "enum": list(SEVERITIES)}}, ("title",)),
-         create_backlog,
-         "Create a backlog item for the Planner: runs `msm issue create` with type backlog, "
-         "the title (non-empty), description and severity (low, high or blocking; default "
-         "low). It can't be deleted here, only resolved."),
+        ("issues.create",
+         _obj({"type": S, "title": S, "assignee_role": S, "description": S,
+               "severity": {"type": "string", "enum": list(SEVERITIES)}, "urgent_if": S},
+              ("type", "title", "assignee_role")),
+         create_issue,
+         "Create an issue: runs `msm issue create` with the type and title (each non-empty; "
+         "by convention `backlog` or `escalation`), assignee_role (planner, curator, operator "
+         "or a schedule's role, as msm checks), description, severity (low, high or "
+         "blocking; default low) and urgent_if, as the operator, or as the calling session "
+         "under msm's rules; stdout is the created issue as JSON, with its id. It can't be "
+         "deleted here, only resolved."),
         ("loop.stop", reason, pause(False),
          "Stop the loop gently: runs `10km pause [reason]`. Running agents finish their work "
          "and nothing new starts; loop.resume undoes it."),

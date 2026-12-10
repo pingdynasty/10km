@@ -357,7 +357,7 @@ Notes:
 
 
 ## Issues
-**R174** An issue's `type` is a label, never empty; msm treats every type alike. By convention the loop uses `escalation`, a request for help or a decision (R9), and `backlog`, work for later: the prompts say when agents use each, and 10km's own issues (R158, R375, R376, M61) follow it.
+**R174** An issue's `type` is a label, never empty; msm treats every type alike. By convention the loop uses `escalation`, a request for help or a decision (R9), and `backlog`, work for later: the prompts say when agents use each, and 10km's own issues (R158, R375, R376) follow it.
 **R409** An issue's id is the loop's next number, from 1, never reused. It is the issue's only number: agents and 10km refer to an issue by its id, in text as `issue<id>` (`issue12`), and titles carry no other number.
 **R411** An operator escalation is an issue assigned to the operator, whatever its type: by convention (R174) only escalations are assigned to the operator, and msm doesn't check this. msm, the Dispatcher and the status report recognise operator escalations only by their assignee.
 **R412** The common prompt tells every role how and when to create backlog items and escalations; each role's prompt says how it handles the issues assigned to it.

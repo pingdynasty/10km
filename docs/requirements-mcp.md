@@ -88,9 +88,9 @@ revision 2026-07-28. "mtv 0.1" means mtv at the tag `v0.1.0`.
 **M58** `issues.answer(id, resolution, operator?)` runs `msm issue update <id>` setting status `answered` and the resolution.
 **M59** `issues.resolve(id, resolution, operator?)` runs `msm issue update <id>` setting status `resolved` and the resolution.
 **M60** When `operator` is given, `(by <operator> via <client>)` is appended to the resolution after a blank line (`\n\n(by <operator> via <client>)`, as mtv 0.1 did), `<client>` being the request's `clientInfo` name, or `unknown` without one.
-**M61** `issues.create_backlog(title, description?, severity=low|high|blocking)` runs `msm issue create` for an issue of type `backlog` assigned to the Planner (default severity `low`).
+**M61** `issues.create(type, title, assignee_role, description?, severity=low|high|blocking, urgent_if?)` runs `msm issue create` with those fields (default severity `low`); its stdout is the created issue.
 **M117** `issues.update(id, severity=low|high|blocking)` runs `msm issue update <id>` setting the severity.
-**M62** `resolution` and `title` must be non-empty (after trimming whitespace); otherwise nothing is run.
+**M62** `resolution`, `type` and `title` must be non-empty (after trimming whitespace); otherwise nothing is run.
 **M63** `loop.stop(reason?)` runs `10km pause [reason]`; `loop.kill(reason?)` runs `10km pause --now [reason]`; `loop.resume()` runs `10km resume`; `loop.dispatch()` runs `10km dispatch`. With `LOOP_SESSION` set (M30), `10km dispatch` refuses, as it does in any session, because the Dispatcher acts for the operator, not for a session: the result is that error, and no pass runs.
 **M64** `loop.start()` runs `10km start` detached (a new session, stdio closed), so run-loop outlives the server, and returns once it has started. With `LOOP_SESSION` set (M30), `10km start` refuses, as it does in any session, because run-loop acts for the operator, not for a session: the result is that error, and nothing is started.
 **M65** In a container, where run-loop is the main process, `loop.start` runs nothing and reports an error explaining that the container's run-loop is already the scheduler. 10km's image marks its containers with `TENKM_CONTAINER=1` in their environment, which every `docker exec` inherits.
