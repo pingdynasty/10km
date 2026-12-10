@@ -420,11 +420,15 @@ def launches_reset(cfg):
 MAX_HOLD = 10 ** 9  # seconds: a longer hold would overflow a datetime
 
 
-def strikes(cfg, db, role):
+_READ = object()
+
+
+def strikes(cfg, db, role, failures=None, reset=_READ):
     """R401: role's strikes in a row, newest first (Pass.strikes), from db, a
-    connection to loop.db, read-only or not, whose rows are sqlite3.Row."""
-    reset = launches_reset(cfg)
-    failures = launch_failures(cfg, role)
+    connection to loop.db, read-only or not, whose rows are sqlite3.Row. failures
+    (launch_failures(cfg, role)) and reset (launches_reset(cfg)) are read unless given."""
+    reset = launches_reset(cfg) if reset is _READ else reset
+    failures = launch_failures(cfg, role) if failures is None else failures
     failed = {f["session"] for f in failures}
     sessions, done = [], None
     for r in db.execute("SELECT name, status, started_at, ended_at FROM sessions "  # newest end
@@ -460,14 +464,15 @@ def retry_at(cfg, streak):
 def backoff_state(cfg, db, now=None):
     """M118: each role with strikes in a row, by role: {role, strikes, held_until
     (ISO UTC while its launches are held, else null), limit (LAUNCH_STRIKE_LIMIT,
-    null for none)}. Reads loop.db through db and the launch records; writes nothing."""
+    null for none)}, for the Dispatcher's fixed roles and the schedules' roles. Reads
+    loop.db through db and the launch records, once each; writes nothing."""
     now = now or datetime.now(timezone.utc)
-    roles = {r[0] for r in db.execute("SELECT DISTINCT role FROM sessions WHERE role != 'operator'")}
-    roles |= {k for k, v in _read_failures(cfg).items() if isinstance(v, list) and v}
+    roles = set(config.ROLES) | {r[0] for r in db.execute("SELECT name FROM schedules")}
+    reset, recorded = launches_reset(cfg), launch_failures_all(cfg)
     limit = cfg.int("LAUNCH_STRIKE_LIMIT", 8)
     out = []
     for role in sorted(roles):
-        streak = strikes(cfg, db, role)
+        streak = strikes(cfg, db, role, recorded.get(role, []), reset)
         if not streak:
             continue
         retry = retry_at(cfg, streak)
@@ -551,10 +556,11 @@ def _read_failures(cfg):
     return data if isinstance(data, dict) else {}
 
 
-def launch_failures(cfg, role):
+def launch_failures(cfg, role, data=None):
     """The recorded failed launches of role, oldest first, each {"at": datetime,
-    "error", "session": name or None}; entries that can't be read are skipped."""
-    out, kept = [], _read_failures(cfg).get(role)
+    "error", "session": name or None}; entries that can't be read are skipped.
+    data: the records file as read (_read_failures), else it is read."""
+    out, kept = [], (_read_failures(cfg) if data is None else data).get(role)
     for f in kept if isinstance(kept, list) else []:
         try:
             out.append({"at": parse_time(f["at"]), "error": str(f.get("error") or ""),
@@ -563,6 +569,12 @@ def launch_failures(cfg, role):
         except (TypeError, KeyError, ValueError, AttributeError):
             continue
     return out
+
+
+def launch_failures_all(cfg):
+    """launch_failures for every role recorded, from one read of the file."""
+    data = _read_failures(cfg)
+    return {role: launch_failures(cfg, role, data) for role in data}
 
 
 HEARTBEAT = "dispatch.json"

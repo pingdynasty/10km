@@ -985,16 +985,11 @@ class LoopData:
         """M120: the latest failed gate runs in gates.jsonl (R362), newest first, each with
         its session's cycle and the end of its log (from the evidence directory only)."""
         evidence = os.path.join(self.config.state_dir, 'evidence')  # gate.py's (R362)
-        try:
-            with open(os.path.join(evidence, 'gates.jsonl'), 'rb') as f:
-                f.seek(0, os.SEEK_END)
-                size = f.tell()
-                f.seek(max(0, size - GATES_READ))
-                raw = f.read()
-        except OSError:
+        raw, cut = _read_end(os.path.join(evidence, 'gates.jsonl'), GATES_READ)
+        if raw is None:
             return {'rows': []}
         lines = raw.decode('utf-8', errors='replace').splitlines()
-        if size > GATES_READ:
+        if cut:
             lines = lines[1:]  # the first may be cut
         runs = []
         for line in lines:
@@ -1050,29 +1045,75 @@ def _str(v):
     return v if isinstance(v, str) else None
 
 
-def _log_tail(evidence, path, tail_bytes):
-    """M120: (the last tail_bytes of a gate log as text, whether it was cut), or (None,
-    False) unless it is a regular file in the evidence directory."""
-    if not isinstance(path, str):
-        return None, False
-    base = os.path.realpath(evidence)
-    real = os.path.realpath(path if os.path.isabs(path) else os.path.join(evidence, path))
-    if os.path.commonpath([base, real]) != base:
-        return None, False
+def _read_end(path, n, base=None):
+    """(the last n bytes of a regular file, whether there was more), or (None, False) when
+    it is missing, not a regular file or a symbolic link, or, with base, not inside base
+    once open (M120)."""
     try:
-        fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0))
-    except OSError:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0))
+    except (OSError, ValueError, TypeError):
         return None, False
     try:
         with os.fdopen(fd, 'rb') as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode):
                 return None, False
-            size = os.fstat(f.fileno()).st_size
-            f.seek(max(0, size - tail_bytes))
-            data = f.read(tail_bytes)
-    except OSError:
+            if base is not None:  # the file opened is the one inside base, not a swapped path
+                real = os.path.realpath(path)
+                there = os.stat(real)
+                if not _inside(base, real) or (there.st_dev, there.st_ino) != (st.st_dev, st.st_ino):
+                    return None, False
+            f.seek(max(0, st.st_size - n))
+            return f.read(n), st.st_size > n
+    except (OSError, ValueError, TypeError):
         return None, False
-    return data.decode('utf-8', errors='replace'), size > tail_bytes
+
+
+def _inside(base, path):
+    try:
+        return os.path.commonpath([base, path]) == base
+    except (ValueError, TypeError):
+        return False
+
+
+ANSI = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]+[0-~]|[@-Z\\-_])')
+
+
+def _escaped_len(ch):
+    return len(json.dumps(ch)) - 2  # as the server sends it (ASCII JSON)
+
+
+def _log_text(data, tail_bytes):
+    """M120, M57: a log's end as text: ANSI escape sequences removed, other control and
+    non-printable characters (but newline and tab) as '?', invalid UTF-8 as U+FFFD, and
+    cut at the front so that its JSON-escaped length is at most tail_bytes. Returns
+    (text, whether anything was cut)."""
+    text = ANSI.sub('', data.decode('utf-8', errors='replace'))
+    text = ''.join(c if c in '\n\t' or c.isprintable() else '?' for c in text)
+    size, start = 0, len(text)
+    while start > 0 and size + _escaped_len(text[start - 1]) <= tail_bytes:
+        start -= 1
+        size += _escaped_len(text[start])
+    return text[start:], start > 0
+
+
+def _log_tail(evidence, path, tail_bytes):
+    """M120: (the end of a gate log as _log_text makes it, whether it was cut), or (None,
+    False) unless it is a regular file inside the evidence directory."""
+    if not isinstance(path, str):
+        return None, False
+    try:
+        base = os.path.realpath(evidence)
+        real = os.path.realpath(path if os.path.isabs(path) else os.path.join(evidence, path))
+    except (ValueError, TypeError, OSError):
+        return None, False
+    if not _inside(base, real):
+        return None, False
+    data, more = _read_end(real, tail_bytes, base)
+    if data is None:
+        return None, False
+    text, cut = _log_text(data, tail_bytes)
+    return text, more or cut
 
 
 def _memory():
@@ -1355,8 +1396,9 @@ IN = {
 DESCRIPTIONS = {
     'gates.failures': 'The latest failed gate runs (exit status not 0) from the evidence gates.jsonl, newest '
                       'first: session, its cycle, repo, command, rc, killed (stopped, rc 128 or more: no '
-                      'end or secs), started_at, ended_at, secs, and the last tail_bytes of its log '
-                      '(log_tail; log_truncated when cut; null when the log is gone). cycle: only runs of '
+                      'end or secs), started_at, ended_at, secs, and the end of its log as plain text '
+                      '(ANSI escapes removed, control characters as ?), at most tail_bytes once '
+                      'JSON-escaped (log_tail; log_truncated when cut; null when the log is gone). cycle: only runs of '
                       "that cycle's sessions. Defaults: limit=20 (max 200), tail_bytes=400 (max 65536).",
     'host.stats': "This host's load averages (1, 5, 15 minutes), CPU count, memory total and available, "
                   "and the loop root's file system total and free, in bytes, with when they were read "

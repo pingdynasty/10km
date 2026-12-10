@@ -496,8 +496,11 @@ class TestLaunchBackoff(LoopCase):
     def test_backoff_state_for_clients(self):  # M118 R401
         end = self.seed("curator", self.quick(3))
         self.seed("worker", [("expired", self.QUICK), ("done", self.LONG)])  # a done one: none
+        with self.m() as m:
+            m.schedule_create({"name": "health", "times": ["@daily"], "prompt": "p.md"})
         with redirect_stdout(StringIO()):
             dispatch.record_launch_failure(self.cfg, "health", "no agent", now=end)
+            dispatch.record_launch_failure(self.cfg, "gone", "no agent", now=end)  # no schedule
         with closing(sqlite3.connect(f"file:{self.cfg.db}?mode=ro", uri=True)) as con:
             con.row_factory = sqlite3.Row
             state = dispatch.backoff_state(self.cfg, con, now=end + timedelta(seconds=1))

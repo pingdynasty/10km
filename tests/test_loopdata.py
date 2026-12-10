@@ -1098,6 +1098,50 @@ class TestGatesAndHost(Base):
         newest = self.call(data, 'gates.failures')['rows'][0]
         self.assertEqual((newest['session'], newest['log_tail']), ('s', None))
 
+    def test_log_tails_are_plain_text_within_tail_bytes(self):  # M120 M57
+        root, data = self.loop('basic')
+        evidence = self.gates(root, [('cycle3-worker1-cccc', 'proj', 'make test', 1, '')] * 3)
+        logs = sorted(os.path.join(evidence, f) for f in os.listdir(evidence) if f.endswith('.log'))
+        raw = {0: b'\x1b[31mFAILED\x1b[0m \x1b]0;title\x07ok\x1b(B\n',
+               1: '\u2713 passed \u2713\n'.encode() * 100,
+               2: b'bad \xff\xfe bytes \x00\x01\x7f end'}
+        for i, content in raw.items():
+            with open(logs[i], 'wb') as f:
+                f.write(content)
+        rows = self.call(data, 'gates.failures')['rows'][::-1]  # oldest first, as written
+        self.assertEqual((rows[0]['log_tail'], rows[0]['log_truncated']), ('FAILED ok\n', False))
+        self.assertTrue(rows[1]['log_truncated'])
+        self.assertTrue(rows[1]['log_tail'].endswith('\u2713 passed \u2713\n'))
+        self.assertLessEqual(len(json.dumps(rows[1]['log_tail'])) - 2, 400)
+        self.assertEqual(rows[2]['log_tail'], 'bad \ufffd\ufffd bytes ??? end')
+        for n in (0, 1, 5, 17):
+            for r in self.call(data, 'gates.failures', tail_bytes=n)['rows']:
+                self.assertLessEqual(len(json.dumps(r['log_tail'])) - 2, n, (n, r['log_tail']))
+        # binary noise in every log: the default call stays within the payload budget
+        for log in logs:
+            with open(log, 'wb') as f:
+                f.write(bytes(range(256)) * 20)
+        self.gates(root, [(f'cycle3-worker{i}-cccc', 'proj', 'make test', 1, None) for i in range(30)])
+        with open(os.path.join(evidence, 'gates.jsonl')) as f:
+            runs = [json.loads(line) for line in f if line.startswith('{')]
+        for r in runs:
+            with open(r['log'], 'wb') as f:
+                f.write(('\u2713\x1b[1m' + '\x00').encode() * 300 + bytes(range(256)))
+        out = self.call(data, 'gates.failures')
+        self.assertEqual(len(out['rows']), 20)
+        self.assertLess(len(json.dumps(out).encode()), 16 * 1024)
+
+    def test_a_bad_log_path_is_no_tool_error(self):  # M120
+        root, data = self.loop('basic')
+        evidence = self.gates(root, [])
+        with open(os.path.join(evidence, 'gates.jsonl'), 'w') as f:
+            f.write(json.dumps({'session': 's', 'repo': 'r', 'command': 'c', 'rc': 1,
+                                'log': os.path.join(evidence, 'a\x00b.log')}) + '\n')
+        self.assertEqual(self.call(data, 'gates.failures')['rows'][0]['log_tail'], None)
+        os.remove(os.path.join(evidence, 'gates.jsonl'))
+        os.mkfifo(os.path.join(evidence, 'gates.jsonl'))  # not a regular file: not read, no wait
+        self.assertEqual(self.call(data, 'gates.failures'), {'rows': []})
+
     def test_within_the_payload_budget(self):  # M120 M57
         root, data = self.loop('full')
         line = 'FAILED tests/test_x.py::test_case - AssertionError: "a" != "b"\n'

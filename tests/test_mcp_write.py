@@ -421,6 +421,7 @@ class TestResults(WriteCase):
                  ("budget.set", {"total": -5}, "total"),
                  ("budget.set", {"total": "100"}, "total"),
                  ("budget.set", {"total": True}, "total"),
+                 ("budget.set", {"total": 10 ** 400}, "total"),  # no float holds it
                  ("budget.set", {}, "total"),
                  ("issues.create", {}, "type")]
         for name, arguments, argument in cases:

@@ -301,8 +301,12 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
 
     def budget_set(arguments):  # M119: a finite number above 0, as the budget reads it (R374)
         total = arguments.get("total")
-        if isinstance(total, bool) or not isinstance(total, (int, float)) \
-                or not math.isfinite(total) or total <= 0:
+        try:
+            ok = (not isinstance(total, bool) and isinstance(total, (int, float))
+                  and math.isfinite(total) and total > 0)
+        except OverflowError:  # an integer too large for a float
+            ok = False
+        if not ok:
             raise ToolError("budget.set: argument total: must be a number above 0")
         return run(["10km", "config", "set", "budget.total",
                     str(total) if isinstance(total, int) else repr(float(total))])
