@@ -26,7 +26,7 @@ READ_TOOLS = (
     "issues.list", "issues.get", "schedules.list", "schedules.get", "sessions.get", "sessions.search", "sessions.worktrees",
     "sessions.log", "sessions.terminal_read",
     "sessions.timeline", "metrics.buckets", "docs.get", "repos.status", "status.report",
-    "status.get",
+    "status.get", "gates.failures", "host.stats",
 )
 
 # What mtv 0.1's page asks for (mtv/static/index.html and mtv/data.py at v0.1.0):

@@ -1,5 +1,5 @@
 """tenkm.mcpwrite: the write tools of `10km mcp` (docs/requirements-mcp.md,
-Identity and Permissions, Write Tools: M28-M34, M58-M67, M117; the operator session
+Identity and Permissions, Write Tools: M28-M34, M58-M67, M117, M119; the operator session
 tools of Operator Sessions: M83, M89, M96, M98-M100).
 
 sessions.terminal_write and sessions.terminal_resize are the exception to M32:
@@ -27,6 +27,7 @@ import base64
 import binascii
 import errno
 import json
+import math
 import os
 import pathlib
 import re
@@ -298,6 +299,18 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
                             "loop.resume to resume a stopped loop, or restart the container.")
         return run(["10km", "start"])
 
+    def budget_set(arguments):  # M119: a finite number above 0, as the budget reads it (R374)
+        total = arguments.get("total")
+        try:
+            ok = (not isinstance(total, bool) and isinstance(total, (int, float))
+                  and math.isfinite(total) and total > 0)
+        except OverflowError:  # an integer too large for a float
+            ok = False
+        if not ok:
+            raise ToolError("budget.set: argument total: must be a number above 0")
+        return run(["10km", "config", "set", "budget.total",
+                    str(total) if isinstance(total, int) else repr(float(total))])
+
     def schedule_fields(tool, arguments, names):  # M116
         data = {k: arguments[k] for k in names if k in arguments}
         if "times" in data and (not isinstance(data["times"], list)
@@ -422,6 +435,11 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
          "or expire sessions and advance the loop's phase, as the scheduled pass would. What "
          "it starts or expires isn't undone. Refused when this server runs in a session "
          "(LOOP_SESSION set)."),
+        ("budget.set", _obj({"total": {"type": "number"}}, ("total",)), budget_set,
+         "Set the loop's budget: runs `10km config set budget.total <total>` (a number above 0, "
+         "in the unit spend is counted in), which only the operator may do; the Dispatcher "
+         "stops the loop when spend reaches it. The previous total is not kept: set it again "
+         "to change it back (`10km config unset budget.total` removes it)."),
         ("schedules.create",
          _obj({"name": S, "times": {"type": "array", "items": S}, "prompt": S,
                "timezone": {"type": ["string", "null"]}, "timeout": {"type": ["integer", "null"]},

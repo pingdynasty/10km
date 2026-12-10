@@ -30,7 +30,8 @@ VERSION = "2026-07-28"
 # The write tools of spec §2 and §4: none may be listed with --read-only.
 WRITE_TOOLS = {
     "issues.answer", "issues.resolve", "issues.update", "issues.create", "loop.stop",
-    "loop.kill", "loop.resume", "loop.start", "loop.dispatch", "sessions.start_one_shot",
+    "loop.kill", "loop.resume", "loop.start", "loop.dispatch", "budget.set",
+    "sessions.start_one_shot",
     "sessions.start_interactive", "sessions.restart_interactive", "sessions.terminal_write",
     "sessions.terminal_resize", "sessions.stop_agent", "sessions.cancel", "sessions.done",
 }

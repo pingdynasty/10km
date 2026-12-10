@@ -5,12 +5,13 @@ import json
 import os
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 from unittest import mock
@@ -21,7 +22,7 @@ from testenv import BIN, SUFFIX, wait_for  # noqa: E402
 from test_curate_scripts import CurateScriptCase  # noqa: E402
 from test_loop import LoopCase  # noqa: E402
 from test_scripts import ScriptCase  # noqa: E402
-from tenkm import dispatch, msm, sessions  # noqa: E402
+from tenkm import dispatch, loopdata, msm, sessions  # noqa: E402
 
 
 @testenv.slow
@@ -491,6 +492,32 @@ class TestLaunchBackoff(LoopCase):
         cfg = self.reload(LAUNCH_BACKOFF="10")
         self.assertTrue(self.held("curator", end + timedelta(seconds=639), cfg))
         self.assertFalse(self.held("curator", end + timedelta(seconds=640), cfg))
+
+    def test_backoff_state_for_clients(self):  # M118 R401
+        end = self.seed("curator", self.quick(3))
+        self.seed("worker", [("expired", self.QUICK), ("done", self.LONG)])  # a done one: none
+        with self.m() as m:
+            m.schedule_create({"name": "health", "times": ["@daily"], "prompt": "p.md"})
+        with redirect_stdout(StringIO()):
+            dispatch.record_launch_failure(self.cfg, "health", "no agent", now=end)
+            dispatch.record_launch_failure(self.cfg, "gone", "no agent", now=end)  # no schedule
+        with closing(sqlite3.connect(f"file:{self.cfg.db}?mode=ro", uri=True)) as con:
+            con.row_factory = sqlite3.Row
+            state = dispatch.backoff_state(self.cfg, con, now=end + timedelta(seconds=1))
+        self.assertEqual(state, [
+            {"role": "curator", "strikes": 3,
+             "held_until": f"{end + timedelta(seconds=120):%Y-%m-%dT%H:%M:%SZ}", "limit": 8},
+            {"role": "health", "strikes": 1,
+             "held_until": f"{end + timedelta(seconds=30):%Y-%m-%dT%H:%M:%SZ}", "limit": 8}])
+        cfg = self.reload(LAUNCH_STRIKE_LIMIT="0", LAUNCH_BACKOFF="0")
+        with closing(sqlite3.connect(f"file:{self.cfg.db}?mode=ro", uri=True)) as con:
+            con.row_factory = sqlite3.Row
+            state = dispatch.backoff_state(cfg, con, now=end)
+        self.assertEqual([(r["role"], r["held_until"], r["limit"]) for r in state],
+                         [("curator", None, None), ("health", None, None)])
+        live = loopdata.LoopData(self.root).live()["launch_backoff"]  # the clock: long after
+        self.assertEqual([(r["role"], r["strikes"], r["held_until"]) for r in live],
+                         [("curator", 3, None), ("health", 1, None)])
 
     def test_no_backoff_never_holds(self):  # R401
         end = self.seed("curator", self.quick(3))
