@@ -36,6 +36,13 @@ The notable changes in each release of 10km. The format follows
   can now raise, lower or set the budget, as the operator; agents' sessions are
   refused, as `10km config set` refuses them.
 
+### Changed
+
+- `prompts/common.md`: project repos hold only the project, with the `Loop-Session:`
+  trailer as the one loop reference a project commit carries; comment only where it
+  adds what the code can't say, and never record history in comments or docs. Loops
+  merge this with their prompts.
+
 ### Removed
 
 - MCP write tool `issues.create_backlog`: `issues.create` with type `backlog` and

@@ -26,6 +26,15 @@ own worktrees; never commit in `$LOOP_ROOT/central/`.
 - Scratch files go in `$SCRATCH_DIR`, your session's scratch directory. They and
   background processes end with your session.
 - Commits get a `Loop-Session:` trailer from the commit hook automatically; don't add one.
+- Project repos hold only the project: its code, docs and tests. What exists because
+  of the loop (cycle and task information, reports, the loop's own harness files,
+  status notes) goes in the loop repo. The `Loop-Session:` trailer is the one loop
+  reference a project commit carries.
+- Comment only where it adds what the code can't say, such as why it is done this
+  way; no comment that restates the code. Comments and docs never record history:
+  cycle numbers, task, issue or session ids, who asked, or what the code used to
+  do. That is in git and the loop's records. When you change code, fix or remove
+  the comments it makes stale.
 - Never push the loop repo. Its remotes, `origin` and `local`, are 10km's (where
   this loop came from): fetch from them, never push. Updating from them is the
   operator's call (`prompts/session.md`).
