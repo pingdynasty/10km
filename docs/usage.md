@@ -599,6 +599,7 @@ The write tools run the same commands an operator would, from the server's own
 |---|---|
 | `issues.answer(id, resolution, operator?)` | `msm issue update <id> {"status":"answered","resolution":…}` |
 | `issues.resolve(id, resolution, operator?)` | `msm issue update <id> {"status":"resolved","resolution":…}` |
+| `issues.update(id, severity)` | `msm issue update <id> {"severity":…}`, severity `low`, `high` or `blocking` |
 | `issues.create_backlog(title, description?, severity=low)` | `msm issue create` for a Planner backlog item |
 | `loop.stop(reason?)`, `loop.kill(reason?)` | `10km pause [reason]`, `10km pause --now [reason]` |
 | `loop.resume()`, `loop.dispatch()` | `10km resume`, `10km dispatch` |

@@ -9,6 +9,8 @@ MAP = {
     "M59": [ARGV, f"{W}:TestResults.test_empty_arguments_run_nothing"],
     "M60": f"{W}:TestOperator.test_operator_and_client_appended",
     "M61": [ARGV, f"{W}:TestArgv.test_create_backlog_defaults"],
+    "M117": [ARGV, f"{W}:TestResults.test_empty_arguments_run_nothing",
+             f"{W}:TestRealMsm.test_operator_and_agents_change_severity"],
     "M62": f"{W}:TestResults.test_empty_arguments_run_nothing",
     "M63": [ARGV, f"{W}:TestArgv.test_reason_never_becomes_the_now_option",
             f"{W}:TestStart.test_start_and_dispatch_are_refused_in_a_session"],

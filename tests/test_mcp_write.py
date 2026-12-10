@@ -34,7 +34,7 @@ META = {"io.modelcontextprotocol/protocolVersion": VERSION,
         "io.modelcontextprotocol/clientCapabilities": {}}
 CLIENT = {"io.modelcontextprotocol/clientInfo": {"name": "mtv", "version": "0.2"}}
 WAIT = 60
-WRITES = ["issues.answer", "issues.resolve", "issues.create_backlog", "loop.stop", "loop.kill",
+WRITES = ["issues.answer", "issues.resolve", "issues.update", "issues.create_backlog", "loop.stop", "loop.kill",
           "loop.resume", "loop.start", "loop.dispatch", "schedules.create", "schedules.update",
           "schedules.run", "sessions.start_one_shot",
           "sessions.start_interactive", "sessions.restart_interactive", "sessions.terminal_write",
@@ -176,12 +176,14 @@ class WriteCase(unittest.TestCase):
 
 
 class TestArgv(WriteCase):
-    def test_each_tool_runs_its_command(self):  # M58 M59 M61 M63 M66 M83 M89 M96 M32
+    def test_each_tool_runs_its_command(self):  # M58 M59 M61 M63 M66 M83 M89 M96 M117 M32
         calls = [
             ("issues.answer", {"id": 1, "resolution": "yes"},
              ["msm", "issue", "update", "1", {"status": "answered", "resolution": "yes"}]),
             ("issues.resolve", {"id": 2, "resolution": "done"},
              ["msm", "issue", "update", "2", {"status": "resolved", "resolution": "done"}]),
+            ("issues.update", {"id": 3, "severity": "blocking"},
+             ["msm", "issue", "update", "3", {"severity": "blocking"}]),
             ("issues.create_backlog", {"title": "T", "description": "D", "severity": "high"},
              ["msm", "issue", "create", {"type": "backlog", "title": "T", "description": "D",
                                          "assignee_role": "planner", "severity": "high"}]),
@@ -394,6 +396,14 @@ class TestResults(WriteCase):
                  ("sessions.terminal_write", {"name": "", "data": "eA=="}, "name"),
                  ("sessions.terminal_resize", {"name": " ", "cols": 1, "rows": 1}, "name"),
                  ("issues.answer", {"id": 7}, "resolution"),
+                 ("issues.update", {"id": 0, "severity": "low"}, "id"),  # M117
+                 ("issues.update", {"id": "3", "severity": "low"}, "id"),
+                 ("issues.update", {"id": True, "severity": "low"}, "id"),
+                 ("issues.update", {"id": 3}, "severity"),
+                 ("issues.update", {"id": 3, "severity": "urgent"}, "severity"),
+                 ("issues.update", {"id": 3, "severity": "low", "operator": "alice"},
+                  "operator"),  # M19: no text to sign, so no operator
+                 ("issues.update", {"id": 3, "severity": "low", "title": "x"}, "title"),
                  ("issues.create_backlog", {}, "title")]
         for name, arguments, argument in cases:
             result = self.error(name, arguments)
@@ -425,6 +435,59 @@ class TestOperator(WriteCase):
         # After a blank line, as mtv 0.1 did (cycle 4 Planner decision).
         self.assertEqual(got, ["go\n\n(by ann via mtv)", "done\n\n(by ann via unknown)", "plain",
                                "blank"])
+
+
+class TestRealMsm(WriteCase):
+    """issues.update with this 10km's own msm, on a fresh database in the test's
+    temporary loop: msm's rules decide (M30, M117)."""
+
+    def msm(self, *args, session=None):
+        env = dict(self.env, LOOP_ROOT=self.real)
+        env.pop("LOOP_SESSION", None)
+        if session:
+            env["LOOP_SESSION"] = session
+        p = subprocess.run([sys.executable, os.path.join(testenv.BIN, "msm"), *args], env=env,
+                           capture_output=True, text=True, timeout=WAIT)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def update(self, issue, severity, session=None):
+        env = dict(self.env)
+        env.pop("LOOP_SESSION", None)
+        if session:
+            env["LOOP_SESSION"] = session
+        self.tools = mcpwrite.write_tools(config.Config({"LOOP_ROOT": self.real}), env=env)
+        self.srv = mcp.Server(self.tools, self.out, info={"name": "10km", "version": "t"})
+        return self.call("issues.update", {"id": issue, "severity": severity})
+
+    def test_operator_and_agents_change_severity(self):  # M117 M30
+        self.real = os.path.join(self.tmp, "real")
+        os.makedirs(self.real)
+        self.out = Out()
+        self.msm("init")
+        backlog = json.dumps({"type": "backlog", "title": "t", "assignee_role": "planner"})
+        for _ in range(3):
+            self.msm("issue", "create", backlog)
+        self.msm("issue", "update", "2", json.dumps({"status": "answered", "resolution": "a"}))
+        self.msm("issue", "update", "3", json.dumps({"status": "resolved", "resolution": "r"}))
+        operator = self.msm("session", "create", "operator", "alice")["name"]
+        self.msm("session", "done", operator)
+        self.msm("loop", "start")
+        curator = self.msm("session", "create", "curator")["name"]
+
+        self.assertFalse(self.update(1, "high")["isError"])  # the operator, open
+        self.assertFalse(self.update(2, "blocking")["isError"])  # answered
+        self.assertFalse(self.update(1, "blocking", session=curator)["isError"])  # an agent
+        # msm keeps no rule against changing a resolved issue's fields (R314 orders
+        # its status only), so its severity can still change.
+        self.assertFalse(self.update(3, "high")["isError"])
+        got = {i: self.msm("issue", "get", str(i)) for i in (1, 2, 3)}
+        self.assertEqual({i: r["severity"] for i, r in got.items()},
+                         {1: "blocking", 2: "blocking", 3: "high"})
+        self.assertEqual([got[i]["status"] for i in (1, 2, 3)], ["open", "answered", "resolved"])
+        missing = self.update(99, "low")
+        self.assertTrue(missing["isError"])
+        self.assertEqual(missing["structuredContent"]["code"], 3)  # ENOENT
 
 
 class TestSerialised(WriteCase):
@@ -493,6 +556,7 @@ class TestDescriptions(unittest.TestCase):
         tools = {t["name"]: t["description"] for t in
                  mcpwrite.write_tools(config.Config({"LOOP_ROOT": "/nonexistent"}))}
         runs = {"issues.answer": "msm issue update", "issues.resolve": "msm issue update",
+                "issues.update": "msm issue update",
                 "issues.create_backlog": "msm issue create", "loop.stop": "10km pause",
                 "loop.kill": "10km pause --now", "loop.resume": "10km resume",
                 "loop.start": "10km start", "loop.dispatch": "10km dispatch",

@@ -1,5 +1,5 @@
 """tenkm.mcpwrite: the write tools of `10km mcp` (docs/requirements-mcp.md,
-Identity and Permissions, Write Tools: M28-M34, M58-M67; the operator session
+Identity and Permissions, Write Tools: M28-M34, M58-M67, M117; the operator session
 tools of Operator Sessions: M83, M89, M96, M98-M100).
 
 sessions.terminal_write and sessions.terminal_resize are the exception to M32:
@@ -243,7 +243,7 @@ INT = {"type": "integer"}
 
 
 def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
-    """The write tools, in tools/list order (spec §2's table; M15, M58-M67)."""
+    """The write tools, in tools/list order (spec §2's table; M15, M58-M67, M117)."""
     runner = Runner(cfg, bin_dir, env, timeout)
 
     def run(argv):
@@ -256,15 +256,24 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
             text += f"\n\n(by {operator} via {mcp.request_client() or 'unknown'})"  # as mtv 0.1
         return text
 
+    def issue_id(tool, arguments):  # M41, R409
+        issue = arguments.get("id")
+        if isinstance(issue, bool) or not isinstance(issue, int) or issue < 1:
+            raise ToolError(f"{tool}: argument id: must be an issue's id, an integer from 1")
+        return issue
+
     def issue_update(tool, status):  # M58, M59
         def handler(arguments):
-            issue = arguments.get("id")
-            if isinstance(issue, bool) or not isinstance(issue, int) or issue < 1:  # M41, R409
-                raise ToolError(f"{tool}: argument id: must be an issue's id, an integer from 1")
+            issue = issue_id(tool, arguments)
             text = resolution(tool, arguments)
             return run(["msm", "issue", "update", str(issue),
                         json.dumps({"status": status, "resolution": text})])
         return handler
+
+    def set_severity(arguments):  # M117
+        issue = issue_id("issues.update", arguments)  # severity: the schema's enum (M19)
+        return run(["msm", "issue", "update", str(issue),
+                    json.dumps({"severity": arguments["severity"]})])
 
     def create_backlog(arguments):  # M61
         title = _non_empty("issues.create_backlog", arguments, "title")
@@ -371,6 +380,13 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
          "Resolve an issue: runs `msm issue update <id>` setting status resolved and the "
          "resolution (non-empty), under msm's rules. With operator, '(by <operator> via "
          "<client>)' is appended after a blank line. A resolved issue is closed: it can't be reopened."),
+        ("issues.update",
+         _obj({"id": INT, "severity": {"type": "string", "enum": list(SEVERITIES)}},
+              ("id", "severity")),
+         set_severity,
+         "Change an issue's severity: runs `msm issue update <id>` setting severity (low, "
+         "high or blocking), as the operator, or as the calling session under msm's rules. "
+         "The previous severity is not kept: update again to change it back."),
         ("issues.create_backlog",
          _obj({"title": S, "description": S,
                   "severity": {"type": "string", "enum": list(SEVERITIES)}}, ("title",)),

@@ -7,6 +7,13 @@ The notable changes in each release of 10km. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- MCP write tool `issues.update(id, severity)` (M117): runs `msm issue update <id>
+  '{"severity": ...}'` with `low`, `high` or `blocking`, for a console to change an
+  issue's severity, backlog items included; as the operator, or as the calling
+  session under msm's rules. Absent with `--read-only`.
+
 ## [0.5.0] - 2026-12-10
 
 ### Upgrading
