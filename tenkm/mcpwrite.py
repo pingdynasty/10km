@@ -271,10 +271,18 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
                         json.dumps({"status": status, "resolution": text})])
         return handler
 
-    def set_severity(arguments):  # M117
-        issue = issue_id("issues.update", arguments)  # severity: the schema's enum (M19)
-        return run(["msm", "issue", "update", str(issue),
-                    json.dumps({"severity": arguments["severity"]})])
+    def update_issue(arguments):  # M117; severity: the schema's enum (M19); msm checks the rest
+        tool = "issues.update"
+        issue = issue_id(tool, arguments)
+        data = {k: arguments[k] for k in ("severity", "urgent_if", "assignee_role") if k in arguments}
+        if not data:
+            raise ToolError(f"{tool}: argument severity, urgent_if or assignee_role: give at "
+                            "least one")
+        if "assignee_role" in data:
+            _non_empty(tool, data, "assignee_role")  # a string, by the schema
+        if "urgent_if" in data and not data["urgent_if"]:
+            data["urgent_if"] = None  # "" or null clears it
+        return run(["msm", "issue", "update", str(issue), json.dumps(data)])
 
     def create_issue(arguments):  # M61, M62; msm checks the assignee (R417)
         data = {"type": _non_empty("issues.create", arguments, "type"),
@@ -396,12 +404,14 @@ def write_tools(cfg, bin_dir=None, env=None, timeout=WRITE_TIMEOUT):
          "resolution (non-empty), under msm's rules. With operator, '(by <operator> via "
          "<client>)' is appended after a blank line. A resolved issue is closed: it can't be reopened."),
         ("issues.update",
-         _obj({"id": INT, "severity": {"type": "string", "enum": list(SEVERITIES)}},
-              ("id", "severity")),
-         set_severity,
-         "Change an issue's severity: runs `msm issue update <id>` setting severity (low, "
-         "high or blocking), as the operator, or as the calling session under msm's rules. "
-         "The previous severity is not kept: update again to change it back."),
+         _obj({"id": INT, "severity": {"type": "string", "enum": list(SEVERITIES)},
+               "urgent_if": {"type": ["string", "null"]}, "assignee_role": S}, ("id",)),
+         update_issue,
+         "Change an issue: runs `msm issue update <id>` setting the fields given, at least one: "
+         "severity (low, high or blocking), urgent_if (empty or null clears it), assignee_role "
+         "(planner, curator, operator or a schedule's role, as msm checks), as the operator, "
+         "or as the calling session under msm's rules. The previous values are not kept: "
+         "update again to change them back."),
         ("issues.create",
          _obj({"type": S, "title": S, "assignee_role": S, "description": S,
                "severity": {"type": "string", "enum": list(SEVERITIES)}, "urgent_if": S},

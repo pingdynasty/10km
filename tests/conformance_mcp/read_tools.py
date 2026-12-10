@@ -63,6 +63,7 @@ MAP["M120"] = [D + "TestGatesAndHost.test_failed_runs_newest_first_with_their_lo
                D + "TestGatesAndHost.test_line_ends_and_a_cut_window",
                D + "TestGatesAndHost.test_the_largest_call_works",
                D + "TestGatesAndHost.test_within_the_payload_budget", WIRE]
-MAP["M121"] = [D + "TestGatesAndHost.test_host_stats", WIRE]
+MAP["M121"] = [D + "TestGatesAndHost.test_host_stats", D + "TestGatesAndHost.test_host_cpu_times",
+               D + "TestGatesAndHost.test_host_memory", WIRE]
 MAP["M112"] = MAP["M112"] + [D + "TestGatesAndHost.test_within_the_payload_budget"]
 PENDING = set()

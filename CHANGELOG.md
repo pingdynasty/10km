@@ -9,10 +9,11 @@ The notable changes in each release of 10km. The format follows
 
 ### Added
 
-- MCP write tool `issues.update(id, severity)` (M117): runs `msm issue update <id>
-  '{"severity": ...}'` with `low`, `high` or `blocking`, for a console to change an
-  issue's severity, backlog items included; as the operator, or as the calling
-  session under msm's rules. Absent with `--read-only`.
+- MCP write tool `issues.update(id, severity?, urgent_if?, assignee_role?)` (M117):
+  runs `msm issue update <id>` with the fields given, at least one (severity `low`,
+  `high` or `blocking`; an empty or null `urgent_if` clears it; msm checks the
+  assignee), for a console to change an issue, backlog items included; as the
+  operator, or as the calling session under msm's rules. Absent with `--read-only`.
 - MCP write tool `issues.create(type, title, assignee_role, description?, severity,
   urgent_if?)` (M61): runs `msm issue create` with those fields (severity `low` by
   default; msm checks the assignee); stdout is the created issue as JSON, with its id.
@@ -21,16 +22,26 @@ The notable changes in each release of 10km. The format follows
   the schedules' roles with strikes in a row, as `{role, strikes, held_until, limit}`,
   from the Dispatcher's own count (R401);
   `held_until` is null unless its launches are held, `limit` null for no limit.
-- MCP read tool `gates.failures(cycle?, limit=20, tail_bytes=400)` (M120): the latest
-  failed gate runs in the evidence `gates.jsonl`, newest first, with each one's
+- MCP read tool `gates.failures(cycle?, session?, offset=0, limit=20, tail_bytes=400)`
+  (M120): the latest failed gate runs in the last 4 MB of the evidence `gates.jsonl`,
+  newest first, of a cycle or a session if given, after the newest `offset`, with each one's
   session, cycle, repo, command, exit status, times and the end of its log, as plain
   text (no ANSI escapes or control characters) of at most `tail_bytes` once in JSON.
-- MCP read tool `host.stats()` (M121): the host's load, CPUs, memory and the loop
-  root's disk, null for what the host doesn't report.
+- MCP read tool `host.stats()` (M121): the host's load, CPUs, CPU time (`cpu`:
+  `{busy, total}` since boot, from `/proc/stat` on Linux, steal time counted busy, null elsewhere; CPU use is
+  the change in `busy` over the change in `total` between two readings), memory and
+  the loop root's disk, null for what the host doesn't report.
 - MCP write tool `budget.set(total)` (M119): runs `10km config set budget.total
   <total>` (a number above 0). It changes a loop setting: a client with write tools
   can now raise, lower or set the budget, as the operator; agents' sessions are
   refused, as `10km config set` refuses them.
+
+### Changed
+
+- `prompts/common.md`: project repos hold only the project, with the `Loop-Session:`
+  trailer as the one loop reference a project commit carries; comment only where it
+  adds what the code can't say, and never record history in comments or docs. Loops
+  merge this with their prompts.
 
 ### Removed
 

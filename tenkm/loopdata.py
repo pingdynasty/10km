@@ -981,9 +981,11 @@ class LoopData:
         return data
 
     # ------------------------------------------------------------ gates and host
-    def gate_failures(self, cycle=None, limit=GATES_LIMIT, tail_bytes=GATE_TAIL):
-        """M120: the latest failed gate runs in gates.jsonl (R362), newest first, each with
-        its session's cycle and the end of its log (from the evidence directory only)."""
+    def gate_failures(self, cycle=None, limit=GATES_LIMIT, tail_bytes=GATE_TAIL, session=None,
+                      offset=0):
+        """M120: the latest failed gate runs in gates.jsonl (R362), newest first, after the
+        newest `offset` of them, each with its session's cycle and the end of its log (from
+        the evidence directory only)."""
         evidence = os.path.join(self.config.state_dir, 'evidence')  # gate.py's (R362)
         raw, cut = _read_end(os.path.join(evidence, 'gates.jsonl'), GATES_READ)
         if raw is None:
@@ -1006,13 +1008,17 @@ class LoopData:
                 part = names[i:i + 500]
                 cycles.update((s['name'], s['cycle']) for s in self.q(
                     f"select name, cycle from sessions where name in ({','.join('?' * len(part))})", part))
-        rows = []
+        rows, skip = [], offset
         for r in reversed(runs):  # appended as they finish: newest last
-            session = r.get('session') if isinstance(r.get('session'), str) else None
-            if cycle is not None and cycles.get(session) != cycle:
+            name = r.get('session') if isinstance(r.get('session'), str) else None
+            if (cycle is not None and cycles.get(name) != cycle) or \
+                    (session is not None and name != session):
+                continue
+            if skip:
+                skip -= 1
                 continue
             tail, truncated = _log_tail(evidence, r.get('log'), tail_bytes)
-            rows.append({'session': session, 'cycle': cycles.get(session),
+            rows.append({'session': name, 'cycle': cycles.get(name),
                          'repo': _str(r.get('repo')), 'command': _str(r.get('command')),
                          'rc': r['rc'], 'killed': bool(r.get('killed')),
                          'started_at': _str(r.get('started_at')), 'ended_at': _str(r.get('ended_at')),
@@ -1036,7 +1042,7 @@ class LoopData:
         except OSError:
             disk_total = disk_free = None
         mem_total, mem_available = _memory()
-        return {'load': load, 'cpus': os.cpu_count(), 'mem_total': mem_total,
+        return {'load': load, 'cpus': os.cpu_count(), 'cpu': _cpu_times(), 'mem_total': mem_total,
                 'mem_available': mem_available, 'disk_total': disk_total, 'disk_free': disk_free,
                 'at': round(time.time(), 3)}
 
@@ -1139,6 +1145,36 @@ def _log_tail(evidence, path, tail_bytes):
         return None, False
     text, cut = _log_text(data, tail_bytes, LOOKBACK if more else 0)
     return text, more or cut
+
+
+PROC_STAT = '/proc/stat'
+
+
+def _cpu_times(path=None):
+    """M121: {busy, total}, cumulative CPU time over all CPUs (clock ticks) since boot,
+    from /proc/stat's first line on Linux, or None (other systems, or it can't be read
+    or parsed). total is user, nice, system, idle, iowait, irq, softirq and steal (guest
+    time is already in user and nice); busy is total less idle and iowait."""
+    if path is None:
+        if platform.system() != 'Linux':
+            return None
+        path = PROC_STAT
+    try:
+        with open(path, encoding='ascii') as f:
+            first = f.readline(4096)
+    except (OSError, ValueError):
+        return None
+    return _parse_cpu(first)
+
+
+def _parse_cpu(line):
+    fields = line.split()
+    if len(fields) < 5 or fields[0] != 'cpu' or not all(v.isdigit() for v in fields[1:9]):
+        return None
+    ticks = [int(v) for v in fields[1:9]]  # older kernels have fewer than 8: the rest are 0
+    total = sum(ticks)
+    idle = ticks[3] + (ticks[4] if len(ticks) > 4 else 0)
+    return {'busy': total - idle, 'total': total}
 
 
 def _memory():
@@ -1361,9 +1397,11 @@ OUT = {
          'started_at': S0, 'ended_at': S0, 'secs': N0, 'log_tail': S0, 'log_truncated': B},
         ('session', 'cycle', 'repo', 'command', 'rc', 'killed', 'started_at', 'ended_at', 'secs',
          'log_tail', 'log_truncated')))}, ('rows',)),
-    'host.stats': _obj({'load': _t('array', 'null'), 'cpus': I0, 'mem_total': I0,         # M121
-                        'mem_available': I0, 'disk_total': I0, 'disk_free': I0, 'at': N},
-                       ('load', 'cpus', 'mem_total', 'mem_available', 'disk_total', 'disk_free', 'at')),
+    'host.stats': _obj({'load': _t('array', 'null'), 'cpus': I0,                          # M121
+                        'cpu': _obj({'busy': I, 'total': I}, ('busy', 'total'), null=True),
+                        'mem_total': I0, 'mem_available': I0, 'disk_total': I0, 'disk_free': I0, 'at': N},
+                       ('load', 'cpus', 'cpu', 'mem_total', 'mem_available', 'disk_total', 'disk_free',
+                        'at')),
 }
 OUT['sessions.log']['properties']['events']['items']['properties']['k'] = {
     'type': 'string', 'enum': ['text', 'say', 'tool', 'result']}
@@ -1413,8 +1451,8 @@ IN = {
     'repos.status': _in(),
     'status.report': _in(),
     'status.get': _in(),
-    'gates.failures': _in({'cycle': {'type': 'integer'}, 'limit': {'type': 'integer'},
-                           'tail_bytes': {'type': 'integer'}}),
+    'gates.failures': _in({'cycle': {'type': 'integer'}, 'session': S, 'offset': {'type': 'integer'},
+                           'limit': {'type': 'integer'}, 'tail_bytes': {'type': 'integer'}}),
     'host.stats': _in(),
 }
 
@@ -1424,8 +1462,13 @@ DESCRIPTIONS = {
                       'end or secs), started_at, ended_at, secs, and the end of its log as plain text '
                       '(ANSI escapes removed, CR line ends as newlines, control characters as ?), at most tail_bytes once '
                       'JSON-escaped (log_tail; log_truncated when cut; null when the log is gone). cycle: only runs of '
-                      "that cycle's sessions. Defaults: limit=20 (max 200), tail_bytes=400 (max 65536).",
-    'host.stats': "This host's load averages (1, 5, 15 minutes), CPU count, memory total and available, "
+                      "that cycle's sessions; session: only that session's; offset: skip the newest offset "
+                      'of them (for the next page). Only the runs in the last 4 MB of gates.jsonl are '
+                      'listed: older ones are not. Defaults: offset=0, limit=20 (max 200), tail_bytes=400 '
+                      '(max 65536).',
+    'host.stats': "This host's load averages (1, 5, 15 minutes), CPU count, cpu: cumulative CPU time "
+                  '{busy, total} in clock ticks since boot (CPU use between two readings: busy change '
+                  'over total change; Linux only), memory total and available, '
                   "and the loop root's file system total and free, in bytes, with when they were read "
                   '(at, epoch seconds); null for what this host doesn\'t report.',
     'loop.live': 'Live summary of the loop: state, current cycle and its tasks, sessions, open issues of type '
@@ -1563,7 +1606,8 @@ def _handlers(d):
         'status.get': lambda a: d.status_get(),
         'gates.failures': lambda a: d.gate_failures(a.get('cycle'),
                                                     min(MAX_GATES, max(1, a.get('limit') or GATES_LIMIT)),
-                                                    min(MAX_GATE_TAIL, a.get('tail_bytes', GATE_TAIL))),
+                                                    min(MAX_GATE_TAIL, a.get('tail_bytes', GATE_TAIL)),
+                                                    a.get('session'), a.get('offset') or 0),
         'host.stats': lambda a: d.host_stats(),
     }
 
