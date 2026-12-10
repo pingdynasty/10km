@@ -13,7 +13,7 @@ import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from io import StringIO
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -448,16 +448,96 @@ class TestDispatchOrder(PassCase):
         self.start_loop()
         self.schedule("broken", ["@daily"], prompt="p.md")
         self.schedule("fine", ["@daily"], prompt="p.md")
+
+        def strikes(n, first):
+            with self.m() as m:
+                for i in range(first, first + n):  # strikes of broken's runs, the newest a minute ago
+                    at = self.NOW - timedelta(seconds=70 + 10 * (first + n - 1 - i))
+                    m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed) "
+                                 "VALUES (?, 'broken', 'expired', ?, ?, 1)",
+                                 (f"schedule-broken-{i + 1}-abcdefgh", cron.iso(at),
+                                  cron.iso(at + timedelta(seconds=10))))
+
+        strikes(3, 0)
+        with redirect_stdout(StringIO()):
+            p = dispatch.Pass(self.cfg, now=self.NOW)
+            self.assertTrue(p.held("broken"))  # per role: a schedule's name
+            self.assertFalse(p.held("fine"))
+            self.assertEqual(p.notices, [])
+            strikes(5, 3)  # eight in a row: the limit
+            p = dispatch.Pass(self.cfg, now=self.NOW)
+            p.held("broken")
+        self.assertEqual([(n[0], n[2]) for n in p.notices],
+                         [("broken: 8 strikes in a row", "critical")])
+        self.assertIn("disabled the schedule", p.notices[0][1])
+        self.assertFalse(self.get("broken")["enabled"])
+        self.assertTrue(self.get("fine")["enabled"])
         with self.m() as m:
-            for i in range(3):  # three quick deaths of broken's runs
-                at = self.NOW - timedelta(seconds=150 - 40 * i)  # the newest a minute ago
+            self.assertFalse(m.loop_get()["stopped"])  # the loop runs on
+
+    def test_a_failing_notice_doesnt_disable_a_schedule_again(self):  # R401 R300
+        """At the limit the schedule is disabled once for its newest strike, though the
+        notice fails; enabled again, it stays so until a new strike."""
+        self.start_loop()
+        self.schedule("broken", ["@daily"], prompt="p.md")
+        cfg = self.reload(NOTIFY_CMD="exit 1")
+
+        def strike(i):
+            at = self.NOW - timedelta(seconds=600 - 10 * i)
+            with self.m() as m:
                 m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed) "
                              "VALUES (?, 'broken', 'expired', ?, ?, 1)",
-                             (f"schedule-broken-{i + 1}-abcdefgh", cron.iso(at), cron.iso(at + timedelta(seconds=10))))
-        p = dispatch.Pass(self.cfg, now=self.NOW)
-        self.assertTrue(p.held("broken"))  # per role: a prompt schedule's name
-        self.assertFalse(p.held("fine"))
-        self.assertEqual([n[0] for n in p.notices], ["broken launches held: 3 quick deaths"])
+                             (f"schedule-broken-{i + 1}-abcdefgh", cron.iso(at),
+                              cron.iso(at + timedelta(seconds=5))))
+
+        def run():
+            p = dispatch.Pass(cfg, now=self.NOW)
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                p.held("broken")
+                p.flush()  # fails: NOTIFY_CMD exits 1
+            return [n[0] for n in p.notices]
+
+        for i in range(8):
+            strike(i)
+        self.assertEqual(run(), ["broken: 8 strikes in a row"])
+        self.assertFalse(self.get("broken")["enabled"])
+        with self.m() as m:
+            m.schedule_update("broken", {"enabled": True})  # the operator's
+        self.assertEqual(run(), ["broken: 8 strikes in a row"])  # sent again, until delivered
+        self.assertTrue(self.get("broken")["enabled"])  # no new strike: left enabled
+        strike(8)
+        self.assertEqual(run(), ["broken: 9 strikes in a row"])
+        self.assertFalse(self.get("broken")["enabled"])  # a new strike: disabled again
+
+    def test_a_schedule_whose_runs_hang_doesnt_starve_the_others(self):  # R401 R417
+        """An @hourly schedule whose runs hang until their time-out, at one agent: after
+        three such runs its launches are held, so the Planner gets the place."""
+        launched = []
+
+        class Launcher:  # the launcher interface (tenkm.launchers), nothing started
+            @staticmethod
+            def launch(cfg, session, role, env, log_path):
+                launched.append(session["name"])
+                return f"fake:{session['name']}"
+
+            alive = staticmethod(lambda cfg, handle: True)
+            stop = staticmethod(lambda cfg, handle: True)
+
+        with self.m() as m:
+            m.loop_start()  # phase plan, no other work
+        self.schedule("digest", ["@hourly"])
+        with self.m() as m:
+            for i in range(3):  # each ran an hour, until SCHEDULE_TIMEOUT
+                at = self.NOW - timedelta(hours=3 - i)
+                m.db.execute("INSERT INTO sessions (name, role, status, started_at, ended_at, closed) "
+                             "VALUES (?, 'digest', 'expired', ?, ?, 1)",
+                             (f"schedule-digest-{i + 1}-abcdefgh", cron.iso(at),
+                              cron.iso(at + timedelta(minutes=59, seconds=59))))
+        cfg = self.reload(MAX_CONCURRENT_AGENTS="1", SCHEDULE_TIMEOUT="3599")
+        with mock.patch("tenkm.launchers.get", return_value=Launcher), redirect_stdout(StringIO()):
+            dispatch.Pass(cfg, now=self.NOW).run()
+        self.assertEqual([n.split("-")[1] for n in launched], ["planner"])  # cycle1-planner-…
+        self.assertEqual(self.sessions("digest"), [])  # held: its next run waits
 
     def test_a_roles_notices_are_its_own(self):  # R401
         """Forgetting `ab`'s launch notices keeps `ab-c`'s: keys end in `:`, which names

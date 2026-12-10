@@ -29,6 +29,8 @@ MAP = {
              ORDER + "test_not_due_disabled_open_or_while_stopped",
              ORDER + "test_one_that_cant_start_doesnt_hold_up_the_others",
              ORDER + "test_launch_backoff_is_per_schedule",
+             ORDER + "test_a_failing_notice_doesnt_disable_a_schedule_again",
+             ORDER + "test_a_schedule_whose_runs_hang_doesnt_starve_the_others",
              ORDER + "test_a_roles_notices_are_its_own",
              MSM + "test_issues_are_assigned_to_fixed_roles_and_prompt_schedules",
              ORDER + "test_the_schedules_time_out", ORDER + "test_schedule_settings",

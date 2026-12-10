@@ -91,6 +91,22 @@ Also:
   the schedule (`prompts/session.md`), and it runs once the session is merged
   (R418).
 
+### Changed
+
+- Launch backoff (R401): a strike is a failed launch or a session that ended
+  without being done, however long it ran, for every role, Workers and schedules
+  included. After each strike the role's launches are held for `LAUNCH_BACKOFF`
+  seconds (now 30 by default), doubled for each earlier strike in a row (by when
+  they ended, no done session of the role between them), with no cap; at
+  `LAUNCH_STRIKE_LIMIT` (8) strikes in a row the Dispatcher stops the loop, naming
+  the role, or disables the schedule whose role it is, and notifies you (critical),
+  instead of notifying at the longest hold. `10km resume` ends every streak;
+  stopping the agents (`--now`) no longer does. A hold only delays the role's later
+  launches; the sessions that struck, and their tasks, are handled as before (a
+  Worker's task expires, the cycle moves on). `LAUNCH_FAIL_LIMIT`,
+  `LAUNCH_FAIL_WINDOW` and `LAUNCH_BACKOFF_MAX` are no longer settings: leftovers in
+  `config.json` are ignored, and `10km doctor --fix` removes them.
+
 ### Removed
 
 - The settings `AUDIT_TIME`, `AUDIT_TIMEZONE` and `AUDIT_CYCLES_LIMIT`: the

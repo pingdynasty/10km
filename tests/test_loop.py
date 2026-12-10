@@ -321,10 +321,10 @@ class TestAgentEnvironment(LoopCase):
             self.assertEqual({k: env[k] for k in (
                 "BACKLOG_SIZE", "MAX_TASKS_PER_CYCLE", "HISTORY_LOGS",
                 "SESSION_TIMEOUT", "PLANNER_TIMEOUT", "WORKER_TIMEOUT", "BUDGET_TOTAL",
-                "LAUNCH_FAIL_LIMIT")}, {
+                "LAUNCH_STRIKE_LIMIT")}, {
                 "BACKLOG_SIZE": "7", "MAX_TASKS_PER_CYCLE": "0",
                 "HISTORY_LOGS": "off", "SESSION_TIMEOUT": "600", "PLANNER_TIMEOUT": "600",
-                "WORKER_TIMEOUT": "60", "BUDGET_TOTAL": "10", "LAUNCH_FAIL_LIMIT": "3"})
+                "WORKER_TIMEOUT": "60", "BUDGET_TOTAL": "10", "LAUNCH_STRIKE_LIMIT": "8"})
             for name in ("NOTIFY_CMD", "WORKER_AGENT", "LOOP_AGENT", "LAUNCHER"):
                 self.assertNotIn(name, env)  # commands, which may hold secrets
             env = opsessions.operator_env(cfg, "s1", "go", one_shot=True, base={"PATH": "/caller"})
@@ -415,7 +415,7 @@ class TestConfigSet(LoopCase):
             configcmd.check(self.cfg, "NO_SUCH", "x")
         self.assertIn("unknown setting NO_SUCH", str(e.exception))
         for name in ("AGENT_PATH", "LOOP_AGENT", "OPERATOR_AGENT", "WORKER_TIMEOUT", "NOTIFY_CMD",
-                     "LAUNCHER", "BUDGET_TOTAL", "LAUNCH_FAIL_LIMIT", "HISTORY_LOGS"):
+                     "LAUNCHER", "BUDGET_TOTAL", "LAUNCH_STRIKE_LIMIT", "HISTORY_LOGS"):
             configcmd.check(self.cfg, name, "1")  # the operator's
 
     def test_unset_returns_a_setting_to_its_default(self):  # R371
@@ -856,7 +856,8 @@ class TestDispatch(LoopCase):
         self.assertEqual(self.sessions("curator"), [])
         self.assertEqual([s["status"] for s in self.sessions("curator", closed=True)], ["expired"])
         self.assertEqual([n for n in os.listdir(self.root) if n.startswith("cycle")], [])
-        dispatch.run_pass(self.cfg)  # the next pass launches normally
+        # The next pass launches normally (once no launch backoff holds it: R401).
+        dispatch.run_pass(self.reload(LAUNCH_BACKOFF="0"))
         [cur] = self.sessions("curator")
         self.assertTrue(cur["handle"].startswith("process:"))
 

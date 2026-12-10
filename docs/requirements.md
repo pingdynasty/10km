@@ -72,7 +72,7 @@ root/central/project-repo2/
 - **R29** Session time-outs
 - **R30** Max tasks per cycle (default 0, no limit)
 - **R329** Max concurrent agents (0: no limit)
-- **R400** Launch backoff: the quick deaths that hold a role's launches (0: no backoff), how quick, and the first and longest hold (R401)
+- **R400** Launch backoff: the first hold (0: none), and the strikes in a row that stop the loop (0: no limit) (R401)
 - **R33** Backlog size
 - **R34** Worker and validation gates
 - **R35** Notification action
@@ -318,14 +318,14 @@ Then, by phase:
 **R155** The Dispatcher times out sessions that have run longer than the configured limit. **R156** Operator sessions are never timed out.
 **R157** It asks the launcher to stop the agent (process launcher: SIGTERM, a short grace period, then SIGKILL, each only while the process group is verifiably the agent's: its leader has the handle's pid and start time, or, once the leader has exited, a member started no earlier; a handle whose pid isn't above 1 is never signalled) and sets the session status to expired. **R158** If the launcher cannot confirm the agent stopped, the Dispatcher also creates a non-blocking operator escalation naming the session.
 **R159** The Dispatcher may also expire sessions whose launcher reports them not running, after a start grace period. **R160** Sessions not launched by the Dispatcher have no handle.
-**R401** A quick death is a session of a role that expires within `LAUNCH_FAIL_WINDOW` seconds of its launch (default 900), or a launch of the role that fails. After `LAUNCH_FAIL_LIMIT` quick deaths of a role in a row (default 3; 0: no backoff), the Dispatcher holds that role's launches for `LAUNCH_BACKOFF` seconds (default 180) after the newest one ended, doubled for each further quick death, at most `LAUNCH_BACKOFF_MAX` seconds (default 1800); then it launches one session of the role at a time until one outlives the window. Other roles launch as usual. A session of the role that is done or outlives the window ends the streak, and so do `10km resume` and the operator's stopping of agents (`--now`, R336). While it holds a role, the Dispatcher logs so each pass, and notifies the operator (critical) once per streak, with the launch error when the newest quick death is a failed launch.
+**R401** A strike is a failed launch of a role, or a session of the role that ends without being done. After each strike, the Dispatcher holds the role's launches for `LAUNCH_BACKOFF` seconds (default 30; 0: no holds) after it, doubled for each earlier strike of the role in a row, counted by when they ended, with no done session of the role ending in between. Other roles launch as usual. A hold only delays the role's later launches; the sessions that struck, and their tasks, are handled as without it. At `LAUNCH_STRIKE_LIMIT` strikes of a role in a row (default 8; 0: no limit), the Dispatcher stops the loop (`loop stop`, with a reason naming the role and its strikes), or, for a schedule's role, disables the schedule and the loop runs on, and notifies the operator (critical). `10km resume` ends every streak. The Dispatcher logs a hold each pass.
 **R361** The status report shows each active session's start time and how long it has been running, against its time-out (its role's, or its schedule's, R417; an operator session has none, R156), and each inactive session's start time, how long it ran, and its status.
 
 Notes:
 **R161** Expired Planners and Curators need no special rule. **R162** The phase hasn't moved, so the next dispatcher run relaunches them. **R163** The next Planner's `cycle create` replaces an open cycle.
 **R164** A Curator that crashes before Publish leaves the curated branches unchanged, and the next Curator redoes the pass. **R165** One that crashes after Publish has already merged its work, so redoing the pass changes nothing. **R166** Sessions left by a crash after Publish are closed by the next Prepare.
 **R167** The Curator doesn't wait for active operator and Auditor sessions to finish before launching.
-**R168** A failing Planner or Curator is relaunched until it succeeds, after a wait while it keeps dying soon after launch (R401).
+**R168** A failing Planner or Curator is relaunched, after a wait while its launches or sessions keep failing, until it succeeds or the loop stops (R401).
 
 ### Resume
 **R169** Only the operator can resume a stopped loop: 

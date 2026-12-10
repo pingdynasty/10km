@@ -304,7 +304,8 @@ class TestStopAndResume(ScenarioCase):
 
         operator = self.loop.session("operator", "mars")["name"]
         self.loop.done(operator)
-        loop = self.loop.msm("loop", "resume")
+        self.loop.ok("10km", "resume")  # the operator's: ends the expired Worker's streak (R401)
+        loop = self.loop.msm("loop", "get")
         self.assertEqual((loop["stopped"], loop["phase"], loop["current_cycle"]),
                          (False, "execute", 1))
         self.dispatch(**settings)
