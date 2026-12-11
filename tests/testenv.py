@@ -92,17 +92,27 @@ def slow(test):
     return test
 
 
+# Git config for the template repo's commit, and kept in its .git/config (so in
+# every copy): no automatic gc. A loop repo of many files commits more loose
+# objects than gc.auto allows, and a background gc would pack and prune them while
+# other tests copy the template.
+NO_GC = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "gc.auto", "GIT_CONFIG_VALUE_0": "0"}
+
+
 def make_template(dest):
-    """Build the run's template loop repo at dest (tests/run.py does, once per run)."""
+    """Build the run's template loop repo at dest (tests/run.py does, once per run),
+    with gc.auto=0 (NO_GC)."""
     sys.path.insert(0, CODE)
     from tenkm import init
     saved = dict(os.environ)
     try:  # create_loop_repo reads the git identity from os.environ
-        os.environ.update(GIT_ID)
+        os.environ.update(GIT_ID, **NO_GC)
         init.create_loop_repo(dest, source=CODE)
     finally:
         os.environ.clear()
         os.environ.update(saved)
+    subprocess.run(["git", "-C", dest, "config", "gc.auto", "0"], check=True,
+                   capture_output=True)
 
 
 def loop_repo(dest):
