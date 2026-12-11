@@ -55,6 +55,10 @@ The notable changes in each release of 10km. The format follows
   `${...}` with spaces. A program that is itself such an expansion is not checked
   (it passes, saying so). Before, `X=$(realpath ../a) cmd` failed as `../a): not
   found`.
+- `10km notify --help` (or `-h`) prints its usage and sends nothing; before, it sent
+  a notification titled `--help`. Any other argument starting with `-` that isn't
+  `--priority` or `--key` is a usage error (exit 1, nothing sent); `--` ends the
+  options, for a title starting with `-`.
 
 ## [0.5.0] - 2026-12-10
 
