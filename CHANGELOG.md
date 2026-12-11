@@ -7,6 +7,16 @@ The notable changes in each release of 10km. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-11
+
+### Upgrading
+
+No schema or settings change: merge the release into the loop repo; `10km init` has
+nothing to migrate. Restart `run-loop` (`10km stop`, then `10km start`) so it runs the new
+code. Loops with their own `prompts/common.md` merge its two new rules (project repos hold
+only the project; comments only where they add value). Over MCP, `issues.create_backlog`
+is gone (use `issues.create`); mtv 0.6.0 is the matching release.
+
 ### Added
 
 - MCP write tool `issues.update(id, severity?, urgent_if?, assignee_role?)` (M117):
