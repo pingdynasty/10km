@@ -48,6 +48,14 @@ The notable changes in each release of 10km. The format follows
 - MCP write tool `issues.create_backlog`: `issues.create` with type `backlog` and
   assignee `planner` does the same.
 
+### Fixed
+
+- `10km doctor` checks a gate's or agent command's program: its first word after
+  any leading `NAME=value` assignments, which may hold `$(...)`, backticks or
+  `${...}` with spaces. A program that is itself such an expansion is not checked
+  (it passes, saying so). Before, `X=$(realpath ../a) cmd` failed as `../a): not
+  found`.
+
 ## [0.5.0] - 2026-12-10
 
 ### Upgrading

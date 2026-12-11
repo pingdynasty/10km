@@ -41,13 +41,79 @@ def loop_env(cfg):
                                 config.keys() | set(config.LOOP_SETTINGS))
 
 
+EXPANSION = ("$(", "`", "${")  # in a word: a shell expansion doctor can't resolve
+OPERATORS = ";&|()<>\n"  # end a simple command's words
+
+
+def _skip(command, i, end=None):
+    """The index just past the quoted string, `\\x`, `$(...)`, `${...}` or backtick
+    expansion starting at command[i]; with end, scan to the unquoted end character
+    instead (the body of one of them). Raises ValueError if it is unterminated."""
+    n = len(command)
+    if end is None:
+        c = command[i]
+        if c == "\\":
+            return i + 2
+        if c == "'":
+            j = command.find("'", i + 1)
+            if j < 0:
+                raise ValueError("no closing quotation")
+            return j + 1
+        if c == '"':
+            return _skip(command, i + 1, '"')
+        if c == "`":
+            return _skip(command, i + 1, "`")
+        return _skip(command, i + 2, ")" if command[i + 1] == "(" else "}")
+    depth = 0
+    while i < n:
+        c = command[i]
+        if c == end and depth == 0:
+            return i + 1
+        if c == "\\":
+            i += 2
+        elif command.startswith(("$(", "${"), i) or c == "`" or (end in ")}" and c in "'\""):
+            i = _skip(command, i)
+        elif end == ")" and c in "()":
+            depth += 1 if c == "(" else -1
+            i += 1
+        else:
+            i += 1
+    raise ValueError(f"no closing {end}")
+
+
+def _words(command):
+    """The words of command's first simple command, as written (quotes and
+    expansions kept), up to an unquoted operator or comment. Raises ValueError if a
+    quote or expansion is unterminated."""
+    i, n = 0, len(command)
+    while True:
+        while i < n and command[i] in " \t":
+            i += 1
+        if i >= n or command[i] in OPERATORS or command[i] == "#":
+            return
+        start = i
+        while i < n and command[i] not in " \t" and command[i] not in OPERATORS:
+            if command[i] in "\\'\"`" or command.startswith(("$(", "${"), i):
+                i = _skip(command, i)
+            else:
+                i += 1
+        yield command[start:i]
+
+
 def first_word(command):
-    """The program a shell command starts with, after any VAR=value; None if empty.
-    Raises ValueError if it can't be parsed."""
-    words = shlex.split(command, comments=True)
-    while words and ASSIGNMENT.match(words[0]):
-        words.pop(0)
-    return words[0] if words else None
+    """The program a shell command starts with, after any NAME=value: unquoted, or
+    as written if it holds a shell expansion (EXPANSION); "(" if it starts with a
+    subshell; None if empty. Raises ValueError if it can't be parsed."""
+    words = _words(command)
+    for word in words:
+        if ASSIGNMENT.match(word):
+            continue
+        if any(e in word for e in EXPANSION):
+            return word
+        return shlex.split(word)[0]
+    if command.lstrip(" \t").startswith("("):
+        return "("
+    return None
 
 
 def resolve(word, path, cwd=None):
@@ -61,13 +127,16 @@ def resolve(word, path, cwd=None):
 
 
 def check_command(name, command, path, cwd=None):
-    """A command's program resolves."""
+    """A command's program resolves. One doctor can't know (a shell expansion, a
+    subshell) is not checked, and passes."""
     try:
         word = first_word(command)
     except ValueError as e:
         return False, name, f"can't parse {command!r}: {e}"
     if word is None:
         return False, name, "no command"
+    if word == "(" or any(e in word for e in EXPANSION):
+        return True, name, f"{word}: not checked (a shell expansion or subshell)"
     where = resolve(word, path, cwd)
     return bool(where), name, f"{word} ({where})" if where else f"{word}: not found"
 
