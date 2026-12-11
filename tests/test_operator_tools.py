@@ -63,12 +63,15 @@ class TestCommandWord(unittest.TestCase):
             "$(command -v make) test": "$(command -v make)",
             "X=1 `which cc` x.c": "`which cc`",
             "${CC:-cc} x.c": "${CC:-cc}",
+            '"$PYTHON" -m x': '"$PYTHON"',
+            "X=1; make": "make", "X=1 && make": "make", "\nmake": "make",
+            "# a comment\nmake": "make", ">log make": "make", "(cd sub; make)": "(",
             "": None, "X=1": None, "# only a comment": None,
         }
         for command, word in cases.items():
             with self.subTest(command=command):
                 self.assertEqual(doctor.first_word(command), word)
-        for command in ("X=$(realpath ../a cmd", "'open", 'X="a cmd'):
+        for command in ("X=$(realpath ../a cmd", "'open", 'X="a cmd', "make 'open"):
             with self.subTest(command=command):
                 self.assertRaises(ValueError, doctor.first_word, command)
 
@@ -80,7 +83,7 @@ class TestCommandWord(unittest.TestCase):
         good, _, detail = doctor.check_command("g", "X=$(realpath ../a) no-such-cmd-x", path)
         self.assertFalse(good)
         self.assertEqual(detail, "no-such-cmd-x: not found")
-        for command in ("$(command -v no-such-cmd-x) x", "X=1 ${TOOL:-no-such-cmd-x}",
+        for command in ("$(command -v no-such-cmd-x) x", "X=1 ${TOOL:-no-such-cmd-x}", "$TOOL x",
                         "`no-such-cmd-x`", "(no-such-cmd-x)"):
             with self.subTest(command=command):
                 good, _, detail = doctor.check_command("g", command, path)

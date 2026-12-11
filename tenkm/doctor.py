@@ -41,7 +41,8 @@ def loop_env(cfg):
                                 config.keys() | set(config.LOOP_SETTINGS))
 
 
-EXPANSION = ("$(", "`", "${")  # in a word: a shell expansion doctor can't resolve
+# In a word: a shell expansion doctor can't resolve ($(...), ${...}, `...`, $NAME).
+EXPANSION = re.compile(r"\$[({A-Za-z0-9_@*#?$!-]|`")
 OPERATORS = ";&|()<>\n"  # end a simple command's words
 
 
@@ -81,39 +82,57 @@ def _skip(command, i, end=None):
     raise ValueError(f"no closing {end}")
 
 
-def _words(command):
-    """The words of command's first simple command, as written (quotes and
-    expansions kept), up to an unquoted operator or comment. Raises ValueError if a
-    quote or expansion is unterminated."""
-    i, n = 0, len(command)
-    while True:
-        while i < n and command[i] in " \t":
+def _tokens(command):
+    """command's words, as written (quotes and expansions kept), and its unquoted
+    operator characters (OPERATORS), each its own token; comments left out. Raises
+    ValueError if a quote or expansion is unterminated."""
+    tokens, i, n = [], 0, len(command)
+    while i < n:
+        c = command[i]
+        if c in " \t":
             i += 1
-        if i >= n or command[i] in OPERATORS or command[i] == "#":
-            return
-        start = i
-        while i < n and command[i] not in " \t" and command[i] not in OPERATORS:
-            if command[i] in "\\'\"`" or command.startswith(("$(", "${"), i):
-                i = _skip(command, i)
-            else:
-                i += 1
-        yield command[start:i]
+        elif c == "#":  # a comment, to the end of the line
+            j = command.find("\n", i)
+            i = n if j < 0 else j
+        elif c in OPERATORS:
+            tokens.append(c)
+            i += 1
+        else:
+            start = i
+            while i < n and command[i] not in " \t" and command[i] not in OPERATORS:
+                if command[i] in "\\'\"`" or command.startswith(("$(", "${"), i):
+                    i = _skip(command, i)
+                else:
+                    i += 1
+            tokens.append(command[start:i])
+    return tokens
 
 
 def first_word(command):
-    """The program a shell command starts with, after any NAME=value: unquoted, or
-    as written if it holds a shell expansion (EXPANSION); "(" if it starts with a
-    subshell; None if empty. Raises ValueError if it can't be parsed."""
-    words = _words(command)
-    for word in words:
-        if ASSIGNMENT.match(word):
+    """The program a shell command starts with, after any NAME=value and
+    redirections (and past a command of assignments only, `X=1; make`): unquoted,
+    or as written if it holds a shell expansion (is_expansion); "(" if it starts
+    with a subshell; None if there is none. Raises ValueError if it can't be parsed.
+    A word with an expansion in single quotes counts as one too: not checked."""
+    redirect = False
+    for token in _tokens(command):
+        if token in OPERATORS:
+            if token == "(":
+                return "("
+            redirect = token in "<>"
             continue
-        if any(e in word for e in EXPANSION):
-            return word
-        return shlex.split(word)[0]
-    if command.lstrip(" \t").startswith("("):
-        return "("
+        if redirect or ASSIGNMENT.match(token):
+            redirect = False
+            continue
+        if is_expansion(token):
+            return token
+        return shlex.split(token)[0]
     return None
+
+
+def is_expansion(word):
+    """word holds a shell expansion: $(...), ${...}, backticks or $NAME."""
+    return bool(EXPANSION.search(word))
 
 
 def resolve(word, path, cwd=None):
@@ -135,7 +154,7 @@ def check_command(name, command, path, cwd=None):
         return False, name, f"can't parse {command!r}: {e}"
     if word is None:
         return False, name, "no command"
-    if word == "(" or any(e in word for e in EXPANSION):
+    if word == "(" or is_expansion(word):
         return True, name, f"{word}: not checked (a shell expansion or subshell)"
     where = resolve(word, path, cwd)
     return bool(where), name, f"{word} ({where})" if where else f"{word}: not found"

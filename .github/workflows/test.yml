@@ -2,6 +2,8 @@ name: test
 
 # On pull requests to main, and from the image workflow (image.yml) on pushes to main
 # and release tags, before it builds: not on push too, which would run them twice.
+# image.yml runs one build of main at a time and keeps only the newest waiting, so of
+# pushes close together, those in between are tested only as part of the newest.
 
 on:
   pull_request:

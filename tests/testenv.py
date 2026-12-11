@@ -114,7 +114,7 @@ def make_template(dest):
         os.environ.update(saved)
     # Its objects in one pack, and no sample hooks: half the files, so each copy
     # (loop_repo(), in most tests' setup) takes half the time.
-    for args in (["config", "gc.auto", "0"], ["repack", "-adq"], ["prune-packed", "-q"]):
+    for args in (["config", "gc.auto", "0"], ["repack", "-adq"]):
         subprocess.run(["git", "-C", dest, *args], check=True, capture_output=True)
     for hook in glob.glob(os.path.join(dest, ".git", "hooks", "*.sample")):
         os.remove(hook)
