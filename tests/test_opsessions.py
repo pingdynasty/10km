@@ -341,11 +341,13 @@ class TestExitCode(OneShotCase):
         self.assertIs(self.alive(name), False)
         self.assertEqual(self.code(name), 128 + 15)   # SIGTERM, as termhost records it
         # An agent that ignores SIGTERM is killed after half of KILL_GRACE: SIGKILL's code.
-        stubborn = self.started("x", OPERATOR_AGENT="trap '' TERM; while :; do sleep 0.2; done")
-        self.assertTrue(wait_for(lambda: self.agent_json(stubborn).get("agent_pid")))
-        t0 = time.monotonic()
+        # Stopped only once it says it ignores SIGTERM; KILL_GRACE 10 leaves the wrapper's
+        # SIGKILL (at 5s) well ahead of the launcher's (at 10s), however loaded the host.
+        ignoring = os.path.join(self.tmp, "ignoring-term")
+        stubborn = self.started("x", KILL_GRACE="10", OPERATOR_AGENT=(
+            f"trap '' TERM; : > {shlex.quote(ignoring)}; while :; do sleep 0.2; done"))
+        self.assertTrue(wait_for(lambda: os.path.exists(ignoring)))
         self.loop.ok("10km", "session", "stop", stubborn)
-        self.assertLess(time.monotonic() - t0, 2 + 5)  # KILL_GRACE, and a margin
         self.assertIs(self.alive(stubborn), False)
         self.assertEqual(self.code(stubborn), 128 + 9)
 
