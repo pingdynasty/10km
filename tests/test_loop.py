@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from tenkm import (config, configcmd, create, dispatch, doctor, init,  # noqa: E402
+from tenkm import (cli, config, configcmd, create, dispatch, doctor, init,  # noqa: E402
                    notify, opsessions, sessions, msm)
 
 
@@ -644,6 +644,33 @@ class TestNotify(LoopCase):
         notify.send(self.cfg, "Hello", "body")
         with open(os.path.join(self.cfg.central, "loop", "NOTIFICATIONS.md")) as f:
             self.assertIn("[default] Hello", f.read())
+
+    def test_the_command_sends_nothing_for_help_or_an_unknown_option(self):
+        out = os.path.join(self.tmp.name, "out")
+        cfg = self.reload(NOTIFY_CMD=f'echo "$TENKM_PRIORITY|$TENKM_TITLE|$TENKM_BODY" >> {out}')
+
+        def run(*argv):
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+                code = cli._notify(list(argv), cfg)
+            return code, stdout.getvalue(), stderr.getvalue()
+
+        for argv in (["--help"], ["-h"], ["T", "--help"], ["--priority", "critical", "-h"]):
+            with self.subTest(argv=argv):
+                code, stdout, stderr = run(*argv)
+                self.assertEqual((code, stderr), (0, ""))
+                self.assertTrue(stdout.startswith("usage: 10km notify"), stdout)
+        for argv in (["--hlep"], ["-x", "T"], ["T", "--priority=critical"], []):
+            with self.subTest(argv=argv):
+                code, stdout, stderr = run(*argv)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(stdout, "")
+                self.assertIn("usage: 10km notify", stderr)
+        self.assertFalse(os.path.exists(out))  # nothing sent
+        self.assertEqual(run("--key", "-k", "--", "-5 degrees", "-", "--help")[0], 0)
+        self.assertEqual(run("--priority", "passive", "T", "B")[0], 0)
+        with open(out) as f:
+            self.assertEqual(f.read(), "default|-5 degrees|- --help\npassive|T|B\n")
 
 
 class TestSessions(LoopCase):

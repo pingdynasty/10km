@@ -40,7 +40,7 @@
   10km session create <role> [username]
                                   create a session (prints JSON)
   10km session done <name>        mark a session done
-  10km notify <title> [body] [--priority critical|default|passive] [--key K]
+  10km notify [--priority critical|default|passive] [--key K] [--] <title> [body]
   10km doctor [--fix]             check that the loop can run (--fix: what it safely can)
   10km launch-test [role] [--timeout SECONDS]
                                   launch a trivial agent outside the loop state
@@ -207,22 +207,37 @@ def _kickoff(argv, cfg):
     return control.offer_start(cfg, interactive)
 
 
+NOTIFY_USAGE = "usage: 10km notify [--priority P] [--key K] [--] <title> [body]"
+
+
 def _notify(argv, cfg):
+    """`10km notify`: --help prints the usage and sends nothing; any other option it
+    doesn't know is a usage error (exit 1), as is no title. `--` ends the options, for
+    a title that starts with "-"."""
     priority, key, rest = "default", None, []
-    i = 0
+    i, options = 0, True
     while i < len(argv):
-        if argv[i] in ("--priority", "--key") and i + 1 == len(argv):
-            print(f"{argv[i]} needs a value", file=sys.stderr)
+        arg = argv[i]
+        if options and arg in ("-h", "--help"):
+            print(NOTIFY_USAGE)
+            return 0
+        if options and arg in ("--priority", "--key") and i + 1 == len(argv):
+            print(f"{arg} needs a value", file=sys.stderr)
             return 1
-        if argv[i] == "--priority":
+        if options and arg == "--priority":
             priority, i = argv[i + 1], i + 2
-        elif argv[i] == "--key":
+        elif options and arg == "--key":
             key, i = argv[i + 1], i + 2
+        elif options and arg == "--":
+            options, i = False, i + 1
+        elif options and arg.startswith("-") and arg != "-":
+            print(f"10km notify: unknown option {arg}\n{NOTIFY_USAGE}", file=sys.stderr)
+            return 1
         else:
-            rest.append(argv[i])
+            rest.append(arg)
             i += 1
     if not rest:
-        print("usage: 10km notify <title> [body] [--priority P] [--key K]", file=sys.stderr)
+        print(NOTIFY_USAGE, file=sys.stderr)
         return 1
     return 0 if notify.send(cfg, rest[0], " ".join(rest[1:]), priority, key) else 1
 

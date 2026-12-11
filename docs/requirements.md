@@ -27,10 +27,10 @@ The MCP server (`10km mcp`) and console operator sessions: [requirements-mcp.md]
 **R11** There is one loop repo, and one or more project repos configured at kickoff.
 **R12** The loop repo contains its scripts and prompts, the plan, goals, deliverables, LEARNINGS.md.
 **R13** The database and action log are at a configured path, outside the repos.
-**R14** Each setting has one home: 10km's defaults (`defaults.env`, in 10km's code), for every 10km setting; the operator's settings (`config.json` in the loop's state directory, `<root>/.10km/`), over the defaults; and the loop's own settings (`loop.env` in the loop repo): its gates (`WORKER_GATES`, `VALIDATION_GATES`, `GATE_WAIT`), its Curator cache (`CURATOR_CACHE`, `CURATOR_CACHE_VAR`, R402), and the setup its project needs (variables its gates and agents use, additions to `PATH` included), as variable assignments only, without commands or command substitutions. A 10km command, Dispatcher pass or `msm` reads the 10km settings when it starts, `config.json` over the defaults. The environment sets no setting: it says only which loop it is (`LOOP_ROOT`) and where its state is (`MSM_DB`, `MSM_LOG`, `USAGE_LOG`). `loop.env` is read only to build the environment of an agent 10km launches (R384). **R15** 10km reads `loop.env` from the central loop worktree.
-**R383** The defaults change only with 10km itself. Agents and the operator change `loop.env` in a session (or at kickoff, in the central worktree); a change in a session applies once a Curator has merged it into the loop repo's curated branch. The operator changes `config.json` (R371, R391), and agents' sessions are refused, as msm refuses callers it doesn't take changes from (a check of the session, not a boundary against an agent running as the same user); a change applies without a merge, whether the loop runs or is stopped. 10km reads no setting from `loop.env`: whatever it sets, the gates included, reaches agents only through their environment (R384). `host.env` in the loop root is only the operator's shell setup (R343): 10km doesn't read it.
-**R338** A settings change applies from the next launch of anything: an agent, a Dispatcher pass, a 10km command or a gate, including those a running `run-loop` or `10km mcp` starts. Running agents keep the environment they were launched with (R384), and so their gates; the 10km commands they run read the current settings, as every 10km command does.
-**R384** Every agent 10km launches (the Dispatcher's, `10km launch-test`'s, kickoff's and operator sessions') gets an environment built at its launch, each part overriding the ones before: the environment of the command that launches it, without the loop's own settings (R14); `PATH` set to `AGENT_PATH`, if that is set; everything `loop.env` sets or changes when sourced with that `PATH`, `PATH` and the gates included, so the gates come only from that `loop.env`; for the Dispatcher's and `launch-test`'s agents, the settings `10km config show` prints (R370), so their prompts can read any of them as `$NAME`; and its session's variables (`LOOP_SESSION`, `SESSION`, `SCRATCH_DIR` (its session's scratch directory, R18), `LOOP_ROOT`, `MSM_DB`, `MSM_LOG`, `USAGE_LOG`, `PROMPT_FILE`, `FIRST_MESSAGE` and `ONE_SHOT`, as its role needs; for `launch-test`'s agent, its state paths and scratch directory are in its temporary directory), which `loop.env` doesn't change. 10km puts nothing else on its `PATH`: agents find 10km's commands through `AGENT_PATH` or `loop.env`. The settings in an agent's environment are values for its prompts only: 10km and msm don't read them (R14). The gates and notification commands an agent runs get its environment; other notification commands (the Dispatcher's, the operator's `10km notify`) get the environment of whoever notifies, without `loop.env`. 10km runs agent commands, gates and notification commands with the `bash` on the `PATH` of the 10km process that runs them, else `/bin/bash`, not with the `bash` of the command's own environment; in a process that runs in an agent's environment (`gate`, an agent's `notify`), that `PATH` is the agent's. A gate or notification command that can't be started is a failed gate or a failed send. `10km start` passes `run-loop` its whole environment, and `run-loop` runs each Dispatcher pass without `LOOP_SESSION`, as the operator, whoever started it. Run in a session (`LOOP_SESSION` set), `10km start` and `10km dispatch` refuse with exit status 1, saying to run them from the operator's shell, because `run-loop` and the Dispatcher act for the operator, not for a session.
+**R14** Each setting has one home: 10km's defaults (`defaults.env`, in 10km's code), for every 10km setting; the operator's settings (`config.json` in the loop's state directory, `<root>/.10km/`), over the defaults; and the loop's own settings (`loop.env` in the loop repo): its gates (`WORKER_GATES`, `VALIDATION_GATES`, `GATE_WAIT`), its Curator cache (`CURATOR_CACHE`, `CURATOR_CACHE_VAR`), and the setup its project needs (variables its gates and agents use, additions to `PATH` included), as variable assignments only, without commands or command substitutions. A 10km command, Dispatcher pass or `msm` reads the 10km settings when it starts, `config.json` over the defaults. The environment sets no setting: it says only which loop it is (`LOOP_ROOT`) and where its state is (`MSM_DB`, `MSM_LOG`, `USAGE_LOG`). `loop.env` is read only to build the environment of an agent 10km launches. **R15** 10km reads `loop.env` from the central loop worktree.
+**R383** The defaults change only with 10km itself. Agents and the operator change `loop.env` in a session (or at kickoff, in the central worktree); a change in a session applies once a Curator has merged it into the loop repo's curated branch. The operator changes `config.json`, and agents' sessions are refused, as msm refuses callers it doesn't take changes from (a check of the session, not a boundary against an agent running as the same user); a change applies without a merge, whether the loop runs or is stopped. 10km reads no setting from `loop.env`: whatever it sets, the gates included, reaches agents only through their environment. `host.env` in the loop root is only the operator's shell setup: 10km doesn't read it.
+**R338** A settings change applies from the next launch of anything: an agent, a Dispatcher pass, a 10km command or a gate, including those a running `run-loop` or `10km mcp` starts. Running agents keep the environment they were launched with, and so their gates; the 10km commands they run read the current settings, as every 10km command does.
+**R384** Every agent 10km launches (the Dispatcher's, `10km launch-test`'s, kickoff's and operator sessions') gets an environment built at its launch, each part overriding the ones before: the environment of the command that launches it, without the loop's own settings; `PATH` set to `AGENT_PATH`, if that is set; everything `loop.env` sets or changes when sourced with that `PATH`, `PATH` and the gates included, so the gates come only from that `loop.env`; for the Dispatcher's and `launch-test`'s agents, the settings `10km config show` prints, so their prompts can read any of them as `$NAME`; and its session's variables (`LOOP_SESSION`, `SESSION`, `SCRATCH_DIR` (its session's scratch directory), `LOOP_ROOT`, `MSM_DB`, `MSM_LOG`, `USAGE_LOG`, `PROMPT_FILE`, `FIRST_MESSAGE` and `ONE_SHOT`, as its role needs; for `launch-test`'s agent, its state paths and scratch directory are in its temporary directory), which `loop.env` doesn't change. 10km puts nothing else on its `PATH`: agents find 10km's commands through `AGENT_PATH` or `loop.env`. The settings in an agent's environment are values for its prompts only: 10km and msm don't read them. The gates and notification commands an agent runs get its environment; other notification commands (the Dispatcher's, the operator's `10km notify`) get the environment of whoever notifies, without `loop.env`. 10km runs agent commands, gates and notification commands with the `bash` on the `PATH` of the 10km process that runs them, else `/bin/bash`, not with the `bash` of the command's own environment; in a process that runs in an agent's environment (`gate`, an agent's `notify`), that `PATH` is the agent's. A gate or notification command that can't be started is a failed gate or a failed send. `10km start` passes `run-loop` its whole environment, and `run-loop` runs each Dispatcher pass without `LOOP_SESSION`, as the operator, whoever started it. Run in a session (`LOOP_SESSION` set), `10km start` and `10km dispatch` refuse with exit status 1, saying to run them from the operator's shell, because `run-loop` and the Dispatcher act for the operator, not for a session.
 **R390** 10km runs its own Python commands (`run-loop` from `10km start`, each Dispatcher pass from `run-loop`) with the Python interpreter it runs on, not the `python3` on `PATH`.
 **R16** The operator may provide one or more pre-existing project repos for the loop to work on.
 **R17** If not, a new project repo is created during kickoff.
@@ -72,18 +72,18 @@ root/central/project-repo2/
 - **R29** Session time-outs
 - **R30** Max tasks per cycle (default 0, no limit)
 - **R329** Max concurrent agents (0: no limit)
-- **R400** Launch backoff: the first hold (0: none), and the strikes in a row that stop the loop (0: no limit) (R401)
+- **R400** Launch backoff: the first hold (0: none), and the strikes in a row that stop the loop (0: no limit)
 - **R33** Backlog size
 - **R34** Worker and validation gates
 - **R35** Notification action
-- **R374** Budget: `BUDGET_TOTAL`, empty for none (R375). Its unit is chosen from the usage log: credits if any run reported credits, else dollars (`total_cost_usd`), so a loop whose runs report dollars switches to credits at its first run that reports credits. Spend is the sum, over every run in the usage log, of the chosen unit's figure; credits and dollars are never added.
+- **R374** Budget: `BUDGET_TOTAL`, empty for none. Its unit is chosen from the usage log: credits if any run reported credits, else dollars (`total_cost_usd`), so a loop whose runs report dollars switches to credits at its first run that reports credits. Spend is the sum, over every run in the usage log, of the chosen unit's figure; credits and dollars are never added.
 
-**R370** `10km config get|set|unset|list|show` reads and changes settings. A key is a setting's name (`BUDGET_TOTAL`) or its dotted lower-case form (`budget.total`: dots for underscores). `get` prints a setting's effective value and where it comes from: `config.json`, the defaults, or not set; for one of the loop's own settings or a state path, it says that 10km doesn't read it as a setting and where it comes from (`loop.env`, the environment). `list` does the same for every 10km setting. `show` prints every 10km setting except commands, which may hold secrets (`NOTIFY_CMD`, `LAUNCHER` and the agent commands, every `*_AGENT` setting), and `AGENT_PATH` (agents get it as their `PATH`), one per line, as `NAME=value`: its effective value (empty when it isn't set), with `MAX_TASKS_PER_CYCLE`, `SESSION_TIMEOUT` and each role's time-out as the Dispatcher applies them, the value shell-quoted and without its source, so that evaluating or sourcing the output in a shell sets exactly those values, values over several lines included. These are the settings the Dispatcher's agents get in their environment (R384). `get`, `list` and `show` are open to every role.
-**R371** `set` and `unset` change `config.json`: `set KEY VALUE` gives the setting its value there, `unset KEY` removes it, returning it to its default. msm reads one setting, the tasks per cycle (R326), as 10km's commands read settings (R14), from the loop `LOOP_ROOT` names (else its own checkout's); when `config.json` can't be read, it warns on stderr and uses the default.
-**R372** `set` and `unset` are the operator's: with `LOOP_SESSION` set to a session that isn't an active or done operator session (R87), they refuse with exit status 1. `set` refuses, with exit status 1 and a message saying why: the loop's own settings (R14), saying to change `loop.env`; the state paths (`MSM_DB`, `MSM_LOG`, `USAGE_LOG`), which aren't settings and keep their defaults unless the environment sets them; unknown keys; and a `BUDGET_TOTAL` other than empty or a number above 0.
+**R370** `10km config get|set|unset|list|show` reads and changes settings. A key is a setting's name (`BUDGET_TOTAL`) or its dotted lower-case form (`budget.total`: dots for underscores). `get` prints a setting's effective value and where it comes from: `config.json`, the defaults, or not set; for one of the loop's own settings or a state path, it says that 10km doesn't read it as a setting and where it comes from (`loop.env`, the environment). `list` does the same for every 10km setting. `show` prints every 10km setting except commands, which may hold secrets (`NOTIFY_CMD`, `LAUNCHER` and the agent commands, every `*_AGENT` setting), and `AGENT_PATH` (agents get it as their `PATH`), one per line, as `NAME=value`: its effective value (empty when it isn't set), with `MAX_TASKS_PER_CYCLE`, `SESSION_TIMEOUT` and each role's time-out as the Dispatcher applies them, the value shell-quoted and without its source, so that evaluating or sourcing the output in a shell sets exactly those values, values over several lines included. These are the settings the Dispatcher's agents get in their environment. `get`, `list` and `show` are open to every role.
+**R371** `set` and `unset` change `config.json`: `set KEY VALUE` gives the setting its value there, `unset KEY` removes it, returning it to its default. msm reads one setting, the tasks per cycle, as 10km's commands read settings, from the loop `LOOP_ROOT` names (else its own checkout's); when `config.json` can't be read, it warns on stderr and uses the default.
+**R372** `set` and `unset` are the operator's: with `LOOP_SESSION` set to a session that isn't an active or done operator session, they refuse with exit status 1. `set` refuses, with exit status 1 and a message saying why: the loop's own settings, saying to change `loop.env`; the state paths (`MSM_DB`, `MSM_LOG`, `USAGE_LOG`), which aren't settings and keep their defaults unless the environment sets them; unknown keys; and a `BUDGET_TOTAL` other than empty or a number above 0.
 **R373** `set` and `unset` write `config.json` atomically, under a lock: a temporary file in the same directory, renamed over it, mode 0600. A `config.json` that can't be read or isn't an object of setting names to strings doesn't stop the loop: its settings are ignored, the error is reported as a configuration error, and `set` and `unset` refuse to replace it. Settings in it that `set` doesn't accept are ignored and reported; `unset` removes them.
-**R391** `10km doctor` warns, without failing, when `AGENT_PATH` isn't set, when the `PATH` agents get doesn't find the loop's own `msm` and `10km` (in its `central/loop/bin`), when `loop.env` sets a 10km setting or a session variable (which then only reach agents' environment), and when it doesn't set a tier's gates (which then fail closed, R392); it fails when `config.json` can't be read or `loop.env` can't be sourced. `10km doctor --fix`, refused from an agent's session as `set` is, first fixes what it safely can and lists each fix: it sets a missing `AGENT_PATH` as `10km create` does (R341), from the `PATH` it was started with, removes from `config.json` the settings `set` doesn't accept, and records missing branch settings and hooks, creating the database only for a loop that has never been initialised or run (R342): otherwise it reports the missing database. Then it checks as `10km doctor` does.
-**R392** When `loop.env` can't be sourced at an agent's launch (it fails, or takes over 10 seconds), that is a configuration error, reported as other configuration errors are (the Dispatcher's log; stderr for the operator's commands); the agent is launched without what it would set, and so without gates (R384). `gate` reads a tier's gates from its environment only: when they are unset there, whatever the cause, it fails closed, exiting 2 with a message saying so and running no gate; set but empty, the tier has no gates and passes.
+**R391** `10km doctor` warns, without failing, when `AGENT_PATH` isn't set, when the `PATH` agents get doesn't find the loop's own `msm` and `10km` (in its `central/loop/bin`), when `loop.env` sets a 10km setting or a session variable (which then only reach agents' environment), and when it doesn't set a tier's gates (which then fail closed); it fails when `config.json` can't be read or `loop.env` can't be sourced. `10km doctor --fix`, refused from an agent's session as `set` is, first fixes what it safely can and lists each fix: it sets a missing `AGENT_PATH` as `10km create` does, from the `PATH` it was started with, removes from `config.json` the settings `set` doesn't accept, and records missing branch settings and hooks, creating the database only for a loop that has never been initialised or run: otherwise it reports the missing database. Then it checks as `10km doctor` does.
+**R392** When `loop.env` can't be sourced at an agent's launch (it fails, or takes over 10 seconds), that is a configuration error, reported as other configuration errors are (the Dispatcher's log; stderr for the operator's commands); the agent is launched without what it would set, and so without gates. `gate` reads a tier's gates from its environment only: when they are unset there, whatever the cause, it fails closed, exiting 2 with a message saying so and running no gate; set but empty, the tier has no gates and passes.
 **R402** A loop may keep a cache for its Curator's gates, named in `loop.env`: `CURATOR_CACHE`, a directory (relative to the loop root unless absolute), and `CURATOR_CACHE_VAR`, the variable the gates read it from. In a Curator's session, `gate` runs the gates with that variable set to the directory, creating it; in every other session, with that variable unset, even when the agent's environment sets it. With either empty or unset there is no cache. Gate runs that pass the cache run one at a time. A `CURATOR_CACHE_VAR` that isn't a variable name, or that names `PATH`, a session's variable or one of these two settings, is ignored with a warning; a cache directory that can't be created fails the gate.
 
 ## State Machine
@@ -126,7 +126,7 @@ The state machine returns exit status:
 1. **R66** Creating a Worker session claims the first waiting task: sets `session`, `started_at`, `status: active`.
 2. **R67** Updating a Worker session to done|expired sets its task to the same status and sets `done_at`.
 3. **R68** Closing a Worker session whose task is still `active` returns that task to `waiting`, clearing `session` and `started_at`.
-4. **R69** `cycle create` requires phase = plan, whether or not the loop is stopped (R380). **R70** It increments the cycle and creates the tasks. **R71** If phase = plan and the current cycle is open, it replaces that cycle and its tasks instead.
+4. **R69** `cycle create` requires phase = plan, whether or not the loop is stopped. **R70** It increments the cycle and creates the tasks. **R71** If phase = plan and the current cycle is open, it replaces that cycle and its tasks instead.
 5. **R73** `cycle curate` closes the cycle and its tasks.
 6. **R74** `loop start` sets stopped = false, reason = null.
 7. **R75** `loop resume` sets stopped = false, reason = null.
@@ -139,21 +139,21 @@ The state machine returns exit status:
 **R81** Curating a Cycle sets `curated_at` and `status: closed`.
 **R82** Creating a Task sets `cycle`, `status: waiting`, and `created_at`.
 **R83** Updating a Task to `status: accepted|rejected` sets `curated_at`.
-**R84** Creating an Issue sets `id: (Loop.last_issue + 1)`, `status: open`, `created_at`, and `Loop.last_issue = id`; an empty or missing `type` is refused (R174).
+**R84** Creating an Issue sets `id: (Loop.last_issue + 1)`, `status: open`, `created_at`, and `Loop.last_issue = id`; an empty or missing `type` is refused.
 **R85** `msm init` sets `current_cycle = 0`, `last_issue = 0`, phase = curate, stopped = true.
 
 ### Callers
 **R86** Agents call msm with their session name in `LOOP_SESSION`, set by the Dispatcher. **R87** If that session is expired, cancelled, closed or doesn't exist, msm refuses any change with EPERM.
 **R88** While the loop is stopped, msm refuses agents' changes to the loop record (`loop start`, `loop resume`, `loop update`) with EPERM.
-**R380** While the loop is stopped, running agents finish their work (`10km stop` and `pause` without `--now`, R336): msm accepts their changes (`cycle create`, `cycle curate`, tasks, issues, schedules, `session done` and `expired`) as when the loop runs. Only new sessions (R90-R93) and agents' changes to the loop record (R88) are refused.
-**R381** A session done or expired while the loop is stopped moves the phase as when it runs (R109-R111), and the loop stays stopped: the Dispatcher launches the next phase's agents once the loop is resumed.
+**R380** While the loop is stopped, running agents finish their work (`10km stop` and `pause` without `--now`): msm accepts their changes (`cycle create`, `cycle curate`, tasks, issues, schedules, `session done` and `expired`) as when the loop runs. Only new sessions and agents' changes to the loop record are refused.
+**R381** A session done or expired while the loop is stopped moves the phase as when it runs, and the loop stays stopped: the Dispatcher launches the next phase's agents once the loop is resumed.
 **R89** msm appends every change to a cycle, task, issue, schedule, or loop status (start, stop, resume) to an action log: a text file, one line per change with the time, the caller's session and the command. A session the Dispatcher expires has its reason on its line: `timed out`, `not running` or `stopped by the operator`.
 
 ### Role Preconditions
 - **R90** Planner: phase = plan AND not stopped AND no active Planner AND no active Curator
 - **R91** Curator: not stopped AND no active Curator AND (phase = curate OR an inactive operator session or schedule's run exists)
 - **R92** Worker: phase = execute AND not stopped AND a waiting task exists
-- **R93** A schedule's run (the Auditor's included, R417): not stopped AND no open run of its schedule
+- **R93** A schedule's run (the Auditor's included): not stopped AND no open run of its schedule
 - **R94** Operator: always
 
 ### State
@@ -201,7 +201,7 @@ Task    { id : uuid,  # R98
 		  done_at: time,
 		  curated_at: time }
 
-Issue   { id: number,  # R99, R409
+Issue   { id: number,  # R99
           type: string,
           title: string,
           description: string,
@@ -238,7 +238,7 @@ cycle curate  # R102
           tasks: [{ id, status: accepted|rejected }] }
 ```
 **R103** State is stored in a database that supports transactions.
-**R104** Open sessions and Status reflect a point in time. Closed sessions accumulate (R351).
+**R104** Open sessions and Status reflect a point in time. Closed sessions accumulate.
 **R105** Cycles, Tasks and Issues accumulate. **R106** They are kept for metrics and analysis, but are disposable. **R107** Only the operator decides when they are archived or removed, and may delegate this to an agent. **R108** Removal must not affect the current cycle, unresolved (open or answered) issues, or active sessions.
 
 ### Phase Transitions
@@ -276,18 +276,18 @@ The script returns exit status:
 - **R135** 5: git or worktree creation errors
 
 ### Closing
-**R344** A session is closed when its work is finished with: by the Curator's scripts (R166, R208, R209, R256), by `10km session cancel` (R355), or when its agent fails to launch. Closing:
-- **R345** stops the session's agent if it still runs (a done operator session's may, at its prompt), and marks an active session expired, or cancelled for `session cancel` (R355);
+**R344** A session is closed when its work is finished with: by the Curator's scripts, by `10km session cancel`, or when its agent fails to launch. Closing:
+- **R345** stops the session's agent if it still runs (a done operator session's may, at its prompt), and marks an active session expired, or cancelled for `session cancel`;
 - **R346** records its usage line, if not yet recorded;
 - **R347** sets `cost_usd` and `credits`: the sums of the session's `total_cost_usd` and `credits` in the usage log, kept apart, each null when none of its records has it;
-- **R348** with `HISTORY_LOGS=on`, sets `agent_log` (R354);
-- **R349** removes its worktrees, its branches except those R206 protects (and, for `session cancel`, its own), and its directory;
+- **R348** with `HISTORY_LOGS=on`, sets `agent_log`;
+- **R349** removes its worktrees, its branches except those referenced by unresolved issues (and, for `session cancel`, its own), and its directory;
 - **R350** sets `closed`.
-**R351** Closed sessions are the loop's history and accumulate, like the records of R105. The loop never removes them; only the operator does (R356), or an agent the operator delegates it to (R107).
+**R351** Closed sessions are the loop's history and accumulate, like cycles, tasks and issues. The loop never removes them; only the operator does, or an agent the operator delegates it to.
 **R352** Closing is safe to repeat: a rerun after a crash finishes it and changes nothing already done. Costs and the agent log are recorded while the files still exist; `closed` is set last, after the files are gone.
 **R353** `started_at` is when the session was created; the session time-out counts from it. `ended_at` is when it became done, expired or cancelled; null while active.
 **R354** With `HISTORY_LOGS=on` in the configuration (default `off`), closing keeps the session's `agent.log` in `agent_log`. A log longer than `HISTORY_LOG_MAX` bytes (default 16,384) keeps its last that many bytes, after a first line `...`. A log that can't be read leaves `agent_log` null and doesn't stop the closing.
-**R367** A kiro-cli log (`--output-format stream-json`, one ACP event per line) with a `runFinished` event keeps only the last such line, the run's closing summary: its `finalText` is cut to fit `HISTORY_LOG_MAX` bytes when the line is longer, with `finalTextTruncated` true. When the run's `status` isn't `success`, the summary comes after the log's non-JSON lines (the harness's warnings and errors), the last of them that fit in `HISTORY_LOG_MAX` bytes with it, after a first line `...` when some are left out. A log without one (a run that never finished, e.g. killed or failed to sign in) is kept as R354 says, so its end shows why. Other logs are kept as R354 says.
+**R367** A kiro-cli log (`--output-format stream-json`, one ACP event per line) with a `runFinished` event keeps only the last such line, the run's closing summary: its `finalText` is cut to fit `HISTORY_LOG_MAX` bytes when the line is longer, with `finalTextTruncated` true. When the run's `status` isn't `success`, the summary comes after the log's non-JSON lines (the harness's warnings and errors), the last of them that fit in `HISTORY_LOG_MAX` bytes with it, after a first line `...` when some are left out. A log without one (a run that never finished, e.g. killed or failed to sign in) is kept as any log is, its last `HISTORY_LOG_MAX` bytes, so its end shows why. Other logs are kept the same way.
 **R355** `10km session cancel` stops an operator session's agent and closes the session with status `cancelled`. Only operator sessions are cancelled; `expired` remains a time-out, a stop or a failed start.
 **R356** `msm session remove <name>` deletes a closed session's record; only the operator may, directly or through an operator session. An open session can't be removed.
 **R357** `msm session list` includes closed sessions, without their `agent_log`; its filter selects open ones with `{"closed": false}`. The Dispatcher, the Curator's scripts and the status report act on open sessions only.
@@ -306,12 +306,12 @@ Then, by phase:
   **R141** plan    -> launch Planner
   **R142** execute -> launch Workers while launches succeed
 **R144** Launches fail harmlessly if the role's preconditions are not met.
-**R325** The Dispatcher launches at most the configured number of concurrent agents. It launches in this order: a due schedule's run (R417; the Auditor's, say), the Curator, the phase's role. At one agent, a due run (an audit, say) runs before the Curator curates.
+**R325** The Dispatcher launches at most the configured number of concurrent agents. It launches in this order: a due schedule's run (the Auditor's, say), the Curator, the phase's role. At one agent, a due run (an audit, say) runs before the Curator curates.
 **R326** The Planner creates at most the configured number of tasks per cycle: `cycle create` with more refuses with EINVAL.
 **R148** To launch a role, it attempts to create a session. **R149** If it fails with EAGAIN (4) it tries again, up to 3 times.
 **R150** If it succeeds it reads the role prompt.
 **R151** It writes the role prompt to a file in the session directory, launches the agent through the configured launcher with the session name and prompt file path in its first message, and records the launcher's handle in the session.
-**R152** The launcher is configured for the loop. **R153** The default process launcher runs an agent command, set by the operator (R14) or specialised for each role:
+**R152** The launcher is configured for the loop. **R153** The default process launcher runs an agent command, set by the operator or specialised for each role:
 **R154** `LOOP|PLANNER|WORKER|CURATOR|SCHEDULE_AGENT=...`
 
 ### Session Time-out
@@ -319,13 +319,13 @@ Then, by phase:
 **R157** It asks the launcher to stop the agent (process launcher: SIGTERM, a short grace period, then SIGKILL, each only while the process group is verifiably the agent's: its leader has the handle's pid and start time, or, once the leader has exited, a member started no earlier; a handle whose pid isn't above 1 is never signalled) and sets the session status to expired. **R158** If the launcher cannot confirm the agent stopped, the Dispatcher also creates a non-blocking operator escalation naming the session.
 **R159** The Dispatcher may also expire sessions whose launcher reports them not running, after a start grace period. **R160** Sessions not launched by the Dispatcher have no handle.
 **R401** A strike is a failed launch of a role, or a session of the role that ends without being done. After each strike, the Dispatcher holds the role's launches for `LAUNCH_BACKOFF` seconds (default 30; 0: no holds) after it, doubled for each earlier strike of the role in a row, counted by when they ended, with no done session of the role ending in between. Other roles launch as usual. A hold only delays the role's later launches; the sessions that struck, and their tasks, are handled as without it. At `LAUNCH_STRIKE_LIMIT` strikes of a role in a row (default 8; 0: no limit), the Dispatcher stops the loop (`loop stop`, with a reason naming the role and its strikes), or, for a schedule's role, disables the schedule and the loop runs on, and notifies the operator (critical). `10km resume` ends every streak. The Dispatcher logs a hold each pass.
-**R361** The status report shows each active session's start time and how long it has been running, against its time-out (its role's, or its schedule's, R417; an operator session has none, R156), and each inactive session's start time, how long it ran, and its status.
+**R361** The status report shows each active session's start time and how long it has been running, against its time-out (its role's, or its schedule's; an operator session has none), and each inactive session's start time, how long it ran, and its status.
 
 Notes:
 **R161** Expired Planners and Curators need no special rule. **R162** The phase hasn't moved, so the next dispatcher run relaunches them. **R163** The next Planner's `cycle create` replaces an open cycle.
 **R164** A Curator that crashes before Publish leaves the curated branches unchanged, and the next Curator redoes the pass. **R165** One that crashes after Publish has already merged its work, so redoing the pass changes nothing. **R166** Sessions left by a crash after Publish are closed by the next Prepare.
 **R167** The Curator doesn't wait for active operator and Auditor sessions to finish before launching.
-**R168** A failing Planner or Curator is relaunched, after a wait while its launches or sessions keep failing, until it succeeds or the loop stops (R401).
+**R168** A failing Planner or Curator is relaunched, after a wait while its launches or sessions keep failing, until it succeeds or the loop stops.
 
 ### Resume
 **R169** Only the operator can resume a stopped loop: 
@@ -338,15 +338,15 @@ Notes:
 **R313** `msm loop resume` refuses with EPERM while a blocking issue assigned to the operator is open; an answered one doesn't count.
 
 ### Budget
-**R375** Each Dispatcher pass, after recording usage, checks the budget when one is set (R374), whether or not the loop is stopped. When spend has reached it, the Dispatcher stops the loop (`loop stop`, with a reason naming the budget; a stopped loop keeps its first reason, R382), and creates a blocking escalation to the operator, titled `Budget reached: <spent> of <total> <unit> spent`, unless one is open. It notifies the operator (critical) once for each such escalation. An issue is the budget's when it is assigned to the operator, has no `assigner_session` (the Dispatcher's), and its title starts with `Budget reached:`. The check never stops a pass: if it fails, the Dispatcher logs it, notifies once (critical) and launches as usual.
-**R376** When spend has reached 90% of the budget but not the budget, the Dispatcher creates a high escalation to the operator, `Budget nearly reached: <spent> of <total> <unit> spent (<n>%)`, once for each budget total, whatever becomes of it: raising the total allows a new one at its own 90%; past ones are found as R375 finds the budget's, by the `Budget nearly reached:` title. It doesn't notify.
-**R377** The operator answers a reached budget by raising or removing it (`10km config set budget.total <amount>`, `10km config unset budget.total`), then resolving the escalation, then resuming the loop, which R313 refuses while a blocking issue assigned to the operator is open. While spend still reaches the budget, each pass raises a new escalation when none is open, so the loop can't be resumed until the budget is raised or removed. Stopping the loop doesn't stop running agents, whose usage counts once they exit, so spend can pass the budget.
+**R375** Each Dispatcher pass, after recording usage, checks the budget when one is set, whether or not the loop is stopped. When spend has reached it, the Dispatcher stops the loop (`loop stop`, with a reason naming the budget; a stopped loop keeps its first reason), and creates a blocking escalation to the operator, titled `Budget reached: <spent> of <total> <unit> spent`, unless one is open. It notifies the operator (critical) once for each such escalation. An issue is the budget's when it is assigned to the operator, has no `assigner_session` (the Dispatcher's), and its title starts with `Budget reached:`. The check never stops a pass: if it fails, the Dispatcher logs it, notifies once (critical) and launches as usual.
+**R376** When spend has reached 90% of the budget but not the budget, the Dispatcher creates a high escalation to the operator, `Budget nearly reached: <spent> of <total> <unit> spent (<n>%)`, once for each budget total, whatever becomes of it: raising the total allows a new one at its own 90%; past ones are found as the budget's escalations are (assigned to the operator, with no `assigner_session`), by the `Budget nearly reached:` title. It doesn't notify.
+**R377** The operator answers a reached budget by raising or removing it (`10km config set budget.total <amount>`, `10km config unset budget.total`), then resolving the escalation, then resuming the loop, which `msm loop resume` refuses while a blocking issue assigned to the operator is open. While spend still reaches the budget, each pass raises a new escalation when none is open, so the loop can't be resumed until the budget is raised or removed. Stopping the loop doesn't stop running agents, whose usage counts once they exit, so spend can pass the budget.
 **R378** A `BUDGET_TOTAL` that isn't a number above 0 is not checked: the Dispatcher notifies the operator (critical) once, until the budget is valid or unset again, and the status report says so.
 **R379** The status report shows a budget line when a budget is set: spent, total, unit and the percentage spent, and, when credits are counted while some runs reported dollars, that the dollars are not counted.
 
 ### Start, Pause, Resume, Stop
-**R331** `10km start`, run from the operator's shell (in a session it refuses, R384), starts `run-loop`, which runs a Dispatcher pass every configured interval, in the background unless one is running, and resumes the loop if it is stopped, or starts it (`loop start`) if it has never started.
-**R342** On a loop that has never been initialised or run (no database, action log, heartbeat, or record of its database in its state directory), `10km start` (outside a session, R384) runs init first. If the database is missing but the loop has been initialised or has run, it refuses, saying to check `MSM_DB`; so do `10km init`, kickoff and `10km doctor --fix`, which never create a second database, and `10km doctor` names the same cause.
+**R331** `10km start`, run from the operator's shell (in a session it refuses), starts `run-loop`, which runs a Dispatcher pass every configured interval, in the background unless one is running, and resumes the loop if it is stopped, or starts it (`loop start`) if it has never started.
+**R342** On a loop that has never been initialised or run (no database, action log, heartbeat, or record of its database in its state directory), `10km start` (outside a session) runs init first. If the database is missing but the loop has been initialised or has run, it refuses, saying to check `MSM_DB`; so do `10km init`, kickoff and `10km doctor --fix`, which never create a second database, and `10km doctor` names the same cause.
 **R332** At most one `run-loop` runs per loop; another one exits.
 **R333** `10km pause` stops the loop and leaves `run-loop` running.
 **R334** `10km resume` resumes a stopped loop.
@@ -357,25 +357,25 @@ Notes:
 
 
 ## Issues
-**R174** An issue's `type` is a label, never empty; msm treats every type alike. By convention the loop uses `escalation`, a request for help or a decision (R9), and `backlog`, work for later: the prompts say when agents use each, and 10km's own issues (R158, R375, R376) follow it.
+**R174** An issue's `type` is a label, never empty; msm treats every type alike. By convention the loop uses `escalation`, a request for help or a decision, and `backlog`, work for later: the prompts say when agents use each, and 10km's own issues follow it.
 **R409** An issue's id is the loop's next number, from 1, never reused. It is the issue's only number: agents and 10km refer to an issue by its id, in text as `issue<id>` (`issue12`), and titles carry no other number.
-**R411** An operator escalation is an issue assigned to the operator, whatever its type: by convention (R174) only escalations are assigned to the operator, and msm doesn't check this. msm, the Dispatcher and the status report recognise operator escalations only by their assignee.
+**R411** An operator escalation is an issue assigned to the operator, whatever its type: by convention only escalations are assigned to the operator, and msm doesn't check this. msm, the Dispatcher and the status report recognise operator escalations only by their assignee.
 **R412** The common prompt tells every role how and when to create backlog items and escalations; each role's prompt says how it handles the issues assigned to it.
 **R175** Issues from unmerged work (expired, incomplete, or rejected) should reference its branch.
 **R314** An issue's status goes open, then answered, then resolved.
 **R315** The assignee answers an issue: it sets status answered with the answer or decision in `resolution`; msm sets `answered_at`. **R316** The operator answers operator escalations with `msm issue update`.
 **R317** The role that raised an issue, its `assigner_role` (msm sets `assigner_session` to the caller's session and `assigner_role` to its role, or null and operator without a session; the creator sets neither), owns the follow-up: it reads the answered issues with its role as `assigner_role`, acts on the answer (a plan change, a backlog item, a task), then sets status resolved; msm sets `resolved_at`.
-**R318** The assignee may resolve an issue directly, without answering it first, when no other role has a follow-up: the issue asked for work, not an answer, and the assignee has done it; or its `assigner_role` is the assignee's own role; or it has no `assigner_session`. The Curator and the Planner also resolve backlog items assigned to others (R406, R407).
+**R318** The assignee may resolve an issue directly, without answering it first, when no other role has a follow-up: the issue asked for work, not an answer, and the assignee has done it; or its `assigner_role` is the assignee's own role; or it has no `assigner_session`. The Curator and the Planner also resolve backlog items assigned to others.
 **R319** Only open issues wait for an answer.
 
 ## Escalations
 **R176** Issues can be escalated by any role to the Planner, the Curator or a schedule's role (the Auditor's, say).
-**R177** The Planner, Curator, Auditor and the Dispatcher escalate to the operator; Workers escalate to the Planner, Curator or Auditor (R176).
-**R178** The escalation prompt says how to write an escalation to the operator; the common prompt says when (R412).
+**R177** The Planner, Curator, Auditor and the Dispatcher escalate to the operator; Workers escalate to the Planner, Curator or Auditor.
+**R178** The escalation prompt says how to write an escalation to the operator; the common prompt says when.
 
 ## Backlog
 **R179** Agents and operators can create backlog items.
-**R410** Each backlog item is one scope: its title names the work, and its description gives that work's Definition of Done. Once that is met, the item is resolved (R318, R406), and any work left over goes into new backlog items.
+**R410** Each backlog item is one scope: its title names the work, and its description gives that work's Definition of Done. Once that is met, the item is resolved, and any work left over goes into new backlog items.
 **R181** If the backlog reaches a certain size, the planner shall prioritise backlog items or prune them.
 **R182** Backlog items should indicate under what conditions they become urgent.
 **R407** The Planner replaces a backlog item that holds more than one scope with one item per scope, and resolves the original.
@@ -391,10 +391,10 @@ Notes:
 **R191** It plans the cycle tasks.
 **R192** It may plan tasks from backlog items:
 - **R193** if the item has a branch, rebase it on the Planner branch and use as the task branch
-- **R194** name the item in the task's instructions as `issue<id>` (R409), which links the task to the item, and leave the item open until it is done (R406, R410)
-**R195** It creates a new cycle with headline and tasks, unless R404 applies.
+- **R194** name the item in the task's instructions as `issue<id>`, which links the task to the item, and leave the item open until it is done
+**R195** It creates a new cycle with headline and tasks, unless no work can proceed.
 **R404** If no work can proceed, it creates no cycle and changes no files: it creates one blocking operator escalation whose title starts with its reason, `blocked` or `done`, and says what the loop waits for: the operator's answers to open escalations, each as `issue<id>`; something outside the loop, and what to check; or nothing, the project being done. It notifies the operator, stops the loop with that reason, and sets its session to done. It decides this before acting on answered issues, and leaves them unresolved for the next Planner. Work that can proceed is planned even while other work waits.
-**R196** When it creates a cycle, it sets its session to done in the same command, only once the create has succeeded, so that a failed create leaves its session open (phase = execute). Under R404 it creates no cycle and the phase stays plan.
+**R196** When it creates a cycle, it sets its session to done in the same command, only once the create has succeeded, so that a failed create leaves its session open (phase = execute). When no work can proceed, it creates no cycle and the phase stays plan.
 
 ## Worker
 **R197** It is launched with its session name. **R198** It reads its session and its task.
@@ -407,7 +407,7 @@ Notes:
 **R206** Scripts never remove branches referenced by unresolved (open or answered) issues.
 
 **R207** Step 1: Prepare (script `curate-prepare`)
-**R208** It closes done Curator sessions, expired Curator and Planner sessions, and done Planner sessions that ended before the open cycle was planned, other than the one it names as its Planner (a Planner that stopped the loop, R404).
+**R208** It closes done Curator sessions, expired Curator and Planner sessions, and done Planner sessions that ended before the open cycle was planned, other than the one it names as its Planner (a Planner that stopped the loop).
 **R209** It closes sessions left over from closed cycles.
 
 **R210** Step 2: Select (script `curate-select`)
@@ -452,10 +452,10 @@ If any gate fails:
 **R243** Step 8: Assess
 **R244** It evaluates milestones, goals and deliverables
 **R245** It may update the plan and backlog.
-**R406** It resolves each backlog item a merged task names (R194) whose Definition of Done is met, filing any work left over as new backlog items (R410); an item not yet done stays open.
+**R406** It resolves each backlog item a merged task names whose Definition of Done is met, filing any work left over as new backlog items; an item not yet done stays open.
 **R246** It may answer or resolve issues assigned to it.
-**R247** If the project is done, create a blocking operator escalation whose title starts with `done`. A Planner raises one too, and stops the loop itself, whenever no work can proceed (R404).
-**R248** If there are open blocking operator escalations, notify the operator, once for each escalation, whichever role notifies: a Planner notifies the operator of the escalation it raises (R404).
+**R247** If the project is done, create a blocking operator escalation whose title starts with `done`. A Planner raises one too, and stops the loop itself, whenever no work can proceed.
+**R248** If there are open blocking operator escalations, notify the operator, once for each escalation, whichever role notifies: a Planner notifies the operator of the escalation it raises.
 
 **R249** Step 9: Publish (script `curate-publish`)
 **R250** The script fast-forwards the curated branch onto the Curator branch in each project repo, then in the loop repo.
@@ -466,7 +466,7 @@ If the selection includes a Planner session:
 **R254** Step 10: Cleanup (script `curate-cleanup`)
 **R255** It updates central worktrees.
 **R256** It closes the selected sessions.
-**R413** The agent runs Publish and Cleanup in one command, Cleanup only once Publish has succeeded, and goes on to Exit only once both have, or once it has decided to publish nothing (R235); if either fails with an error, it fixes the cause and runs that step again.
+**R413** The agent runs Publish and Cleanup in one command, Cleanup only once Publish has succeeded, and goes on to Exit only once both have, or once it has decided to publish nothing; if either fails with an error, it fixes the cause and runs that step again.
 
 **R257** Step 11: Exit
 **R258** If there are open blocking operator escalations, it calls `loop stop` with the reason.
@@ -501,9 +501,9 @@ If the selection includes a Planner session:
 **R282** The Auditor will not run until the previous audit has been curated.
 
 ## Schedules
-**R414** A schedule runs an agent session on its prompt at its times. A loop has any number, kept with msm (R55, R415), by agents and the operator alike. A name matches `[a-z][a-z0-9-]*` and isn't `planner`, `worker`, `curator`, `operator` or `all` (EINVAL); `due_at`, `last_session` and `created_at` are set only by msm and the Dispatcher (EPERM). `msm schedule due <name>` makes an enabled schedule due now; `10km schedule run <name>` does so and wakes `run-loop`, so a pass comes at once. The `auditor` schedule is built in: `msm init` creates it, daily at 07:00 UTC, with the prompt `prompts/auditor.md`; it can be changed or disabled, not removed. The status report lists each schedule, when it is next due and its last run.
+**R414** A schedule runs an agent session on its prompt at its times. A loop has any number, kept with msm, by agents and the operator alike. A name matches `[a-z][a-z0-9-]*` and isn't `planner`, `worker`, `curator`, `operator` or `all` (EINVAL); `due_at`, `last_session` and `created_at` are set only by msm and the Dispatcher (EPERM). `msm schedule due <name>` makes an enabled schedule due now; `10km schedule run <name>` does so and wakes `run-loop`, so a pass comes at once. The `auditor` schedule is built in: `msm init` creates it, daily at 07:00 UTC, with the prompt `prompts/auditor.md`; it can be changed or disabled, not removed. The status report lists each schedule, when it is next due and its last run.
 **R416** `times` are 5-field cron expressions (with Vixie cron's day rules), `@hourly`, `@daily`, `@weekly`, `@monthly` or `@cycles N`, any of which fires, read in `timezone` (IANA; null is UTC); msm refuses times that are invalid or never fire. A schedule is due when it is enabled and `due_at` has passed. msm sets `due_at` to the next time on create, when `times` or `timezone` change, and when it is enabled, and `last_session` when it creates a run; when the Dispatcher has started a run it sets `due_at` to the next time after the start, so a missed time runs once, without backfill. With `@cycles N` it is due once the current cycle is N past its last run's (before its first run, the cycle it was created in).
-**R417** A schedule is a role, its name: its runs' sessions have that role, and issues may be assigned to it as to the Planner, the Curator or the operator (msm refuses any other assignee, EINVAL); it can't be removed while open issues are assigned to it (EPERM). An assigned issue doesn't make it due. Every run is a session in the loop's current cycle, named after its schedule (R122). A schedule has at most one open run, its `last_session` until that is closed, and at most one schedule's run starts per Dispatcher pass, the longest overdue first (R325); one that can't start doesn't hold up the next. Runs take `SCHEDULE_TIMEOUT`, or the schedule's `timeout`.
+**R417** A schedule is a role, its name: its runs' sessions have that role, and issues may be assigned to it as to the Planner, the Curator or the operator (msm refuses any other assignee, EINVAL); it can't be removed while open issues are assigned to it (EPERM). An assigned issue doesn't make it due. Every run is a session in the loop's current cycle, named after its schedule. A schedule has at most one open run, its `last_session` until that is closed, and at most one schedule's run starts per Dispatcher pass, the longest overdue first; one that can't start doesn't hold up the next. Runs take `SCHEDULE_TIMEOUT`, or the schedule's `timeout`.
 **R418** A run is an agent session launched as the Dispatcher launches a role (by `SCHEDULE_AGENT`), with the common prompt and the schedule's `prompt`, a file in the loop repo; the Curator merges it as it merges operator sessions. It starts only once its file is in the central loop worktree: until then it stays due, and that isn't a failed launch.
 
 ## Prompts
@@ -534,7 +534,7 @@ If the selection includes a Planner session:
 ## Notification
 **R297** The operator notification mechanism should be a deterministic action configured during Kickoff.
 **R298** The default notification is to append to NOTIFICATIONS.md in the central loop worktree. **R299** The file is gitignored, so notifications are immediate and don't depend on a merge.
-**R300** Unless given other instructions, the loop only notifies the operator of blocking operator escalations (R411) and fatal errors.
+**R300** Unless given other instructions, the loop only notifies the operator of blocking operator escalations and fatal errors.
 **R393** The notification commands (`NOTIFY_CMD`, one per line) run in the environment of whoever notifies: an agent's, the operator's (`10km notify`), the Dispatcher's. A notification with a key is sent once; one that failed is retried by the next call with its key, through only the commands that failed, so a command that succeeded doesn't send it again.
 
 ## Versions and Releases

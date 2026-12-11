@@ -1404,10 +1404,11 @@ class TestDataRules(Base):
         root, data = self.loop('basic')
         s = self.call(data, 'sessions.get', name='cycle3-worker1-cccc')['session']
         self.assertIsInstance(s['alive'], bool)
-        # a group this test starts (and ends: its own child) gives a real handle
-        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
-                                 start_new_session=True)
-        self.addCleanup(lambda: (child.kill(), child.wait()))
+        # a group this test starts (and ends: its own child) gives a real handle; the
+        # child runs until the test closes its stdin, not for a time a slow host can outlast
+        child = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'],
+                                 stdin=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(lambda: (child.stdin.close(), child.kill(), child.wait()))
         handle = f"process:{child.pid}:{process._ps(child.pid, 'lstart')}"
         self.assertIs(loopdata.alive(handle, root), True)
         self.assertIs(loopdata.alive(f'process:{child.pid}:x', root), False)   # not that process

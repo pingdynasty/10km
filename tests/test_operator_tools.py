@@ -13,7 +13,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testenv  # noqa: E402  (test config, no caller env: tests/testenv.py)
 from test_scripts import ScriptCase  # noqa: E402
-from tenkm import gitutil  # noqa: E402
+from tenkm import doctor, gitutil  # noqa: E402
 
 
 def snapshot(root):
@@ -43,6 +43,55 @@ class OperatorCase(ScriptCase):
             name, _, detail = rest.strip().partition(": ")
             out[name] = ("warn" if status == "warn" else status == "ok", detail)
         return out
+
+
+class TestCommandWord(unittest.TestCase):
+    """doctor checks a command's first real word, after NAME=value assignments; one
+    holding a shell expansion it can't resolve is skipped, not failed (R34)."""
+
+    def test_first_word_after_assignments(self):
+        cases = {
+            "make test": "make",
+            "A=1 B='x y' ./run.sh --x": "./run.sh",
+            "X=$(realpath ../a) cmd": "cmd",
+            'X="$(echo ")" ../b)" Y=`pwd` cmd arg': "cmd",
+            "X=$(echo $((1 + 2))) cmd": "cmd",
+            "X=${A:-a b} cmd": "cmd",
+            '"my prog" x': "my prog",
+            "cd sub && make": "cd",
+            "make # a comment": "make",
+            "$(command -v make) test": "$(command -v make)",
+            "X=1 `which cc` x.c": "`which cc`",
+            "${CC:-cc} x.c": "${CC:-cc}",
+            '"$PYTHON" -m x': '"$PYTHON"',
+            "X=1; make": "make", "X=1 && make": "make", "\nmake": "make",
+            "# a comment\nmake": "make", ">log make": "make", "(cd sub; make)": "(",
+            "": None, "X=1": None, "# only a comment": None,
+        }
+        for command, word in cases.items():
+            with self.subTest(command=command):
+                self.assertEqual(doctor.first_word(command), word)
+        for command in ("X=$(realpath ../a cmd", "'open", 'X="a cmd', "make 'open"):
+            with self.subTest(command=command):
+                self.assertRaises(ValueError, doctor.first_word, command)
+
+    def test_an_expansion_is_skipped_and_the_real_word_checked(self):
+        path = os.environ["PATH"]
+        good, _, detail = doctor.check_command("g", "X=$(realpath ../a) true", path)
+        self.assertTrue(good, detail)
+        self.assertNotIn("../a", detail)
+        good, _, detail = doctor.check_command("g", "X=$(realpath ../a) no-such-cmd-x", path)
+        self.assertFalse(good)
+        self.assertEqual(detail, "no-such-cmd-x: not found")
+        for command in ("$(command -v no-such-cmd-x) x", "X=1 ${TOOL:-no-such-cmd-x}", "$TOOL x",
+                        "`no-such-cmd-x`", "(no-such-cmd-x)"):
+            with self.subTest(command=command):
+                good, _, detail = doctor.check_command("g", command, path)
+                self.assertIs(good, True)
+                self.assertIn("not checked", detail)
+        good, _, detail = doctor.check_command("g", "X=$(true", path)
+        self.assertFalse(good)
+        self.assertIn("can't parse", detail)
 
 
 class TestDoctor(OperatorCase):
@@ -107,7 +156,8 @@ class TestDoctor(OperatorCase):
         self.loop.git(project, "config", "--unset", "extensions.worktreeConfig")
         os.remove(self.loop.db)
         with open(os.path.join(self.loop.repo("loop"), "loop.env"), "w") as f:
-            f.write('WORKER_GATES=""\nVALIDATION_GATES="no-such-gate-cmd"\n')
+            f.write('WORKER_GATES=""\nVALIDATION_GATES="no-such-gate-cmd\n'
+                    'X=\\$(realpath ../a) true"\n')
         p = self.tenkm("doctor", WORKER_AGENT="no-such-agent-cmd --flag",
                        LAUNCHER="no_such_launcher", VALIDATION_GATES="true")  # not the env's
         self.assertExit(p, 1)
@@ -117,6 +167,8 @@ class TestDoctor(OperatorCase):
                                   "worker agent", "validation gate 1"}, p.stdout)
         self.assertIn("no-such-agent-cmd: not found", checks["worker agent"][1])
         self.assertTrue(checks["planner agent"][0])  # LOOP_AGENT still resolves
+        self.assertTrue(checks["validation gate 2"][0], p.stdout)  # X=$(...) true: true
+        self.assertTrue(checks["validation gate 2"][1].startswith("true ("), p.stdout)
 
     def test_missing_hooks_and_curated_branch_are_reported(self):
         project = self.loop.repo("project")
