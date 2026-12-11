@@ -1,8 +1,9 @@
 name: test
 
+# On pull requests to main, and from the image workflow (image.yml) on pushes to main
+# and release tags, before it builds: not on push too, which would run them twice.
+
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_call:  # image.yml runs the tests before publishing
